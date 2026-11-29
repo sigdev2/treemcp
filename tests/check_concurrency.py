@@ -103,19 +103,33 @@ def check_output_backpressure(executable, root):
     with wire_session(executable, root, "--workers", "1") as (send, receive, _):
         # Leave catalog replies unread while the worker is occupied. The short deadline
         # must publish before the later cancellation, even though stdout is still full.
-        catalogs = [send("tools/list", {}) for _ in range(96)]
         running = send("tools/call", search(path="big.py"))
         queued = send("tools/call", search(source="queued", deadlineMs=20))
-        time.sleep(0.25)
-        cancel(send, queued)
-        cancel(send, running)
-        fence = send("ping", {})
-        for expected in catalogs:
+        admitted = send("ping", {})
+        catalogs = [send("tools/list", {}) for _ in range(96)]
+        received_catalogs = []
+        deadline_seen = False
+        fence = None
+        while True:
             reply, _ = receive()
-            assert reply["id"] == expected and reply["result"]["tools"], reply
-        reply, _ = receive()
-        assert reply["id"] == queued and "deadline" in reply["result"]["content"][0]["text"], reply
-        assert receive()[0]["id"] == fence
+            if reply["id"] == admitted:
+                # The server has dispatched the queued request. Its deadline clock is
+                # running even on an instrumented host that was slow to consume stdin.
+                assert fence is None and reply["result"] == {}, reply
+                time.sleep(0.25)
+                cancel(send, queued)
+                cancel(send, running)
+                fence = send("ping", {})
+            elif reply["id"] == queued:
+                assert not deadline_seen and "deadline" in reply["result"]["content"][0]["text"], reply
+                deadline_seen = True
+            elif reply["id"] == fence:
+                assert reply["result"] == {}, reply
+                break
+            else:
+                assert reply["result"]["tools"], reply
+                received_catalogs.append(reply["id"])
+        assert deadline_seen and received_catalogs == catalogs
 
     # Feed a finite stream and wait for process exit while holding the read end open.
     # A stalled final drain is a transport failure and must release both I/O threads.

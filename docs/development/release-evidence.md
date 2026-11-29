@@ -97,7 +97,9 @@ after releasing each search reply.
 
 On WSL2 Ubuntu 22.04 with Qt 6.4.1 and Clang 15, all seven concurrent TSan
 suites passed three consecutive executions with no reports. The seeded
-ASan/UBSan fuzz targets passed both 15-second and 120-second runs per target.
+ASan/UBSan fuzz targets passed 15-second, 120-second and 900-second runs per
+target. The 900-second budgets completed 936,260 RPC inputs, 455,579 workspace
+inputs and 10,017 query inputs.
 The full Linux ASan/UBSan suite passed 25/25. The ordinary Release suites
 passed 23/23 on Linux and 20/20 on Windows.
 
