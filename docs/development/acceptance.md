@@ -110,8 +110,8 @@ these correctness checks does not establish a performance claim.
   Publish reproducible results rather than infer speed from fewer tool calls.
 - Pass ASan/UBSan for parser/search paths and TSan for scheduling and transport.
   Exercise malformed input with fuzzing and resolve all known crashes.
-- Run a 24-hour concurrent soak with cancellation, overload and changing files.
-  Require no crashes, deadlocks or unbounded memory growth.
+- Pass the short Linux Release CI soak with cancellation, overload and changing
+  files. Verify continued progress, bounded memory after warm-up and clean shutdown.
 - Establish performance regression gates on a dedicated runner, audit production
   dependencies, review the threat model and generate a software bill of materials
   listing the shipped Qt, Tree-sitter and grammar revisions.

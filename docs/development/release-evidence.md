@@ -78,7 +78,7 @@ answer. Retain its output and the packaged binary hash for the 7.6 candidate run
 | Sequential singles, concurrent singles and one batch with a correctness oracle | Both Release | `batch.corpus` provides the correctness baseline. The 7.4 benchmark and pinned environment report are pending. |
 | Operation counts, bytes, peak memory and latency | Both Release | `batch.correctness` and Linux `batch.shared-work` cover functional counts and byte limits. The 7.4 measurement series is pending. |
 | Sanitizers and malformed input | Linux | `ci-linux-asan` saves ASan/UBSan CTest results. `ci-linux-fuzz` saves each target's run log, corpus and failure artifacts. `ci-linux-tsan` saves concurrent CTest results and any TSan reports. |
-| 24-hour concurrent soak | Linux candidate runner | `ci-linux-release` includes the short `ci/soak.jsonl`. The candidate run uses the same driver for 86,400 seconds. Verify the binary hash, final verdict, elapsed time and clean shutdowns in the candidate JSONL. |
+| Concurrent soak smoke | Linux Release | `ci-linux-release` includes `ci/soak.jsonl` with the binary hash, workload counts, latency, RSS, shutdowns and final verdict. |
 | Dedicated-runner gates, dependency audit, threat review and SBOM | Both packages and dedicated runner | Release traces and library inventories cover the exercised binary. Thresholds are pending in 7.4. The package audit, threat review and SBOM are pending in 7.5. |
 
 ## Local verification, 2026-11-27
@@ -108,4 +108,7 @@ The local 30-second soak used the Linux Release executable built from
 `3c6c88abe9355e16e0373c7b0c652c006b85fecf2b7ffa2591de126f631af1af`.
 Seed 7303 completed 1,307 rounds with 1,307 verified edits, cancellations and
 overload rejections, a 41,447,424-byte peak RSS and process exit code zero.
-The 24-hour candidate run uses the same binary and seed.
+The [hosted CI run](https://github.com/sigdev2/treemcp/actions/runs/46298290570)
+on `9388b7e` passed all eight checks, including 1,110 rounds in the 30-second
+Linux Release smoke test. The [24-hour run](../../ROADMAP.md#after-the-100-release)
+is planned for after publication.

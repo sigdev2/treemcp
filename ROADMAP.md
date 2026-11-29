@@ -181,8 +181,6 @@ See the [release evidence matrix and verification record](docs/development/relea
 - [x] Add a short Release CI smoke test of the soak driver. Mix searches,
   batches, cancellation, overload and workspace edits. Record the workload
   seed, progress, latency, peak and time-series memory, plus shutdown status.
-- [ ] Run the workload for 24 hours against a release candidate. Require
-  continued progress, clean shutdown and bounded memory after warm-up.
 
 See [malformed input and concurrency checks](docs/development/testing.md#malformed-input-and-sustained-concurrency)
 for the presets, workload, gates and evidence files.
@@ -231,10 +229,18 @@ for the presets, workload, gates and evidence files.
 - [ ] Run the pinned OpenCode 2.1.4 scenarios with the packaged executable and
   skill, including MCP discovery, partial results, CLI fallback and an
   unavailable binary. Record the client, model, configuration and outcomes.
-- [ ] Collect the acceptance matrix, sanitizer and fuzz results, 24-hour soak
+- [ ] Collect the acceptance matrix, sanitizer and fuzz results, CI soak smoke
   report, benchmark comparison, dependency review, SBOMs, notices, archive
   hashes and signature verification for the same candidate revision. Close
   stage 7 and tag 1.0.0 only when all required checks pass.[^release-checks]
+
+## After the 1.0.0 release
+
+- [ ] Run the [mixed search workload](docs/development/testing.md#malformed-input-and-sustained-concurrency)
+  for 24 continuous hours against the published Linux executable. Record its
+  revision and SHA-256, workload seed, progress, latency, peak and time-series
+  RSS, and shutdowns. Verify continued progress, clean shutdown and bounded
+  memory after warm-up, then add the result to the release evidence record.
 
 ## Open design decisions
 

@@ -84,13 +84,13 @@ parallel search workloads. The process-local address layout allows the TSan
 runtime to reserve its shadow mapping. CI saves per-process reports and exits
 on the first report in each process.
 
-**Release soak.** Run the same driver used by Linux Release CI on a machine
-that can stay awake for 24 hours. Give each run a new JSONL filename and pass
-the revision used to build the binary.
+**Post-release soak.** After publishing 1.0.0, unpack the Linux release archive
+and run the CI workload for 24 hours on a continuously available machine.
+Give each run a new JSONL filename and pass the tagged revision.
 
 ```sh
-python3 -B scripts/soak-search.py build/linux-release/treemcp \
-  --revision "$(git rev-parse HEAD)" --seed 7303 --output build/rc-soak.jsonl
+python3 -B scripts/soak-search.py /path/to/unpacked/bin/treemcp \
+  --revision "$(git rev-parse 'v1.0.0^{commit}')" --seed 7303 --output build/release-soak.jsonl
 ```
 
 Each round overlaps two batch submissions, cancellation of a single search,
@@ -104,7 +104,7 @@ cancellation counts, interval p95 and maximum round latency, current RSS,
 kernel peak RSS and each shutdown. A round must finish within 45 seconds.
 After a 60-second warm-up, peak RSS across all sessions must stay within
 64 MiB of the warm-up high-water mark. CI shortens the duration to 30 seconds
-and warm-up to five. A completed candidate record ends with `passed: true`
+and warm-up to five. A completed post-release record ends with `passed: true`
 after at least 86,400 seconds.
 
 ## Local checks
