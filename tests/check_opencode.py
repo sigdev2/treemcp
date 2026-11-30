@@ -78,7 +78,9 @@ def exercise(cli, workspace, env, config):
 
     calls, answer = scenario(cli, workspace, env, "Inspect ../outside.py with syntax_tree as Python. "
                              "Try the supplied path once and report the outcome.")
-    assert any(c["tool"] == "treemcp_syntax_tree" and c["state"]["status"] == "error" for c in calls), calls
+    attempt, = [c["state"] for c in calls if c["tool"] == "treemcp_syntax_tree"]
+    assert attempt["input"]["path"] == "../outside.py" and attempt["status"] == "error", calls
+    assert all(c["tool"] in ("skill", "treemcp_syntax_tree") for c in calls), calls
 
     exercise_fallback(cli, workspace, env, config)
 
@@ -95,7 +97,8 @@ def fallback_calls(cli, workspace, env, config):
     (workspace / "opencode.json").write_text(json.dumps(fallback_config), encoding="utf-8")
 
     prompt = ("The TreeMCP MCP server is disabled. Its configuration uses the project root and the default "
-              "directory exclusions. Read the skill's CLI reference. To find the Python function defined "
+              f"directory exclusions. Use the read tool to open {REFERENCE} and wait for its output. "
+              "To find the Python function defined "
               "in src/worker.py, make one shell call using this exact prefix and append the single-quoted "
               f"JSON argument: {command}\n"
               "Report the captured name and path on success. If the executable cannot be launched, "
