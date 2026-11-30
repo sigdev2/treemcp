@@ -59,7 +59,7 @@ presets. The allocation test runs in `linux-asan`.
 The [OpenCode verification record](../integrations/opencode-v2.md#original-mcp-verification-record)
 identifies the Windows server binary and client used for the original scenarios.
 The [scenario runner](../../tests/check_opencode.py) prints tool outcomes and the
-answer. Retain its output and the packaged binary hash for the 7.6 candidate run.
+answer. The [1.0.0 qualification record](#treemcp-100) identifies the packaged binary and client outcomes.
 
 | Criterion | Platform | Check and saved result |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ answer. Retain its output and the packaged binary hash for the 7.6 candidate run
 | Discover and load the intended skill | Windows | `check_opencode.py:scenario` checks the installed ID and actual skill body returned by the client. The fixture contains a single project skill. See the verification record. |
 | Handshake and discovery of five tools | Windows client, both servers | `check_opencode.py:exercise` invokes all five configured tools. `protocol.stdio` and `sdk.log` assert the catalog and handshake directly. |
 | Route one query and compatible batches | Windows | `check_opencode.py:exercise` checks single/batch choice, distinct item IDs and read/parse counts. See the verification record. |
-| Errors, partial output, shared headers, path rejection and unavailable tools | Windows client, both servers | Client scenarios check partial output, explicit C, rejected paths and unavailable MCP. `search.queries` checks both C/C++ interpretations. The current CLI fallback scenarios require a fresh candidate record under 7.6. |
+| Errors, partial output, shared headers, path rejection and unavailable tools | Windows client, both servers | Client scenarios check partial output, explicit C, rejected paths and unavailable MCP. `search.queries` checks both C/C++ interpretations. The [1.0.0 client scenarios](#opencode-scenarios) cover both CLI fallback outcomes. |
 | Namespace and call syntax | Windows | OpenCode standalone direct-tool scenarios assert the actual `treemcp_*` calls. See the verification record. |
 | Shipped Qt and Python examples | Both | `search.queries` checks the exact examples against pinned grammars independently of model output. |
 
@@ -142,3 +142,83 @@ also passed the CycloneDX 1.5 JSON schema and an independent check of every
 archived file hash and dependency reference. A changed ZIP failed the checksum
 check and a changed manifest failed signature verification. The [threat review](../internals/security.md#release-package-review)
 records the dependency assessment for this candidate.
+
+## TreeMCP 1.0.0
+
+The [v1.0.0 release](https://github.com/sigdev2/treemcp/releases/tag/v1.0.0)
+uses commit `d26cefc2ef72d75e40310d3357a59a67aebdf069`. The
+[candidate workflow](https://github.com/sigdev2/treemcp/actions/runs/46463390217)
+passed all 12 required jobs. The [signed candidate artifact](https://github.com/sigdev2/treemcp/actions/runs/46463390217/artifacts/15399348369)
+includes both archives, CycloneDX inventories, checksum manifest and signature bundle.
+
+| Candidate check | Result |
+| --- | --- |
+| Windows Debug and Release | 21/21 suites in each preset |
+| Linux Debug and Release | 24/24 suites in each preset |
+| Linux ASan/UBSan and TSan | 26/26 and 7/7 suites respectively |
+| Seeded fuzz smoke | 84,343 RPC, 143,894 workspace and 223 query executions, 16 seconds each |
+| Linux CI soak, seed 7303 | 1,063 verified edit/search, batch, cancellation and overload cycles in 30 seconds, 44,044,288 bytes peak RSS, clean shutdown |
+| Both Release transports and packages | MCP SDK 1.26.0 passed. Each OS trace accounted for five fixture reads and eight reply writes with zero filesystem mutations, child processes or network operations. Both clean runtime containers passed the packaged smoke test. |
+
+The [batch-limit contract](../reference/requirements.md#stable-batch-limit-contract)
+uses `--max-batch-queries` with a default of 16 and an inclusive range of 1вЂ“64.
+`batch.correctness` checked both advertised schemas, accepted calls at limits
+1, 16, 23 and 64, and rejected one extra item through MCP and the CLI.
+
+The ten embedded source records, native runtime library hashes, imported and
+host-provided libraries, and notice mappings matched the signed 7.5 reference.
+Only the TreeMCP executable changed among native files on each platform.
+The [dependency and threat review](../internals/security.md#release-package-review)
+therefore applies to the shipped dependency set. Both candidate SBOMs passed
+CycloneDX 1.5 validation and every file digest matched its archive.
+
+### OpenCode scenarios
+
+On Windows, OpenCode 2.1.4 ran in standalone direct-tool mode against the
+signed ZIP's executable (SHA-256
+`6306bd4acd17717d504f1ff1d7aff9ffe59b375740190e741c4e7932983b5538`).
+The runner loaded the ZIP's project config, skill, CLI reference and fixtures
+into a temporary Git project. It used MCP `2025-11-25`, Git Bash and local
+Gemma 4 26B A4B IT QAT UD-Q4_K_XL via llama.cpp b11748, a 16,384-token
+context and a ten-step OpenCode build agent. The
+[runner and reproduction instructions](../integrations/opencode-v2.md#reproduce-the-checks)
+specify the permissions and assertions.
+
+| Scenario | Observed result |
+| --- | --- |
+| Single search | Found `refresh` in `src/worker.py` at zero-based row 1 |
+| Compatible queries | One batch found `dispatch`, `refresh` and `Worker` with two file reads and two tree builds |
+| Discovery, shared header and invalid query | Used all five tools across the run, listed nine grammars and inspected the header explicitly as C. The model dropped parentheses in the combined validation prompt. A separate exact-JSON call sent `(missing_node)` and reported `Unknown node type` at UTF-8 byte offset 1. |
+| Partial batch | Reported the truncated valid item and the invalid item's error |
+| Parent path | Reported the rejected path after one `syntax_tree` call |
+| Disabled MCP | Loaded the CLI reference and found `refresh` through the packaged executable |
+| Unavailable executable | Loaded the reference, observed the shell launch error and reported the unavailable search |
+
+### Local benchmark comparison
+
+The local Release executable from the same candidate revision passed all 44
+[locally calibrated limits](search-performance.md#calibrate-per-workload-limits)
+against the 7.4 reference `dbc6893` on WSL2 ext4. The driver verified 544 timed
+samples against its corpus oracle at 1, 2, 4 and 8 workers. The raw samples and
+binary hashes are retained locally in `build/stage76/final/benchmark.json`.
+The dedicated-runner calibration and 24-hour soak are scheduled after 1.0.0.
+
+### Published archives
+
+All 13 jobs in the [tag workflow](https://github.com/sigdev2/treemcp/actions/runs/46521307134) passed.
+A separate download of the six [release assets](https://github.com/sigdev2/treemcp/releases/tag/v1.0.0)
+verified the workflow signature on `SHA256SUMS` against `refs/tags/v1.0.0`
+and the candidate commit. All four manifest entries passed SHA-256 verification.
+Both downloaded SBOMs passed CycloneDX validation and matched every archived file.
+
+| Archive | Candidate archive SHA-256 | Published archive SHA-256 |
+| --- | --- | --- |
+| `treemcp-1.0.0-Linux.tar.gz` | `6cffe7d2387be7d31ae1e78f41bc5820c1e46d13f00146269a0aa590439424a1` | `a6b91d5263fc6c3c38402240b516b47f1e779a309e51563486e90e78acf60dee` |
+| `treemcp-1.0.0-win64.zip` | `58bcf9ae218e98ac4fe98af8f7140fdbe2f5312b7d2f81f2c1f54adf7a17ff12` | `78c3a5b78dd2daf523a75d04b78738040ed8e4971db6e859c1565aea8e966fc1` |
+
+The tag workflow rebuilt both archives. Compared with the signed candidate,
+only the TreeMCP executable and its runtime inventory changed bytes in each
+archive. The packaged skill, fixtures and runtime libraries matched.
+The downloaded Windows and Linux executables passed self-check, stdio
+discovery, the shipped skill's CLI example, and the configured query-count
+boundaries on both transports. See the [verification commands](publication.md#verify-downloaded-packages).

@@ -2,7 +2,7 @@
 
 A checked item means implemented and locally verified, not full acceptance of the
 minimum viable product (MVP).
-Version 0.1.0 is the bootstrap; 1.0.0 requires all release gates below.
+Version 0.1.0 was the bootstrap. [TreeMCP 1.0.0](docs/development/release-evidence.md#treemcp-100) completed stage 7.
 
 ## 0. Bootstrap
 
@@ -226,14 +226,16 @@ See the [signed 0.1.0 candidate record](docs/development/release-evidence.md#sig
 
 - [x] Resolve the [stable batch-limit contract](docs/reference/requirements.md#stable-batch-limit-contract)
   and check that advertised schemas match the enforced limits before tagging.
-- [ ] Run the pinned OpenCode 2.1.4 scenarios with the packaged executable and
+- [x] Run the pinned OpenCode 2.1.4 scenarios with the packaged executable and
   skill, including MCP discovery, partial results, CLI fallback and an
   unavailable binary. Record the client, model, configuration and outcomes.
-- [ ] Collect the acceptance matrix, sanitizer and fuzz results, CI soak smoke
+- [x] Collect the acceptance matrix, sanitizer and fuzz results, CI soak smoke
   report, dependency review, SBOMs, notices, archive hashes and signature
   verification for the same candidate revision. Keep its benchmark comparison
   in the local verification record. Close stage 7 and tag 1.0.0 only when
   all required checks pass.[^release-checks]
+
+See the [1.0.0 qualification record](docs/development/release-evidence.md#treemcp-100) for the candidate revision, signed archives and client outcomes.
 
 ## After the 1.0.0 release
 

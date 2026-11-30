@@ -77,6 +77,8 @@ loading, tool choices, captures, batch statistics, invalid queries, partial resu
 workspace boundaries and CLI fallback with a disabled server. Model-generated queries and answers
 can vary across runs.
 
+See the [1.0.0 qualification record](../development/release-evidence.md#opencode-scenarios) for all seven scenarios on the signed Windows package.
+
 ## Original MCP verification record
 
 The original Windows x64 Release build of TreeMCP 0.1.0 used Qt 6.4.1 and MinGW
