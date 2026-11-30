@@ -121,6 +121,7 @@ jobs:
       - name: Configure and verify vendored dependencies
         run: |
           options=("-DPython3_EXECUTABLE=$(python -c 'import sys; print(sys.executable)')")
+          if [[ "$PRESET" == *-release ]]; then options+=("-DTREEMCP_RELEASE_AUDIT=ON"); fi
           if [[ "$PRESET" == linux-tsan ]]; then
             options+=("-DQT_HOST_PATH=$CMAKE_PREFIX_PATH" "-DCMAKE_PREFIX_PATH=$PWD/build/qt-tsan")
           fi
@@ -197,39 +198,25 @@ jobs:
             ldd "build/$PRESET/treemcp" > build/ci/runtime-libraries.txt
             python -B tests/check_process_trace.py "build/$PRESET/treemcp" build/ci/trace | tee build/ci/trace.log
           fi
-      - name: Package and test the tagged release
-        if: github.event_name == 'push' && github.ref_type == 'tag' && endsWith(matrix.preset, '-release')
+      - name: Package the audited release candidate
+        if: endsWith(matrix.preset, '-release')
         working-directory: build/${{ matrix.preset }}
         run: |
           version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' CMakeCache.txt | tr -d '\r')
-          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "Tag $GITHUB_REF_NAME does not match project version $version" >&2
             exit 1
           fi
           cpack --config CPackConfig.cmake
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            archive="treemcp-$version-win64.zip"
-            program="treemcp-$version-win64/bin/treemcp.exe"
-          else
-            archive="treemcp-$version-Linux.tar.gz"
-            program="treemcp-$version-Linux/bin/treemcp"
-          fi
-          mkdir unpacked
-          cd unpacked
-          cmake -E tar xf "../packages/$archive"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            PATH="$(cygpath -u "$SYSTEMROOT")/System32" "./$program" --self-check
-          else
-            env -u LD_LIBRARY_PATH "./$program" --self-check
-          fi
-      - name: Save release archive
-        if: github.event_name == 'push' && github.ref_type == 'tag' && endsWith(matrix.preset, '-release')
+      - name: Save archive and SBOM
+        if: endsWith(matrix.preset, '-release')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: package-${{ matrix.preset }}
           path: |
             build/${{ matrix.preset }}/packages/*.zip
             build/${{ matrix.preset }}/packages/*.tar.gz
+            build/${{ matrix.preset }}/packages/*.cdx.json
           if-no-files-found: error
       - name: Save build and test evidence
         if: always()
@@ -240,28 +227,103 @@ jobs:
             build/ci/
             build/${{ matrix.preset }}/Testing/Temporary/LastTest.log
 
-  release:
-    name: Publish GitHub Release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [format, build]
+  package-smoke:
+    if: github.event_name != 'schedule'
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            preset: windows-release
+            image: mcr.microsoft.com/windows/servercore:ltsc2022
+          - os: ubuntu-22.04
+            preset: linux-release
+            image: ubuntu:22.04
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: package-${{ matrix.preset }}
+          path: packages
+      - name: Run installed tools and skill example in a runtime-only container
+        shell: bash
+        env:
+          RUNTIME_IMAGE: ${{ matrix.image }}
+        run: |
+          mkdir unpacked
+          cd unpacked
+          if [[ "$RUNNER_OS" == Windows ]]; then archive=(../packages/*.zip); else archive=(../packages/*.tar.gz); fi
+          cmake -E tar xf "${archive[0]}"
+          docker pull "$RUNTIME_IMAGE"
+          python ../scripts/check-package.py treemcp-*/ --image "$RUNTIME_IMAGE"
+
+  sign:
+    if: github.event_name == 'push' && (github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/release-candidate/'))
+    needs: [format, package-smoke]
     runs-on: ubuntu-22.04
     permissions:
-      contents: write
+      contents: read
+      id-token: write
+      attestations: write
     steps:
-      - name: Collect tested archives
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: package-*-release
           merge-multiple: true
           path: packages
-      - name: Publish both archives for the existing tag
+      - name: Hash both archives and both inventories
+        working-directory: packages
+        run: |
+          set -euo pipefail
+          windows=(treemcp-*-win64.zip)
+          base=${windows[0]%-win64.zip}
+          sha256sum -- "$base-win64.zip" "$base-Linux.tar.gz" "$base-win64.zip.cdx.json" "$base-Linux.tar.gz.cdx.json" > SHA256SUMS
+      - name: Sign the checksum manifest with the workflow identity
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: packages/SHA256SUMS
+      - name: Collect portable verification bundle
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: cp "$BUNDLE" packages/SHA256SUMS.sigstore.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-packages
+          path: packages/*
+          if-no-files-found: error
+
+  verify:
+    needs: sign
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-packages
+      - name: Verify signature, workflow, source revision and downloaded bytes
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=${GITHUB_REF_NAME#v}
-          windows="packages/treemcp-$version-win64.zip"
-          linux="packages/treemcp-$version-Linux.tar.gz"
-          test -s "$windows"
-          test -s "$linux"
-          gh release create "$GITHUB_REF_NAME" "$windows" "$linux" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          gh attestation verify SHA256SUMS -R "$GITHUB_REPOSITORY" --bundle SHA256SUMS.sigstore.json \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" --source-ref "$GITHUB_REF" \
+            --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          sha256sum --check --strict SHA256SUMS
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: verify
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-packages
+          path: packages
+      - name: Publish verified assets for the existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

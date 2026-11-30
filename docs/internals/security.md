@@ -44,3 +44,29 @@ including both structured and text representations of the same response.
 Threat tests must cover path races, symlink swaps, Windows reparse points, devices,
 oversized input, pathological grammar/query execution, overload, starvation,
 cancel/complete races, nondeterministic truncation and retention after requests.
+
+## Release package review
+
+The process boundary includes Qt Core and its bundled dependencies. Windows
+Qt imports Winsock and network management system DLLs. On Linux, Qt depends
+on ICU and GLib. The release traces exercised all five tools and recorded
+one process, read-only source access and no network operations. The file
+identity, replacement, cancellation, overload and repeated-request checks
+cover the workspace and request boundaries exercised by the packaged server.
+See the [acceptance evidence](../development/release-evidence.md).
+
+Protocol JSON enters through yyjson. Qt reads tool descriptors from embedded
+resources. Tree-sitter processes workspace source and structural queries.
+Filename filters use Qt's wildcard-to-regular-expression conversion and
+therefore exercise Qt's regex implementation. Qt Core 6.4.1 also contains
+XML APIs covered by upstream advisories. The application has no XML input
+path. This assessment applies to the current tool catalog and must be
+revisited when adding input formats. [Qt XML advisory](https://www.qt.io/blog/cve-2026-16762)
+
+The package audit checks native imports and matches shipped libraries and
+notices to their providers. The signed manifest binds both archives and both
+inventories to the reviewed workflow revision. Verification requires the
+expected repository, workflow, ref and commit. A modified archive, substituted
+inventory or signature from another ref fails that procedure.
+[Dependency audit](../development/dependencies.md#reference-package-audit)
+and [verification procedure](../development/publication.md#verify-downloaded-packages).

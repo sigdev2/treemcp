@@ -79,7 +79,7 @@ answer. Retain its output and the packaged binary hash for the 7.6 candidate run
 | Operation counts, bytes, peak memory and latency | Both Release | `batch.shared-work` checks Linux operation counts. The [profiling build](search-performance.md#profile-a-test-build) records per-request phases and counters. The benchmark driver records response bytes, process peak memory, elapsed time and short-request latency under load. |
 | Sanitizers and malformed input | Linux | `ci-linux-asan` saves ASan/UBSan CTest results. `ci-linux-fuzz` saves each target's run log, corpus and failure artifacts. `ci-linux-tsan` saves concurrent CTest results and any TSan reports. |
 | Concurrent soak smoke | Linux Release | `ci-linux-release` includes `ci/soak.jsonl` with the binary hash, workload counts, latency, RSS, shutdowns and final verdict. |
-| Dependency audit, threat review and SBOM | Both packages | Release traces and library inventories cover the exercised binary. The package audit, threat review and SBOM are pending in 7.5. |
+| Dependency audit, threat review and SBOM | Both packages | The [package audit](dependencies.md#reference-package-audit) maps native files, embedded sources, notices and host dependencies to each archive. See the [threat review](../internals/security.md#release-package-review) and the signed SBOMs in the candidate run. |
 
 ## Local verification, 2026-11-27
 

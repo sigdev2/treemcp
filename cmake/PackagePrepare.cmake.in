@@ -1,0 +1,4 @@
+execute_process(COMMAND "@Python3_EXECUTABLE@" "@PROJECT_SOURCE_DIR@/scripts/package-runtime.py"
+    "${CPACK_TEMPORARY_DIRECTORY}" "@CMAKE_INSTALL_DOCDIR@" "@qt_release_library@"
+    "@Qt6Core_VERSION@" "@CMAKE_CXX_COMPILER@" "@CMAKE_OBJDUMP@"
+    COMMAND_ERROR_IS_FATAL ANY)

@@ -71,6 +71,8 @@ the intended source files, create a source archive from that commit instead:
 git archive --format=tar.gz --output=build/treemcp-source.tar.gz HEAD
 ```
 
-Before publishing a release, complete the [release acceptance criteria](../development/acceptance.md)
-and the [dependency notice and SBOM work](../development/dependencies.md). Runtime
-dependency copying is a technical deployment step, not a completed release audit.
+For the reference release kits, configure the Release preset with
+`-DTREEMCP_RELEASE_AUDIT=ON` before running CPack. This includes runtime
+notices and generates a `.cdx.json` inventory alongside the archive.
+Follow the [package verification instructions](../development/publication.md#verify-downloaded-packages)
+when installing downloaded archives.
