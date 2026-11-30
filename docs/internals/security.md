@@ -63,6 +63,20 @@ XML APIs covered by upstream advisories. The application has no XML input
 path. This assessment applies to the current tool catalog and must be
 revisited when adding input formats. [Qt XML advisory](https://www.qt.io/blog/cve-2026-16762)
 
+On 2026-11-30 an OSV commit lookup returned no entries for the ten revisions
+in the vendored lock. A separate lookup for Qt's embedded PCRE2 10.40 returned
+four advisories. The reference executables are x64 and use Qt's 16-bit match
+API. They omit the pcre2test tool (CVE-2022-41409) and the 32-bit build path
+in CVE-2026-89158. Qt allocates fresh match data and leaves subject copying
+disabled (CVE-2026-89161). Qt can use a growable JIT stack (CVE-2026-103111).
+TreeMCP accepts globs of up to 512 UTF-16 code units, rejects backslashes,
+and converts each path component with Qt's wildcard converter. This grammar
+cannot express the recursive captures required by the reported JIT issue.
+Structural query predicates compare captures and literals. Reassess this
+finding before accepting raw regular expressions or changing that conversion.
+[Qt 6.4.1 matcher](https://github.com/qt/qtbase/blob/v6.4.1/src/corelib/text/qregularexpression.cpp)
+and [PCRE2 JIT advisory](https://github.com/PCRE2Project/pcre2/security/advisories/GHSA-r9hj-j2rw-4q3m).
+
 The package audit checks native imports and matches shipped libraries and
 notices to their providers. The signed manifest binds both archives and both
 inventories to the reviewed workflow revision. Verification requires the
