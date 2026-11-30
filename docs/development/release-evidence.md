@@ -112,3 +112,33 @@ The [hosted CI run](https://github.com/sigdev2/treemcp/actions/runs/46298290570)
 on `9388b7e` passed all eight checks, including 1,110 rounds in the 30-second
 Linux Release smoke test. The [24-hour run](../../ROADMAP.md#after-the-100-release)
 is planned for after publication.
+
+## Signed package candidate, 2026-11-30
+
+The 0.1.0 reference candidate was built and signed from
+`1d3f41476e88038dde8f304b20116b957c826501` on
+`refs/heads/release-candidate/7.5`. All 12 required jobs passed.
+The release publication job was skipped. The six files are in the
+[signed-packages artifact](https://github.com/sigdev2/treemcp/actions/runs/46353500848/artifacts/15347044102)
+of the [candidate run](https://github.com/sigdev2/treemcp/actions/runs/46353500848).
+
+| Archive | SHA-256 of the final archive | CTest | SBOM file entries |
+| --- | --- | --- | --- |
+| `treemcp-0.1.0-win64.zip` | `e8b907901dbbfc39081ec700f0b0d3f76ea2e1ff4cdcc0ad9f9426a68b36141f` | 21/21 | 77 |
+| `treemcp-0.1.0-Linux.tar.gz` | `033e1fc384fe0e9ad388115c929f844024fab5a927aee601b5d20f39c53e858c` | 24/24 | 97 |
+
+Windows Server Core LTSC 2022 and Ubuntu 22.04 ran the unpacked program
+with only the runtime OS and a read-only mount of the archive contents.
+Each verified all nine grammars with self-check, discovered five tools over
+stdio, loaded the packaged skill and CLI reference on the test driver, and
+captured `refresh` in the shipped Python fixture. Both Release traces recorded
+one server, five fixture reads, eight protocol writes, and zero filesystem
+mutations, child processes or network activity in the measured workload.
+
+The signing job attested `SHA256SUMS`. A fresh verification job and a separate
+download on Windows checked the bundle against the repository, workflow, ref
+and exact commit, then verified the four archive and SBOM digests. Both SBOMs
+also passed the CycloneDX 1.5 JSON schema and an independent check of every
+archived file hash and dependency reference. A changed ZIP failed the checksum
+check and a changed manifest failed signature verification. The [threat review](../internals/security.md#release-package-review)
+records the dependency assessment for this candidate.

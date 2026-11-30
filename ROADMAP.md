@@ -205,20 +205,22 @@ for the presets, workload, gates and evidence files.
 
 ### 7.5 Verify and sign the release packages
 
-- [ ] Build the Windows ZIP and Linux tar.gz through the existing CPack install
+- [x] Build the Windows ZIP and Linux tar.gz through the existing CPack install
   rules. Extract each in a clean compatible environment and exercise
   `--self-check`, stdio discovery, a CLI search and the installed OpenCode skill
   files without a development Qt or compiler installation.
-- [ ] Generate an SBOM for each archive from its actual contents and the
+- [x] Generate an SBOM for each archive from its actual contents and the
   vendored lock file. Account for Qt, compiler runtimes, transitive libraries,
   yyjson, Tree-sitter and all shipped grammars, including local changes. Match
   binary hashes and notices to the shipped components and document host-provided
   runtime dependencies.
-- [ ] Review the [threat model](docs/internals/security.md) against the runtime
+- [x] Review the [threat model](docs/internals/security.md) against the runtime
   dependency audit and acceptance results. Resolve release-blocking findings.
   Select a signing identity and verification procedure, sign the final
   artifacts or their checksum manifest, and verify both archives from a clean
   environment using the published verification instructions.
+
+See the [signed 0.1.0 candidate record](docs/development/release-evidence.md#signed-package-candidate-2026-11-30).
 
 ### 7.6 Qualify the 1.0.0 candidate
 
