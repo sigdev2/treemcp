@@ -295,7 +295,7 @@ def main():
     parser.add_argument("--max-short-p95-ratio", type=float)
     parser.add_argument("--max-memory-ratio", type=float)
     args = parser.parse_args()
-    if args.warmups < 0 or args.repeats < 1 or 0 < args.tail_repeats < 40:
+    if args.warmups < 0 or args.repeats < 1 or (args.tail_repeats != 0 and args.tail_repeats < 40):
         parser.error("use nonnegative warmups, positive repeats and at least 40 tail repeats")
     if args.batch_buffer and (len(args.batch_buffer) != len(args.binary) or
                               any(not 1 <= size <= 64 for size in args.batch_buffer)):

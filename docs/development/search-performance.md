@@ -79,7 +79,44 @@ the reference and return a failing exit status on a breach. Enable the short
 p95 gate with a mixed tail series and the memory gate with `--resources`.
 Each run writes the raw samples before reporting a failed gate.
 
-The control experiment on Linux/WSL2 added 20 ms before each parse in a build
-of the reference checkout. With one worker on `large.single`, the median
-increased from 221.3 to 385.5 ms. The driver rejected the 1.742 ratio with
-`--max-median-ratio 1.20`. That threshold was used for this control experiment.
+### Calibrate per-workload limits
+
+Run the same reference executable in both slots for three or more independent
+benchmark invocations. Record the runner, CPU, OS, toolchain, storage and cache
+conditions in the `environment` object of the `--metadata` JSON. Keep the driver
+checkout, reference executable, machine and options fixed for candidate runs.
+From the repository, set `results` to a new output directory containing
+`environment.json`, and `reference` and `candidate` to absolute binary paths.
+Keep generated reports and limits under an ignored directory such as `build/`.
+
+```bash
+scripts="$PWD/scripts"
+cd "$results" || exit
+measure() {
+  python3 -B "$scripts/benchmark-search.py" --binary "$reference" --binary "$1" \
+    --output "$2" --metadata environment.json --resources --workers 1 2 4 8 \
+    --case 1000.sequential --case 1000.concurrent --case 1000.batch-many \
+    --case large.single --tail-case mixed --warmups 2 --repeats 7 --tail-repeats 40
+}
+for run in 1 2 3; do measure "$reference" "aa$run.json" || exit; done
+python3 "$scripts/search-thresholds.py" calibrate aa{1,2,3}.json --output limits.json || exit
+measure "$reference" holdout.json && python3 "$scripts/search-thresholds.py" check limits.json holdout.json
+measure "$candidate" candidate.json && python3 "$scripts/search-thresholds.py" check limits.json candidate.json
+```
+
+For each workload and worker count, the [calibration tool](../../scripts/search-thresholds.py) computes elapsed
+median and process peak memory from the raw samples. For tail series it also
+computes nearest-rank p95 of the short request in `mixed.tail`, or of elapsed
+time for other workloads. For each metric, divide the larger of the two
+same-binary measurements by the smaller in each run. The limit is the largest
+observed ratio plus 10% relative headroom, rounded up to the next hundredth.
+The 10% is a chosen allowance. The report retains each observed ratio.
+
+Freeze the limits before checking a fresh same-binary run and a deliberately
+slowed build. A check compares candidate/reference for every metric. Exit 0
+means all ratios passed, 1 identifies the breaches and 2 identifies an invalid
+comparison. A changed reference executable, recorded environment, corpus,
+workload or sampling configuration requires a new calibration. A breached
+same-binary holdout is evidence of noise to investigate before adopting that
+limit for releases. Dedicated-runner calibration and enforcement are planned
+[after 1.0.0](../../ROADMAP.md#after-the-100-release).

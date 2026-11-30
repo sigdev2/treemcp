@@ -159,6 +159,8 @@ Every build helper runs CTest after compilation. Current checks are:
 - `benchmark.mixed` exercises a late cancellation on either side of the other replies and
   checks the retry limit. In profiled test builds, `benchmark.serialization` checks the
   search encodings and the byte count of the final stdio reply.
+- `benchmark.thresholds` checks calibration from independent paired reports,
+  the p95 and memory limits, and rejection of incompatible measurements.
 - `workspace.stdio` runs when CMake finds Python 3. It uses the standard library
   and a temporary workspace to exercise filters, overlapping scopes, path and file
   limits, in-session edits, replacements, deletions and a directory swap during

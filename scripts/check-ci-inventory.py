@@ -11,7 +11,7 @@ COMMON = {
     "search.queries", "scheduler.workers", "scheduler.stdio",
     "workspace.ignore-pattern", "workspace.ignore", "workspace.stdio",
     "batch.correctness", "batch.corpus", "scheduler.publication", "benchmark.mixed",
-    "workspace.changed-read", "workspace.read-only", "workspace.entry-replacement",
+    "workspace.changed-read", "workspace.read-only", "workspace.entry-replacement", "benchmark.thresholds",
 }
 LINUX = {"batch.shared-work", "search.parallel-order", "workspace.traversal-limits"}
 TSAN = {"scheduler.workers", "scheduler.publication", "scheduler.stdio", "protocol.stdio",

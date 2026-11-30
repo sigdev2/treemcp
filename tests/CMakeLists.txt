@@ -67,7 +67,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME scheduler.stdio COMMAND "${Python3_EXECUTABLE}"
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_concurrency.py" "$<TARGET_FILE:treemcp>")
     add_test(NAME benchmark.mixed COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/check_benchmark.py")
-    list(APPEND protocol_tests benchmark.mixed)
+    add_test(NAME benchmark.thresholds COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/check_search_thresholds.py")
+    list(APPEND protocol_tests benchmark.mixed benchmark.thresholds)
     if(TREEMCP_SEARCH_PROFILE)
         add_test(NAME benchmark.serialization COMMAND "${Python3_EXECUTABLE}"
             -B "${CMAKE_CURRENT_SOURCE_DIR}/check_benchmark.py" "$<TARGET_FILE:treemcp>")

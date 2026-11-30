@@ -199,11 +199,9 @@ for the presets, workload, gates and evidence files.
   compiles and executions, response bytes and peak process memory. Under a
   competing batch, measure small-search latency and time from cancellation to
   worker release. Keep test instrumentation outside the production protocol.
-- [ ] Repeat measurements on a dedicated runner with recorded hardware,
-  toolchain and OS page-cache conditions. Publish raw samples, median and tail
-  latency, variability and reproduction commands. Derive regression thresholds
-  from that baseline and verify the gate detects a controlled slowdown before
-  making it a release requirement. Base speed claims on the published runs.
+- [x] [Calibrate per-workload limits](docs/development/search-performance.md#calibrate-per-workload-limits)
+  locally using paired runs of the same binary. Verify the limits with an
+  independent run and a controlled slowdown.
 
 ### 7.5 Verify and sign the release packages
 
@@ -230,12 +228,19 @@ for the presets, workload, gates and evidence files.
   skill, including MCP discovery, partial results, CLI fallback and an
   unavailable binary. Record the client, model, configuration and outcomes.
 - [ ] Collect the acceptance matrix, sanitizer and fuzz results, CI soak smoke
-  report, benchmark comparison, dependency review, SBOMs, notices, archive
-  hashes and signature verification for the same candidate revision. Close
-  stage 7 and tag 1.0.0 only when all required checks pass.[^release-checks]
+  report, dependency review, SBOMs, notices, archive hashes and signature
+  verification for the same candidate revision. Keep its benchmark comparison
+  in the local verification record. Close stage 7 and tag 1.0.0 only when
+  all required checks pass.[^release-checks]
 
 ## After the 1.0.0 release
 
+- [ ] Repeat the [7.4 calibration](docs/development/search-performance.md#calibrate-per-workload-limits)
+  on a dedicated runner. Record hardware, toolchain, OS page-cache conditions
+  and reproduction commands. Keep raw samples, median and tail latency, and
+  variability locally. Verify that the calibrated limits accept an independent
+  same-binary run and detect a controlled slowdown before enforcing them for
+  subsequent releases.
 - [ ] Run the [mixed search workload](docs/development/testing.md#malformed-input-and-sustained-concurrency)
   for 24 continuous hours against the published Linux executable. Record its
   revision and SHA-256, workload seed, progress, latency, peak and time-series

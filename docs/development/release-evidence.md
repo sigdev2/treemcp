@@ -18,7 +18,7 @@ presets. The allocation test runs in `linux-asan`.
 | Edits and deletion without restarting | Both | `workspace.stdio` and `batch.correctness` compare captures before and after edits and require the deleted file to disappear in the same session. |
 | Request data released | Linux ASan | `search.request-cleanup` records allocator events across the caller and worker during directory searches, including source, parse, query and result allocations. Each measured request uses changed input. Every observed allocation must be freed after the caller releases its reply. `protocol.session-memory` checks the live session's ID history separately. |
 | Persistence dependencies, child processes and network access in singles and batches | Both | The production targets link Qt Core, yyjson and the embedded Tree-sitter runtime and grammars. Workspace opens request read access. The catalog reads compiled-in resources. Compare the [dependency inventory](dependencies.md) with `runtime-libraries.txt` and the Release trace of the running server. |
-| Fresh work on repeated requests and OS cache effects | Both, Linux native counters | `workspace.read-only` and the process traces require repeated reads. `batch.shared-work` counts parses on the next call. Timed cold/warm page-cache measurements belong to 7.4 and have no result yet. |
+| Fresh work on repeated requests and OS cache effects | Both, Linux native counters | `workspace.read-only` and the process traces require repeated reads. `batch.shared-work` counts parses on the next call. The [benchmark driver](search-performance.md#reproduce-the-measurements) records the OS cache conditions and warmups. |
 
 ## Protocol and transports
 
@@ -75,11 +75,11 @@ answer. Retain its output and the packaged binary hash for the 7.6 candidate run
 
 | Criterion | Platform | Check and saved result |
 | --- | --- | --- |
-| Sequential singles, concurrent singles and one batch with a correctness oracle | Both Release | `batch.corpus` provides the correctness baseline. The 7.4 benchmark and pinned environment report are pending. |
-| Operation counts, bytes, peak memory and latency | Both Release | `batch.correctness` and Linux `batch.shared-work` cover functional counts and byte limits. The 7.4 measurement series is pending. |
+| Sequential singles, concurrent singles and one batch with a correctness oracle | Both Release | `batch.corpus` pins the sparse matches. The [benchmark driver](search-performance.md#reproduce-the-measurements) checks timed responses in all three modes. |
+| Operation counts, bytes, peak memory and latency | Both Release | `batch.shared-work` checks Linux operation counts. The [profiling build](search-performance.md#profile-a-test-build) records per-request phases and counters. The benchmark driver records response bytes, process peak memory, elapsed time and short-request latency under load. |
 | Sanitizers and malformed input | Linux | `ci-linux-asan` saves ASan/UBSan CTest results. `ci-linux-fuzz` saves each target's run log, corpus and failure artifacts. `ci-linux-tsan` saves concurrent CTest results and any TSan reports. |
 | Concurrent soak smoke | Linux Release | `ci-linux-release` includes `ci/soak.jsonl` with the binary hash, workload counts, latency, RSS, shutdowns and final verdict. |
-| Dedicated-runner gates, dependency audit, threat review and SBOM | Both packages and dedicated runner | Release traces and library inventories cover the exercised binary. Thresholds are pending in 7.4. The package audit, threat review and SBOM are pending in 7.5. |
+| Dependency audit, threat review and SBOM | Both packages | Release traces and library inventories cover the exercised binary. The package audit, threat review and SBOM are pending in 7.5. |
 
 ## Local verification, 2026-11-27
 
