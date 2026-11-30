@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(treemcp VERSION 0.1.0 LANGUAGES C CXX)
+project(treemcp VERSION 1.0.0 LANGUAGES C CXX)
 
 if(PROJECT_SOURCE_DIR STREQUAL PROJECT_BINARY_DIR)
     message(FATAL_ERROR "Use a separate build directory, for example cmake --preset linux-debug.")

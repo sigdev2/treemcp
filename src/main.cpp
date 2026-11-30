@@ -35,6 +35,7 @@ int runCall(
     const QString& input,
     const treemcp::Workspace& workspace,
     int workers,
+    int maxBatchQueries,
     QTextStream& diagnostics)
 {
     constexpr qsizetype MAX_ARGUMENT_BYTES = 1024 * 1024;
@@ -71,18 +72,20 @@ int runCall(
 
     const auto received = std::chrono::steady_clock::now();
     const QJsonValue id(1);
-    const auto reply = treemcp::Tools::call(
-        id,
-        { { "name", tool }, { "arguments", *args } },
-        [&](const QString& name, const QJsonObject& validated) -> QJsonObject {
-            const std::atomic_bool cancelled { false };
-            const auto timeout = std::chrono::milliseconds(validated.value("deadlineMs").toInt());
-            const treemcp::SearchStop stop { cancelled, received + timeout };
-            treemcp::Scheduler scheduler(workers);
-            treemcp::FileJobs files;
-            auto result = treemcp::Tools::execute(id, name, validated, workspace, stop, scheduler, &files);
-            return stop.requested() ? treemcp::Tools::deadlineReply(id, result) : result;
-        });
+    const auto reply =
+        treemcp::Tools::Catalog(maxBatchQueries)
+            .call(
+                id,
+                { { "name", tool }, { "arguments", *args } },
+                [&](const QString& name, const QJsonObject& validated) -> QJsonObject {
+                    const std::atomic_bool cancelled { false };
+                    const auto timeout = std::chrono::milliseconds(validated.value("deadlineMs").toInt());
+                    const treemcp::SearchStop stop { cancelled, received + timeout };
+                    treemcp::Scheduler scheduler(workers);
+                    treemcp::FileJobs files;
+                    auto result = treemcp::Tools::execute(id, name, validated, workspace, stop, scheduler, &files);
+                    return stop.requested() ? treemcp::Tools::deadlineReply(id, result) : result;
+                });
     if (!reply) {
         diagnostics << "Tool did not return a reply.\n";
         return 1;
@@ -162,6 +165,14 @@ int main(int argc, char* argv[])
         QStringLiteral("count"),
         QString::number(defaultWorkers));
     arguments.addOption(workersOption);
+    const QCommandLineOption batchQueriesOption(
+        QStringLiteral("max-batch-queries"),
+        QStringLiteral("Maximum queries in a batch (1 to %1, default %2).")
+            .arg(treemcp::Tools::MAX_BATCH_QUERIES)
+            .arg(treemcp::Tools::DEFAULT_BATCH_QUERIES),
+        QStringLiteral("count"),
+        QString::number(treemcp::Tools::DEFAULT_BATCH_QUERIES));
+    arguments.addOption(batchQueriesOption);
 
     QTextStream diagnostics(stderr);
     if (!arguments.parse(application.arguments())) {
@@ -207,6 +218,12 @@ int main(int argc, char* argv[])
         diagnostics << "Expected --batch-workers or --workers between 1 and 8.\n";
         return 2;
     }
+    bool validBatchQueries = false;
+    const int maxBatchQueries = arguments.value(batchQueriesOption).toInt(&validBatchQueries);
+    if (!validBatchQueries || maxBatchQueries < 1 || maxBatchQueries > treemcp::Tools::MAX_BATCH_QUERIES) {
+        diagnostics << "Expected --max-batch-queries between 1 and " << treemcp::Tools::MAX_BATCH_QUERIES << ".\n";
+        return 2;
+    }
     const QStringList ignoredDirectories = arguments.values(ignoreDirOption);
     if (!std::all_of(ignoredDirectories.begin(), ignoredDirectories.end(), treemcp::validComponent)) {
         diagnostics << "Expected a single directory name for --ignore-dir.\n";
@@ -221,13 +238,19 @@ int main(int argc, char* argv[])
         }
         if (call) {
             try {
-                return runCall(positional.at(1), arguments.value(toolArgsOption), workspace, workers, diagnostics);
+                return runCall(
+                    positional.at(1),
+                    arguments.value(toolArgsOption),
+                    workspace,
+                    workers,
+                    maxBatchQueries,
+                    diagnostics);
             } catch (const std::system_error& error) {
                 diagnostics << "Tool execution failed: " << error.what() << '\n';
                 return 1;
             }
         }
-        return treemcp::StdioServer::run(application, workspace, workers);
+        return treemcp::StdioServer::run(application, workspace, workers, maxBatchQueries);
     }
 
     QTimer::singleShot(0, &application, []() {

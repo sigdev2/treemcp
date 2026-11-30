@@ -190,7 +190,7 @@ as a scoped `structural_search`.
 
 | Input | Default | Accepted range |
 | --- | --- | --- |
-| `queries` | Required | 1 to 16 items, up to 256 KiB aggregate UTF-8 query text |
+| `queries` | Required | 1 to the configured maximum (default 16), up to 256 KiB aggregate UTF-8 query text |
 | Item `id` | Required | 1 to 128 UTF-8 bytes |
 | Item `maxMatches` | 100 | 1 to 200 |
 | `maxTotalMatches` | 200 | 1 to 200 |
@@ -198,6 +198,11 @@ as a scoped `structural_search`.
 | `maxResponseBytes` | 8 MiB | 128 KiB to 8 MiB for the full NDJSON reply |
 | `deadlineMs` | 30,000 | 1 to 300,000 milliseconds |
 | `sort` | `path` | `path` |
+
+Configure the maximum with `--max-batch-queries N` (1 through 64) when
+starting the server or invoking `call batch_search`. Read the active maximum
+from `tools/list`. If the required batch metadata alone exceeds
+`maxResponseBytes`, the call returns a tool error.
 
 The response's `items` array preserves input order and IDs. Earlier items
 receive first claim on the global match and response budgets. Matches sort by

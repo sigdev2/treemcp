@@ -216,7 +216,7 @@ private:
 
 } // namespace
 
-int run(QCoreApplication& application, const Workspace& workspace, int workers)
+int run(QCoreApplication& application, const Workspace& workspace, int workers, int maxBatchQueries)
 {
 #ifndef Q_OS_WIN
     std::signal(SIGPIPE, SIG_IGN);
@@ -241,7 +241,7 @@ int run(QCoreApplication& application, const Workspace& workspace, int workers)
             fail();
         }
     };
-    Session session(workspace, workers, publish);
+    Session session(workspace, workers, publish, maxBatchQueries);
     Framer framer;
     const Framer::Receiver receive = [&](QByteArrayView frame) {
         if (const auto reply = session.handle(frame)) {

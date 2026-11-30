@@ -13,24 +13,15 @@
 namespace treemcp::Tools {
 namespace {
 
-const QJsonArray& catalog()
+void setItemLimit(QJsonObject& descriptor, const QString& schemaName, const QString& field, int limit)
 {
-    static const QJsonArray TOOLS = []() {
-        QJsonArray tools;
-        for (const auto* name : { "languages", "query_validate", "syntax_tree", "structural_search", "batch_search" }) {
-            QFile file(QStringLiteral(":/schemas/%1.json").arg(QString::fromLatin1(name)));
-            if (!file.open(QIODevice::ReadOnly)) {
-                return QJsonArray {};
-            }
-            const QJsonObject descriptor = QJsonDocument::fromJson(file.readAll()).object();
-            if (descriptor.value("name") != QString::fromLatin1(name)) {
-                return QJsonArray {};
-            }
-            tools.append(descriptor);
-        }
-        return tools;
-    }();
-    return TOOLS;
+    auto schema = descriptor.value(schemaName).toObject();
+    auto properties = schema.value("properties").toObject();
+    auto array = properties.value(field).toObject();
+    array.insert("maxItems", limit);
+    properties.insert(field, array);
+    schema.insert("properties", properties);
+    descriptor.insert(schemaName, schema);
 }
 
 QJsonArray textContent(const QString& text)
@@ -156,15 +147,36 @@ QJsonObject dataReply(const QJsonValue& id, const QJsonObject& data)
           { "content", textContent(QString::fromUtf8(SearchProfile::compactJson(QJsonDocument(data)))) } });
 }
 
-QJsonObject list(const QJsonValue& id, const QJsonObject& params)
+Catalog::Catalog(int maxBatchQueries)
+{
+    for (const auto* name : { "languages", "query_validate", "syntax_tree", "structural_search", "batch_search" }) {
+        QFile file(QStringLiteral(":/schemas/%1.json").arg(QString::fromLatin1(name)));
+        if (!file.open(QIODevice::ReadOnly)) {
+            tools = {};
+            return;
+        }
+        auto descriptor = QJsonDocument::fromJson(file.readAll()).object();
+        if (descriptor.value("name") != QString::fromLatin1(name)) {
+            tools = {};
+            return;
+        }
+        if (descriptor.value("name") == "batch_search") {
+            setItemLimit(descriptor, "inputSchema", "queries", maxBatchQueries);
+            setItemLimit(descriptor, "outputSchema", "items", maxBatchQueries);
+        }
+        tools.append(descriptor);
+    }
+}
+
+QJsonObject Catalog::list(const QJsonValue& id, const QJsonObject& params) const
 {
     if (params.contains("cursor")) {
         return JsonRpc::error(id, -32602, QStringLiteral("Invalid tool list cursor"));
     }
-    if (catalog().isEmpty()) {
+    if (tools.isEmpty()) {
         return JsonRpc::error(id, -32603, QStringLiteral("Cannot read the embedded tool catalog"));
     }
-    return JsonRpc::success(id, { { "tools", catalog() } });
+    return JsonRpc::success(id, { { "tools", tools } });
 }
 
 QJsonObject deadlineReply(const QJsonValue& id, const QJsonObject& reply)
@@ -221,7 +233,7 @@ QJsonObject execute(
     return reply;
 }
 
-std::optional<QJsonObject> call(const QJsonValue& id, const QJsonObject& params, const Runner& run)
+std::optional<QJsonObject> Catalog::call(const QJsonValue& id, const QJsonObject& params, const Runner& run) const
 {
     const QJsonValue name = params.value("name");
     const QJsonValue arguments = params.value("arguments");
@@ -231,7 +243,7 @@ std::optional<QJsonObject> call(const QJsonValue& id, const QJsonObject& params,
             -32602,
             QStringLiteral("Expected a tool name and optional arguments object for a synchronous call"));
     }
-    for (const auto tool : catalog()) {
+    for (const auto tool : tools) {
         const QJsonObject descriptor = tool.toObject();
         if (name != descriptor.value("name")) {
             continue;

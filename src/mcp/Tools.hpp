@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <optional>
+#include <QJsonArray>
 #include <QJsonObject>
 
 namespace treemcp {
@@ -16,9 +17,19 @@ namespace treemcp::Tools {
 
 QJsonObject dataReply(const QJsonValue& id, const QJsonObject& data);
 QJsonObject deadlineReply(const QJsonValue& id, const QJsonObject& reply = {});
-QJsonObject list(const QJsonValue& id, const QJsonObject& params);
-using Runner = std::function<std::optional<QJsonObject>(const QString&, const QJsonObject&)>;
-std::optional<QJsonObject> call(const QJsonValue& id, const QJsonObject& params, const Runner& run);
+inline constexpr int DEFAULT_BATCH_QUERIES = 16;
+inline constexpr int MAX_BATCH_QUERIES = 64;
+
+class Catalog {
+public:
+    explicit Catalog(int maxBatchQueries = DEFAULT_BATCH_QUERIES);
+    using Runner = std::function<std::optional<QJsonObject>(const QString&, const QJsonObject&)>;
+    QJsonObject list(const QJsonValue& id, const QJsonObject& params) const;
+    std::optional<QJsonObject> call(const QJsonValue& id, const QJsonObject& params, const Runner& run) const;
+
+private:
+    QJsonArray tools;
+};
 QJsonObject execute(
     const QJsonValue& id,
     const QString& name,

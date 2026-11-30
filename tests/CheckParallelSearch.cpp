@@ -52,11 +52,12 @@ QJsonObject search(
     const std::atomic_bool& cancelled,
     int limit)
 {
+    const treemcp::Tools::Catalog catalog;
     const QJsonObject arguments { { "paths", QJsonArray { ".", "missing.py" } },
                                   { "language", "python" },
                                   { "query", "(identifier) @name" },
                                   { "maxMatches", limit } };
-    const auto reply = treemcp::Tools::call(
+    const auto reply = catalog.call(
         1,
         { { "name", "structural_search" }, { "arguments", arguments } },
         [&](const QString& name, const QJsonObject& validated) {

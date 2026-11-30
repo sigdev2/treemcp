@@ -67,6 +67,10 @@ python tests/check_opencode.py /absolute/path/to/treemcp \
   --client /absolute/path/to/opencode --base-url http://127.0.0.1:8080/v1 --model local-model
 ```
 
+For release qualification, point the positional executable argument at the
+extracted archive's binary and add `--package-root /path/to/extracted-tree`.
+This loads the configuration, skill, CLI guide and fixture from that package.
+
 The runner installs the integration into a temporary Git project, configures the
 local model there and uses private OpenCode data directories. It checks skill
 loading, tool choices, captures, batch statistics, invalid queries, partial results,

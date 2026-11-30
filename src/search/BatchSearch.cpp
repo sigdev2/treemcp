@@ -292,7 +292,7 @@ struct Batch {
                                  { "queryExecutions", executions } } } };
     }
 
-    QJsonObject finish(const QJsonValue& id, int byteLimit)
+    SingleFile::Result finish(const QJsonValue& id, int byteLimit)
     {
         // A traversal timeout can leave useful hits. Give their bounded prefix a short
         // finalization window. Explicit cancellation still takes effect between entries.
@@ -303,6 +303,9 @@ struct Batch {
         // Charge the empty envelope (including LF), then each entry in both structured and escaped text content.
         qsizetype remaining =
             byteLimit - SearchProfile::compactJson(QJsonDocument(Tools::dataReply(id, data))).size() - 1;
+        if (remaining < 0) {
+            return QStringLiteral("Batch metadata exceeds maxResponseBytes");
+        }
         QJsonArray entries = data.value("items").toArray();
         bool full = false;
         bool truncated = false;

@@ -3,6 +3,7 @@
 
 #include "JsonRpc.hpp"
 #include "Scheduler.hpp"
+#include "Tools.hpp"
 
 #include <QHash>
 #include <QObject>
@@ -23,7 +24,11 @@ struct Workspace;
 class Session : public QObject {
 public:
     using ReplyWriter = std::function<void(const QJsonObject&)>;
-    explicit Session(const Workspace& searchWorkspace, int workers = 1, ReplyWriter writer = {});
+    explicit Session(
+        const Workspace& searchWorkspace,
+        int workers = 1,
+        ReplyWriter writer = {},
+        int maxBatchQueries = Tools::DEFAULT_BATCH_QUERIES);
     ~Session() override;
     void shutdown();
     std::optional<QJsonObject> handle(QByteArrayView frame);
@@ -60,6 +65,7 @@ private:
     QJsonObject initialize(const QJsonValue& id, const QJsonObject& params);
 
     const Workspace& workspace;
+    const Tools::Catalog catalog;
     const int maxRequests;
     ReplyWriter publish;
     Scheduler scheduler;

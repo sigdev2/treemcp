@@ -99,16 +99,25 @@ int main()
     }
     QJsonObject args { { "paths", QJsonArray { ".", "a.py", "." } }, { "queries", queries } };
     std::atomic_bool cancelled = false;
+    const treemcp::Tools::Catalog catalog;
     treemcp::Scheduler scheduler(4);
     auto deadline = Clock::now() + std::chrono::seconds(30);
     const auto call = [&] {
-        return treemcp::Tools::call(
-                   1,
-                   { { "name", "batch_search" }, { "arguments", args } },
-                   [&](const QString& name, const QJsonObject& admitted) {
-                       treemcp::FileJobs files;
-                       return treemcp::Tools::execute(1, name, admitted, workspace, { cancelled, deadline }, scheduler, &files);
-                   })
+        return catalog
+            .call(
+                1,
+                { { "name", "batch_search" }, { "arguments", args } },
+                [&](const QString& name, const QJsonObject& admitted) {
+                    treemcp::FileJobs files;
+                    return treemcp::Tools::execute(
+                        1,
+                        name,
+                        admitted,
+                        workspace,
+                        { cancelled, deadline },
+                        scheduler,
+                        &files);
+                })
             ->value("result")
             .toObject();
     };

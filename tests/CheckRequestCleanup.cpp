@@ -44,6 +44,7 @@ int main()
     QTemporaryDir directory;
     QFile file(directory.filePath("source.py"));
     const treemcp::Workspace workspace { treemcp::WorkspaceNode::openRoot(directory.path()), {} };
+    const treemcp::Tools::Catalog catalog;
     treemcp::Scheduler scheduler(1);
     const std::atomic_bool cancelled = false;
     using Clock = std::chrono::steady_clock;
@@ -79,7 +80,7 @@ int main()
             }
             size_t withReply = 0;
             {
-                auto reply = treemcp::Tools::call(1, params, [&](const QString& tool, const QJsonObject& admitted) {
+                auto reply = catalog.call(1, params, [&](const QString& tool, const QJsonObject& admitted) {
                     treemcp::FileJobs files;
                     return treemcp::Tools::execute(
                         1,

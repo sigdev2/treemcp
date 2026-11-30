@@ -10,6 +10,7 @@ and uses that directory when `cwd` is omitted. Resolve a relative
 `--workspace-root` against this server working directory. If the command
 omits `--workspace-root`, use the server working directory as the root.
 Pass that root to the CLI and copy each configured `--ignore-dir` option.
+For batches, also copy the configured `--max-batch-queries` value.
 When there is no server configuration, use the active project directory and
 the built-in exclusions. If a configured root or its exclusions cannot be
 determined, stop and report which settings are unavailable.

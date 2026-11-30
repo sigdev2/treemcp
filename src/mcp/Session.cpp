@@ -14,8 +14,9 @@ constexpr qsizetype MAX_SESSION_REQUESTS = 16384;
 
 } // namespace
 
-Session::Session(const Workspace& searchWorkspace, int workers, ReplyWriter writer) :
+Session::Session(const Workspace& searchWorkspace, int workers, ReplyWriter writer, int maxBatchQueries) :
         workspace(searchWorkspace),
+        catalog(maxBatchQueries),
         maxRequests(std::max(32, 4 * workers) + workers),
         publish(std::move(writer)),
         scheduler(workers)
@@ -274,10 +275,10 @@ std::optional<QJsonObject>
         return JsonRpc::error(id, -32002, QStringLiteral("Complete initialization first"));
     }
     if (request.method == "tools/list") {
-        return Tools::list(id, params);
+        return catalog.list(id, params);
     }
     if (request.method == "tools/call") {
-        return Tools::call(id, params, [&](const QString& name, const QJsonObject& args) {
+        return catalog.call(id, params, [&](const QString& name, const QJsonObject& args) {
             return schedule(id, name, args, received, frameBytes);
         });
     }

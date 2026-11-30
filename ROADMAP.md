@@ -224,7 +224,7 @@ See the [signed 0.1.0 candidate record](docs/development/release-evidence.md#sig
 
 ### 7.6 Qualify the 1.0.0 candidate
 
-- [ ] Resolve the [stable batch-limit contract](docs/reference/requirements.md#open-contract-decisions)
+- [x] Resolve the [stable batch-limit contract](docs/reference/requirements.md#stable-batch-limit-contract)
   and check that advertised schemas match the enforced limits before tagging.
 - [ ] Run the pinned OpenCode 2.1.4 scenarios with the packaged executable and
   skill, including MCP discovery, partial results, CLI fallback and an
@@ -251,7 +251,7 @@ See the [signed 0.1.0 candidate record](docs/development/release-evidence.md#sig
 
 ## Open design decisions
 
-- [ ] Resolve the open contract decisions in [requirements notes](docs/reference/requirements.md).
+- [x] Define the [stable batch-limit contract](docs/reference/requirements.md#stable-batch-limit-contract).
 - [ ] Profile scheduler weights, batch admission costs and memory budgets.
 - [ ] Select release sandbox profiles and large-file opt-in policy.
 - [ ] Decide whether a future stateless pagination API is useful.

@@ -12,7 +12,6 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-INTEGRATION = ROOT / "integrations/opencode-v2"
 SKILL = "structural-search"
 REFERENCE = f".opencode/skills/{SKILL}/references/cli-call.md"
 
@@ -132,6 +131,8 @@ def exercise_fallback(cli, workspace, env, config):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server", type=Path)
+    parser.add_argument("--package-root", type=Path,
+                        help="Use the integration and fixtures installed in this extracted archive")
     parser.add_argument("--client", default="opencode")
     parser.add_argument("--base-url", required=True, help="Local OpenAI-compatible chat endpoint including /v1")
     parser.add_argument("--model", required=True, help="Tool-capable model ID at that endpoint")
@@ -145,8 +146,11 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         workspace = root / "workspace"
-        shutil.copytree(INTEGRATION, workspace)
-        shutil.copytree(ROOT / "tests/fixtures/opencode/src", workspace / "src")
+        source = args.package_root / "share/doc/treemcp" if args.package_root else ROOT
+        if args.package_root and args.server.resolve() != (args.package_root / "bin" / args.server.name).resolve():
+            parser.error("server must be the executable in the extracted package's bin directory")
+        shutil.copytree(source / "integrations/opencode-v2", workspace)
+        shutil.copytree(source / "tests/fixtures/opencode/src", workspace / "src")
         subprocess.run(["git", "init", "-q"], cwd=workspace, check=True)
         env = dict(os.environ, TREEMCP_EXECUTABLE=str(args.server.resolve()), OPENCODE_TEST_HOME=str(root / "home"))
         for key in ("CONFIG", "DATA", "CACHE", "STATE"):

@@ -33,8 +33,11 @@ executable suites and the evidence required for each:
 - [Performance and hardening](../development/acceptance.md#performance-and-hardening):
   correctness-checked benchmarks, sanitizers, fuzzing and sustained concurrent load.
 
-## Open contract decisions
+## Stable batch-limit contract
 
-Before publishing stable schemas, define how an administrator may select batch
-sizes above the default 16 and below the hard cap 64. Advertised schemas must
-reflect the active limit.
+Set `--max-batch-queries N` on the server command line to admit 1 through N
+queries per batch. N defaults to 16 and accepts integers from 1 through 64.
+The limit is fixed for the process lifetime. MCP discovery advertises N on
+both input `queries` and output `items`. MCP calls and one-shot CLI calls
+validate against the same active schema. A request above N fails as a tool
+error before admission. The aggregate query-text limit is 256 KiB at every N.

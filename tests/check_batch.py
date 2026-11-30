@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -67,6 +68,34 @@ def check_limits(call):
     for args in invalid:
         result = call("batch_search", **{"queries": [q], "paths": ["."], **args})
         assert result.get("isError"), args
+
+
+def check_configured_limit(executable, root):
+    for maximum, options in ((16, ()), (1, ("--max-batch-queries", "1")),
+                             (23, ("--max-batch-queries", "23")), (64, ("--max-batch-queries", "64"))):
+        queries = [query(str(i)) for i in range(maximum + 1)]
+        with wire_session(executable, root, *options) as (_, _, request):
+            tools = request("tools/list", {})["tools"]
+            tool, = [tool for tool in tools if tool["name"] == "batch_search"]
+            assert tool["inputSchema"]["properties"]["queries"]["maxItems"] == maximum
+            assert tool["outputSchema"]["properties"]["items"]["maxItems"] == maximum
+            assert tool["outputSchema"]["properties"]["diagnostics"]["maxItems"] == 16
+            for count in (maximum, maximum + 1):
+                arguments = params(queries[:count])
+                mcp = request("tools/call", arguments)
+                cli = subprocess.run([executable, "--workspace-root", root, *options,
+                                      "call", "batch_search", "--args", "-"],
+                                     input=json.dumps(arguments["arguments"]).encode(), capture_output=True, timeout=10)
+                if count == maximum:
+                    items = complete(mcp["structuredContent"])
+                    assert [item["id"] for item in items] == [q["id"] for q in queries[:count]]
+                    assert cli.returncode == 0 and json.loads(cli.stdout) == mcp["structuredContent"]
+                else:
+                    assert mcp["isError"] and "Invalid list for queries" in mcp["content"][0]["text"]
+                    assert cli.returncode == 1 and b"Invalid list for queries" in cli.stderr
+    for invalid in ("0", "65", "1.5", "invalid"):
+        cli = subprocess.run([executable, "--max-batch-queries", invalid, "call", "languages"], capture_output=True)
+        assert cli.returncode == 2 and not cli.stdout and b"--max-batch-queries" in cli.stderr
 
 
 def check_search(executable, root):
@@ -260,6 +289,7 @@ if __name__ == "__main__":
         if sys.argv[2] == "corpus":
             corpus(executable, root)
         else:
+            check_configured_limit(executable, root)
             check_search(executable, root)
             check_order(executable, root)
             check_item_limits(executable, root)
