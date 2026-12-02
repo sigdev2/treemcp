@@ -19,11 +19,38 @@ or logs. CPack source packaging is explicitly blocked; use `git archive` on a re
 commit for source distribution. Release evidence should record toolchain versions without usernames,
 machine names, private directory layouts or authentication data.
 
+## Branches and releases
+
+`main` is the default branch. It records completed stages, including intermediate
+milestones and final releases. `dev` is the long-lived integration branch.
+
+1. Start each task from the current `dev` in a separate branch. Make intermediate
+   commits there and target `dev` when opening a pull request.
+2. Squash the completed task into one commit on `dev`. Once the squash commit is
+   on the remote `dev`, delete the task branch locally and on GitHub.
+3. When all tasks for a stage are in `dev`, merge `dev` into `main` and push
+   `main`. Use a fast-forward for this promotion so both branches share the
+   stage commits. Keep `dev` for the next stage.
+4. To publish a version, tag the reviewed release commit on `main` after the
+   promotion. Keep published tags on their original commits so downloaded
+   packages can always be verified against the same source.
+
 ## Binary releases on GitHub
 
-To publish a reviewed version, set the project version in `CMakeLists.txt` and
-push a tag of the form `vX.Y.Z` at that commit. Pushing the tag starts automatic
-publication. For example, tag `v0.1.0` requires project version `0.1.0`.
+Set the project version in `CMakeLists.txt` as part of the stage work. After
+promotion, verify the commit and version on `origin/main`. Create an annotated
+tag of the form `vX.Y.Z` and push that tag to start automatic publication.
+For example, these commands publish version `1.2.3` from the reviewed tip of `main`.
+
+```bash
+git fetch origin main
+git log -1 --oneline origin/main
+git tag -a v1.2.3 origin/main -m "TreeMCP 1.2.3"
+git push origin refs/tags/v1.2.3
+```
+
+The tag workflow checks that the tagged commit belongs to `main` and that the
+tag matches the CMake project version before signing or publishing packages.
 
 The Release jobs configure `-DTREEMCP_RELEASE_AUDIT=ON` on the reference kits.
 CPack matches staged libraries to their providers, includes their notices, and
@@ -33,9 +60,9 @@ installed OpenCode CLI example inside Windows Server Core LTSC 2022 or Ubuntu
 22.04. Python and Docker run on the test driver. Only the package and the
 operating system runtime are visible to the executable.
 
-Pushes to `release-candidate/*` run the same signing and verification jobs as
-version tags. Retrieve `signed-packages` from that Actions run. A version tag
-also publishes the six verified files in GitHub Releases. Signing uses the
+For a signed candidate, run the CI workflow manually on `main` after promotion
+and retrieve `signed-packages` from that Actions run. A version tag also
+publishes the six verified files in GitHub Releases. Signing uses the
 GitHub-hosted `.github/workflows/ci.yml` identity in `sigdev2/treemcp` and a
 short-lived Sigstore certificate. Only the signing job requests OIDC and
 attestation write access. Only the tag publication job requests repository
@@ -47,7 +74,8 @@ Use a clean directory with the two archives, their two `.cdx.json` SBOMs,
 `SHA256SUMS` and `SHA256SUMS.sigstore.json`. Use GitHub CLI with attestation
 support and GNU sha256sum (Linux, WSL or Git Bash). Set `REF` to the expected
 full tag ref and `COMMIT` to the independently reviewed 40-character Git commit.
-For a candidate, use the full candidate branch ref and its reviewed commit.
+For a manually signed candidate, use `refs/heads/main` and the reviewed commit
+from its workflow run.
 The signing workflow is the same for both.
 
 ```bash

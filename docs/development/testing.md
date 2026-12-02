@@ -2,8 +2,10 @@
 
 ## Continuous integration
 
-The GitHub Actions workflow runs on pushes and pull requests and supports manual
-dispatch. It builds the Windows/MinGW and Linux Debug and Release presets plus
+GitHub Actions runs CI on pull requests, pushes to `dev` and `main`, and version
+tags. Use manual dispatch to test a task branch before opening a pull request
+or to build a [signed candidate on `main`](publication.md#binary-releases-on-github).
+CI builds the Windows/MinGW and Linux Debug and Release presets plus
 `linux-asan`, `linux-tsan` and `linux-fuzz` with Qt 6.4.1. A separate job checks
 `src/` and the native fuzz targets with clang-format 15.
 Each configuration verifies every file in `third_party/` against `SHA256SUMS`,
