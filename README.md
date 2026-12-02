@@ -20,10 +20,27 @@ TreeMCP supports **C, C++, Rust, Python, JavaScript, TypeScript, TSX, Go, and Ja
 
 ## Install
 
-Build from source with CMake 3.22+, a C++20 compiler, and Qt Core 6.4.1+.
-After installation, add the installed `bin` directory to your `PATH` to use the
-CLI from any project.
-[Windows build](docs/getting-started/windows.md) · [Linux and WSL build](docs/getting-started/linux.md) · [Installation](docs/getting-started/deployment.md)
+Run the command for your platform to install the latest release for your user.
+Run it again to update. The installer verifies the archive's SHA-256 checksum
+and runs TreeMCP's self-check before switching to the downloaded version.
+
+**Windows x64** · PowerShell
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod -ErrorAction Stop https://raw.githubusercontent.com/sigdev2/treemcp/main/scripts/install.ps1)))
+```
+
+**Linux x86-64, including WSL** · Bash
+
+```bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/sigdev2/treemcp/main/scripts/install.sh | bash) && export PATH="$HOME/.local/bin:$PATH"
+```
+
+Run `treemcp --version` to check the installation. Windows includes Qt and the
+compiler runtime DLLs. Linux includes Qt and its supporting libraries and uses
+the system's glibc and loader. The v1.0.0 Linux package requires glibc 2.35 or
+newer and is tested on Ubuntu 22.04.
+[Release downloads](https://github.com/sigdev2/treemcp/releases/latest) · [Install paths and updates](docs/getting-started/deployment.md#release-installation)
 
 ## Use with MCP
 

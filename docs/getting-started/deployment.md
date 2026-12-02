@@ -1,5 +1,29 @@
 # Installation and deployment
 
+## Release installation
+
+The [one-command installer](../../README.md#install) installs the latest stable
+GitHub release for the current user. Use the following stable executable paths
+in MCP clients so the configuration also works after an update.
+
+| Platform | Executable | Release directories |
+| --- | --- | --- |
+| Windows x64 | `%LOCALAPPDATA%\Programs\TreeMCP\bin\treemcp.exe` | `%LOCALAPPDATA%\Programs\TreeMCP\treemcp-<version>-win64` |
+| Linux x86-64 and WSL | `~/.local/bin/treemcp` | `${XDG_DATA_HOME:-$HOME/.local/share}/treemcp/treemcp-<version>-Linux` |
+
+Windows adds the executable directory to your user `PATH` and the current
+PowerShell session. The Linux command adds `~/.local/bin` to the current shell's
+`PATH`. If that directory was missing, the installer also adds it to `~/.bashrc`
+and the active Bash login profile for future terminals.
+
+Run the same command to update, then restart any running TreeMCP clients to
+use the new version. Earlier release directories are kept for running processes.
+You can remove older versions after restarting your clients. For a previous
+manual installation, point your MCP client at the stable path above. If a
+different command already occupies that path, move it before installing.
+
+## Source deployment
+
 Builds and packages are platform-specific. Build Windows binaries on Windows and
 Linux binaries on Linux or WSL. An installed directory can be relocated on a compatible
 system without preserving the build machine's Qt or compiler installation paths.
