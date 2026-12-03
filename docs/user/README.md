@@ -1,0 +1,48 @@
+# TreeMCP user guide
+
+[Install or update](install.md) · [Tool reference](tools.md) · [OpenCode setup](opencode.md)
+
+## First search from the terminal
+
+After installing TreeMCP, try this search in Bash or PowerShell. It searches
+the included string, so it also works in an empty directory.
+
+```sh
+echo '{"language":"python","source":"def answer(): pass","query":"(function_definition name: (identifier) @name)"}' | treemcp call structural_search --args -
+```
+
+Look for `answer` in the capture named `name`. The query selects a function
+definition and captures just its name. Its byte range starts at 4 and ends
+before 10. To search your own project, replace `"source":"def answer(): pass"`
+with `"paths":["."]` and run the command from the project root.
+
+### CLI input and output
+
+Use `treemcp [--workspace-root DIR] call TOOL [--args JSON|-]`. The current
+directory is the default root. Use `--args -` to read one UTF-8 JSON object
+from stdin (up to 1 MiB). Omitting `--args` passes an empty object, as in
+`treemcp call languages`.
+
+For non-ASCII input in Windows PowerShell, set both pipe and console encodings
+before running the command.
+
+```powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = $OutputEncoding
+```
+
+| Exit | What to check |
+| --- | --- |
+| 0 | Read the JSON line on stdout. Inspect `valid` for query validation and the completion flags for searches. |
+| 1 | Read stderr for a tool or I/O failure. |
+| 2 | Check command syntax, argument JSON and the workspace path. |
+
+## Connect an MCP client
+
+1. In your client's MCP settings, add a **local stdio server**. Set the executable to the absolute path of the installed `treemcp` or `treemcp.exe`. [Executable paths](install.md#paths-and-updates)
+2. Supply two arguments, `--workspace-root` and the absolute path to your project. Pass a path containing spaces as one argument.
+3. Connect the client. Ask “Use TreeMCP to find the Python function definitions in `src` and show their file locations.”
+
+Clients using MCP revision `2025-11-25` can discover all five tools with
+`tools/list` and invoke one with `tools/call`. OpenCode users can copy the
+supplied project configuration and skill. [OpenCode instructions](opencode.md)

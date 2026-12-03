@@ -1,51 +1,48 @@
-# Code style
+# C++ conventions
 
-Follow [StyleGuide.CPP.md](../../StyleGuide.CPP.md) for C++20 naming, ownership,
-declarations and Qt conventions. Use the supplied [.clang-format](../../.clang-format)
-with **clang-format 15**. Do not format vendored sources.
+Use C++20, Qt Core and clang-format **15** with the repository's
+[formatter configuration](../../.clang-format). Run
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/format.ps1 -Check`
+from the checkout. Omit `-Check` to format. Keep vendored files byte-identical
+to their reviewed hashes. Apply `treemcp_set_warnings` to each project C++
+target and fix warnings in all build configurations.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/format.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/format.ps1 -Check
-```
+## Names and declarations
 
-The helper uses `clang-format` from PATH. Pass `-ClangFormat` to select another
-executable, such as `clang-format-15`. Use version 15 with the supplied rules.
+| Kind | Convention |
+| --- | --- |
+| Types, aliases and scoped enum members | UpperCamelCase. Treat abbreviations as words. Prefer scoped enums. For required implicit integer conversion, use an uppercase unscoped enum with enum-prefixed members. |
+| Static constants | UPPER_SNAKE_CASE. Use static constexpr for compile-time class constants and define other static const members in the implementation. |
+| Variables and functions | lowerCamelCase. Omit type and storage prefixes. Keep foreign API names intact. Use get/set for properties and is/has for booleans. |
+| Files and namespaces | Match class and free-function namespace names to the file. Use a short lowercase word for a module namespace and UpperCamelCase for a group of free functions. |
+| Qt | Use UpperCamelCase for object names. Name a signal for the event and its handler with an on prefix. |
 
-On Linux with clang-format 15 installed:
+- Order sections public, signals, protected, private. In public and protected sections, put static constants and methods before constructors, destructor and other methods. In private, place constants before variables and data before methods, static first within each group. Keep fields private except in plain data structs.
+- Mark constructors and conversion operators explicit unless implicit conversion is justified. Mark overrides with both virtual and override. Initialize scalar fields and pointers, and order constructor initializers by declaration. Mark fields fixed at construction const when the type does not need value assignment.
+- Include the matching header first, then project, Qt/third-party, and standard/system headers in separate groups. Use quotes for project headers, forward declarations for pointer/reference-only dependencies, and `TREEMCP_` include guards. Keep file-local helpers and constants in an unnamed namespace in the implementation. Keep namespace imports out of headers.
+- Prefer early returns. Keep assignment and declarations outside conditions. Split deeply nested conditions and ternaries while preserving short-circuit evaluation. Use braces for control flow and explicit parentheses for mixed logical and bitwise operations. List every enumerator in an exhaustive switch so a new value triggers a warning.
+- Use explicit null comparisons, named casts and const methods for observers. Explain unavoidable reinterpret or const casts. Pass expensive read-only arguments by const reference. Name unused parameters only in declarations and mark platform-dependent uses with `[[maybe_unused]]`. Reserve `auto` for obvious or cumbersome types.
 
-```bash
-find src -type f \( -name '*.cpp' -o -name '*.hpp' \) -print0 |
-  xargs -0 clang-format-15 --dry-run --Werror
-```
+## Ownership, callbacks and threads
 
-The formatter's `Standard: c++17` setting controls formatting interpretation;
-the actual compiler standard is C++20 in CMake and the style guide. It is retained
-as supplied and can be revised when newer syntax requires a formatting policy.
+Raw pointers borrow. Prefer unique ownership, shared ownership only when
+required, and parent ownership for QObjects. Use a context object for deferred
+Qt functors, member-pointer connections and explicit lambda captures. Use
+ordinary methods as handlers and Qt slots where meta-object discovery requires
+them. Avoid emitting signals during destruction.
 
-Apply examples from the guide to the `treemcp` namespace and `TREEMCP_` header guards.
-Project requirements constrain its general concurrency advice: Qt Core is the only
-Qt runtime module, and the scheduler uses bounded admission and explicit fairness. Do not add QtConcurrent or use the QThreadPool queue as that scheduler.
+Pass a stored callback by value and move it into its owner. Pass a synchronously
+invoked callback by const reference. A captured reference must outlive the
+lambda. Capture deferred data by value or move. Guard a same-thread QObject
+of uncertain lifetime with QPointer. Across threads, deliver work through the
+owner's event loop.
 
-Write documentation, comments, errors and diagnostic messages in English. Keep
-architectural explanations in [internals](../internals/README.md), and use comments
-for local invariants that cannot be expressed clearly by names and types.
+Use workers in the bounded scheduler for searches. Keep mutexes with the data
+they protect and lock through RAII. Release locks before invoking callbacks or
+emitting signals. Copy shared container elements before unlocking. Use const
+iteration over shared Qt containers to avoid detaching and reserve capacity
+once when a useful size is known.
 
-## Compiler warnings
-
-Every project C++ target uses `treemcp_set_warnings` from
-[`cmake/Warnings.cmake`](https://github.com/sigdev2/treemcp/blob/v1.0.0/cmake/Warnings.cmake) in the source checkout. Strict warnings and
-warnings-as-errors are mandatory in Debug, Release and sanitizer builds.
-
-GCC and Clang use `-Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion
--Wsign-conversion -Wformat=2`, plus checks for casts, virtual functions, enum
-coverage, implicit fallthrough, null dereferences, undefined preprocessor symbols,
-missing declarations and floating-point promotion. GCC also checks duplicated
-conditions and branches, logical operators, format bounds and signedness, and
-unnecessary casts. The CMake file defines the complete compiler-specific list.
-MSVC uses `/W4 /WX /permissive-`.
-
-Fix warnings in project code instead of suppressing them or weakening the flags.
-Apply the same policy when adding a target. Vendored Tree-sitter runtime and
-generated grammar sources retain upstream compiler defaults and pinned checksums;
-dependency headers are system includes. Qt is provided as a prebuilt dependency.
+Write documentation, diagnostics and comments in English. Explain ownership,
+thread affinity, side effects or caller obligations where names and types leave
+them unclear. Keep cross-module decisions in the [architecture guide](architecture.md).

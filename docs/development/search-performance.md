@@ -1,7 +1,6 @@
 # Search performance
 
-The [benchmark driver](https://github.com/sigdev2/treemcp/blob/v1.0.0/scripts/benchmark-search.py) in the source checkout creates a versioned
-corpus and verifies its pinned SHA-256 digests before starting. The 1,000- and
+Run `scripts/benchmark-search.py` from the source checkout. It verifies the corpus hashes before timing. The 1,000- and
 10,000-file workloads share their generator with `batch.corpus`. The driver
 checks the sparse matches against independent path, range and capture values.
 It also compares every timed response with a fresh one-worker baseline on the
@@ -48,26 +47,16 @@ This records JSON lines keyed by process and JSON-RPC ID. Production Release
 builds omit the instrumentation. Compare instrumented timings within a separate
 series because phase timers add work to each file and match.
 
-The profile includes selected files, logical read calls, parse attempts, query
-compiles and executions, queue waits, match collection and serialization. For
-scoped structural search, `committed` counts files merged in discovery order.
-Read or parse counts above it show speculative work at early termination.
-Subtract `listVisitor` from `list` to measure directory enumeration exclusive
-of callbacks. Scan time includes coordinator waits, and query time includes
-collection. `serialize` sums individual compact JSON encodings during search,
-including byte-budget checks and the MCP text content. For a published stdio
-reply, add the `ns` of its `wireSerialize` event to include the final envelope
-and LF. Match by PID and request ID. Wire bytes are recorded before queueing
-the reply. `busy` includes file work on borrowed worker slots. Divide it by
-workers times request wall time for the share of worker capacity used by the
-request. `collectLock` reports lock acquisition count and total wait time.
+| Profile fields | Interpretation |
+| --- | --- |
+| Reads, parse attempts, query compiles/executions, `committed` | Reads or parses above files committed in discovery order measure speculation. |
+| `list`, `listVisitor`, query time | Subtract visitor time from listing time for enumeration alone. Scan time includes waits and query time includes match collection. |
+| `serialize`, `wireSerialize` | Sum search encodings and final envelope time. Match by PID and request ID. Wire bytes include LF. |
+| `busy`, `collectLock` | Divide busy time by workers × wall time for worker utilization, including borrowed slots. Lock counts and wait time show collection contention. |
+| `cancel`, `finished`, `released` | Join timestamps to sample process/request IDs for cancellation-to-cleanup latency. Queued cancellation emits `released`. |
 
-In mixed workloads, join sample IDs and process IDs to `cancel` and `finished`
-events. Their timestamp difference measures time from server cancellation to
-completion of request cleanup. A `released` event covers cancellation before
-the request started. In a profiled build, pass `--batch-buffer` once per
-`--binary` to compare collection sizes from 1 to 64 on the same executable.
-A size of one collects each match directly under the lock.
+Use one `--batch-buffer` per `--binary` to compare group sizes 1–64 in a
+profiled build. A value of one merges each match under the lock.
 
 ## Regression thresholds
 
@@ -104,7 +93,7 @@ measure "$reference" holdout.json && python3 "$scripts/search-thresholds.py" che
 measure "$candidate" candidate.json && python3 "$scripts/search-thresholds.py" check limits.json candidate.json
 ```
 
-For each workload and worker count, the [calibration tool](https://github.com/sigdev2/treemcp/blob/v1.0.0/scripts/search-thresholds.py) computes elapsed
+For each workload and worker count, the calibration tool computes elapsed
 median and process peak memory from the raw samples. For tail series it also
 computes nearest-rank p95 of the short request in `mixed.tail`, or of elapsed
 time for other workloads. For each metric, divide the larger of the two
@@ -119,4 +108,4 @@ comparison. A changed reference executable, recorded environment, corpus,
 workload or sampling configuration requires a new calibration. A breached
 same-binary holdout is evidence of noise to investigate before adopting that
 limit for releases. Dedicated-runner calibration and enforcement are planned
-[after 1.0.0](../../ROADMAP.md#after-the-100-release).
+[after 1.0.0](roadmap.md#after-the-100-release).

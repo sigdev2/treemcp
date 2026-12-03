@@ -79,9 +79,10 @@ if(TREEMCP_ENABLE_FUZZING)
 endif()
 
 include(cmake/Deployment.cmake)
-install(FILES README.md ROADMAP.md LICENSE StyleGuide.CPP.md .clang-format
+install(FILES README.md LICENSE .clang-format
     DESTINATION "${CMAKE_INSTALL_DOCDIR}")
-install(DIRECTORY docs/ DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
+install(FILES docs/README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
+install(DIRECTORY docs/user docs/development DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
 install(DIRECTORY tests/fixtures/opencode DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")
 install(FILES tests/check_opencode.py DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests")
 install(FILES tests/fixtures/workspace-ignore.json DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")

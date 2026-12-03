@@ -1,14 +1,14 @@
-# Development
+# TreeMCP developer guide
 
-- [Source layout](layout.md)
-- [Code style](style.md)
-- [Dependencies](dependencies.md)
-- [Testing](testing.md)
-- [Search performance and benchmark methodology](search-performance.md)
-- [Release acceptance criteria](acceptance.md)
-- [Release acceptance evidence](release-evidence.md)
-- [Repository publication](publication.md)
+| Task | Guide |
+| --- | --- |
+| Configure a checkout, build, test or create an archive | [Source builds](build.md) |
+| Understand requirements, scheduling, result ordering and cancellation | [Architecture](architecture.md) |
+| Change the workspace boundary, ignore rules or transport | [Filesystem and dependency security](security.md) · [MCP wire contract](protocol.md) |
+| Change C++ or upgrade a parser or runtime library | [Coding conventions](style.md) · [Dependency updates and audit](dependencies.md) |
+| Choose checks, reproduce failures or qualify a release | [Testing and acceptance](testing.md) · [Release evidence](release-evidence.md) |
+| Measure performance or calibrate regression thresholds | [Benchmarks](search-performance.md) |
+| Promote a branch, sign and publish a version | [Publication](publication.md) |
+| Find planned work and open decisions | [Roadmap](roadmap.md) |
 
-Use short changes with focused verification. Update the roadmap and relevant
-documentation when a milestone becomes usable. Preserve the distinction between
-a development binary and a protocol-compatible MCP release.
+The [user guide](../user/README.md) owns the public tool arguments, result semantics and client setup.

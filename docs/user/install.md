@@ -1,0 +1,62 @@
+# Install and update
+
+Install the latest stable release for your user. Linux v1.0.0 requires x86-64 and glibc 2.35 or newer (tested on Ubuntu 22.04). WSL uses the Linux package.
+
+**Windows x64** · PowerShell
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod -ErrorAction Stop https://raw.githubusercontent.com/sigdev2/treemcp/main/scripts/install.ps1)))
+```
+
+**Linux x86-64, including WSL** · Bash
+
+```bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/sigdev2/treemcp/main/scripts/install.sh | bash) && export PATH="$HOME/.local/bin:$PATH"
+```
+
+Run `treemcp --version` to check the installation. The installer checks the archive checksum and runs a self-check before switching versions.
+
+## Paths and updates
+
+Use the stable executable path in your MCP client. Expand it to an absolute path.
+
+| Platform | Executable | Release directories |
+| --- | --- | --- |
+| Windows x64 | `%LOCALAPPDATA%\Programs\TreeMCP\bin\treemcp.exe` | `%LOCALAPPDATA%\Programs\TreeMCP\treemcp-<version>-win64` |
+| Linux x86-64 and WSL | `~/.local/bin/treemcp` | `${XDG_DATA_HOME:-$HOME/.local/share}/treemcp/treemcp-<version>-Linux` |
+
+Windows adds the executable directory to your user `PATH` and the current
+PowerShell session. The Linux command adds `~/.local/bin` to the current shell's
+`PATH`. If that directory was missing, the installer also adds it to `~/.bashrc`
+and the active Bash login profile for future terminals.
+
+Run the same command to update, then restart any running TreeMCP clients to
+use the new version. Earlier release directories are kept for running processes.
+You can remove older versions after restarting your clients. For a previous
+manual installation, point your MCP client at the stable path above. If a
+different command already occupies that path, move it before installing.
+
+## Manual installation
+
+Download and verify the release assets, then extract the archive for your platform. Keep its directories together and run `bin/treemcp --self-check` (`bin\treemcp.exe --self-check` on Windows). [Release downloads](https://github.com/sigdev2/treemcp/releases/latest)
+
+## Verify downloaded packages
+
+Use a clean directory with the two archives, their two `.cdx.json` SBOMs,
+`SHA256SUMS` and `SHA256SUMS.sigstore.json`. Use GitHub CLI with attestation
+support and GNU sha256sum (Linux, WSL or Git Bash). Set `REF` to the expected
+full tag ref and `COMMIT` to the independently reviewed 40-character Git commit.
+For v1.0.0, REF is `refs/tags/v1.0.0` and COMMIT is `d26cefc2ef72d75e40310d3357a59a67aebdf069`.
+
+```bash
+repo=sigdev2/treemcp
+gh attestation verify SHA256SUMS -R "$repo" --bundle SHA256SUMS.sigstore.json \
+  --signer-workflow "$repo/.github/workflows/ci.yml" --source-ref "${REF:?set expected ref}" \
+  --source-digest "${COMMIT:?set expected commit}" --deny-self-hosted-runners &&
+  sha256sum --check --strict SHA256SUMS
+```
+
+Expect a successful provenance verification and four lines ending in `OK`.
+Extract the archive for your platform after these checks pass. The matching
+SBOM identifies every packaged file, the target of each library symlink and
+the provider of each native library.

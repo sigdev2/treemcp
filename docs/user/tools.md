@@ -1,0 +1,150 @@
+# Search tools
+
+Choose the tool by the question you want to answer. In MCP, pass its name and
+arguments to `tools/call` and read `structuredContent`. From the terminal,
+pass the same arguments to `treemcp call TOOL --args -`. Each tool name below
+links to its JSON schema. MCP discovery advertises the active batch limit.
+
+| I want to… | Tool | Arguments |
+| --- | --- | --- |
+| See which languages and extensions I can search | [languages](../../schemas/languages.json) | None |
+| Check a query before searching | [query_validate](../../schemas/query_validate.json) | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset. |
+| Learn the node types in a snippet or file | [syntax_tree](../../schemas/syntax_tree.json) | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
+| Find one syntax pattern | [structural_search](../../schemas/structural_search.json) | `language`, `query`, and one of `source`, `path` or `paths` |
+| Find several patterns in the same files | [batch_search](../../schemas/batch_search.json) | `paths` and a list of queries, each with its own `id`, `language` and `query` |
+
+## Search a project
+
+To find Python function names, pass these arguments to `structural_search`.
+The capture `@name` returns just the identifier and its location.
+
+```json
+{
+  "language": "python",
+  "query": "(function_definition name: (identifier) @name)",
+  "paths": ["."],
+  "include": ["src/**/*.py", "tests/**/*.py"],
+  "exclude": ["**/generated/"]
+}
+```
+
+To keep only functions named `answer`, use
+`((function_definition name: (identifier) @name) (#eq? @name "answer"))`.
+Predicates on a pattern must all pass. Comparisons use the full capture text.
+
+| Predicate | Meaning |
+| --- | --- |
+| `#eq?`, `#not-eq?` with a literal | Every occurrence of the capture must equal or differ from the string, respectively. |
+| `#eq?`, `#not-eq?` with two captures | Compare occurrences pairwise in capture order. Both sequences must have the same length. |
+| `#any-of?` | Every occurrence must equal one of the supplied strings. Supply at least one. |
+
+Reference captures from the same pattern. An absent optional capture has zero
+occurrences. Use `query_validate` for syntax and predicate diagnostics.
+Other predicates (including `#match?`) and directives are unsupported.
+
+## Workspace files
+
+Use the exact spelling on disk and forward slashes relative to the workspace
+root. Use `.` alone to select the root. Absolute paths, empty components, inner
+`.` or `..`, backslashes, device names and alternate data streams are rejected.
+
+| Input | Files searched |
+| --- | --- |
+| `source` | Inline UTF-8 text in the supplied language. |
+| `path` | One regular file, using your explicit grammar regardless of extension. A rejected read is a tool error. |
+| `paths` | Files or directories, recursively. Overlapping paths count once. Extensions come from `languages`. Both `c` and `cpp` select `.h`. Use `javascript` for `.jsx`, `typescript` for `.ts`, `.cts`, `.mts`, or `tsx` for `.tsx`. |
+
+**Directories.** Scoped searches skip `docs`, `cmake`, `build`, `CMakeFiles`,
+`dist`, `coverage` and `__pycache__` anywhere in the tree, even when selected
+explicitly. At startup, repeat `--ignore-dir NAME` to replace the default
+list. A single-file `path` can still open a file inside these directories.
+
+**Filters.** With `paths`, `include` selects files and `exclude` skips files
+or directories. Globs are case-sensitive. A bare name matches anywhere, a
+leading or internal slash anchors the pattern at the root, and a trailing slash
+selects directories. Within one component use `*`, `?` or bracket classes.
+A whole `**` spans directory levels, so `src/**/*.py` also finds `src/main.py`.
+
+**Ignore files.** Both `path` and `paths` honor each directory's `.gitignore`
+then `.ignore`, from the root down, including for tracked files. The last
+matching rule wins. A leading `!` can restore a file while its parent remains
+searchable. Patterns use Git syntax and match UTF-8 bytes case-sensitively.
+An unreadable or invalid ignore file skips its subtree and gives a diagnostic.
+Hidden entries, links, reparse points, special files and binary files are skipped.
+
+## Read a search result
+
+Ranges use zero-based rows and **UTF-8 byte** columns. The end is exclusive.
+Add one to the row for an editor line number. Scoped single searches return
+matches in file discovery order, which can vary by filesystem. Each file's
+matches follow query cursor order.
+
+| Field | How to use it |
+| --- | --- |
+| `truncated` | A display limit omitted nodes, matches, captures or text. Narrow the scope or adjust the relevant limit. `capturesTruncated` and `textTruncated` locate clipping. Ranges still cover the full capture. |
+| `incomplete` | Some work could not finish. Check diagnostics for file or traversal problems, and simplify a query that exhausts cursor capacity. |
+| `hasSyntaxErrors` | The parser recovered from errors in the source. Inspect the affected locations before relying on them. |
+| `deadlineExceeded` (batch) | Only part of the scope may have been examined. Narrow the scope or increase `deadlineMs`. |
+
+An empty match list with both `truncated` and `incomplete` false means the search
+finished with no matches. For a batch, check each item's flags and error.
+
+## Batch search
+
+Pass these arguments to `batch_search` to find Python functions and classes in
+one pass. Give each item a unique ID.
+
+```json
+{
+  "paths": ["src"],
+  "queries": [
+    {"id": "functions", "language": "python", "query": "(function_definition name: (identifier) @name)"},
+    {"id": "classes", "language": "python", "query": "(class_definition name: (identifier) @name)"}
+  ],
+  "maxTotalMatches": 100
+}
+```
+
+Items return in input order. Earlier items get first use of shared match and
+response budgets. Each item sorts its matches by UTF-8 path, first capture
+range, pattern index and ordered captures across the files actually searched.
+An invalid grammar or query gives that item an error. Other items can succeed.
+A malformed request or a byte budget too small for the required metadata
+fails the call.
+
+| Batch input | Default | Range |
+| --- | ---: | --- |
+| Queries per call | Maximum 16 | 1 to the configured maximum. Set `--max-batch-queries N` (1–64) at startup or before `call`. All queries together may use 256 KiB. |
+| Item ID | Required | 1–128 UTF-8 bytes |
+| Item `maxMatches` | 100 | 1–200 |
+| `maxTotalMatches` | 200 | 1–200 |
+| `maxFiles` | 10,000 | 1–10,000 |
+| `maxResponseBytes` | 8 MiB | 128 KiB–8 MiB, including the full reply |
+
+In `stats`, `filesVisited` counts eligible files admitted for reading,
+`filesRead` includes binary files discarded after reading, and `filesParsed`
+counts distinct files yielding a tree. `treeBuilds` counts successful
+file/grammar parses and `queryExecutions` counts item/file searches.
+
+## Limits and concurrent calls
+
+| Resource | Limit |
+| --- | --- |
+| Workspace input | 8 MiB per file, 64 path components, 4,096 UTF-8 bytes per selector. Up to 64 selectors and 64 patterns per filter list, 512 UTF-8 bytes per pattern. |
+| Workspace scan | 10,000 candidate files, 100,000 directory entries, up to 16 diagnostics |
+| Ignore rules | 64 KiB per file, 512 UTF-8 bytes per pattern, 256 active rules including ancestors |
+| Inline source and query | 512 KiB source, 65,536 UTF-8 bytes per query, at least one pattern. Maximum nesting 128 including field prefixes. |
+| Tree output | `maxDepth` defaults to 8 (0–64), `maxNodes` to 256 (1–2,048) |
+| Single search | `maxMatches` defaults to 100 (1–1,000). Up to 64 captures per match and 1,024 UTF-8 bytes of text per capture. |
+| Complex queries | Three capture bindings per query step, 256 in-progress matches. A query with a repeated capture accepts trees of up to 21,845 nodes. |
+| Single response | 240 KiB for node or match entries, 1 MiB for the wire reply. Incoming MCP records can contain 1 MiB before the newline. |
+
+All tools except `languages` accept `deadlineMs` (1–300,000 ms, default
+30,000). Queue time counts. An expired single call reports `Request deadline
+exceeded`. MCP clients can send `notifications/cancelled` with the original
+ID in `params.requestId`. Cancellation before publication suppresses the reply.
+
+Set `--workers N` (alias `--batch-workers`) to use 1–8 workers. The default
+uses available CPUs up to eight. One batch runs per session. If a call receives
+overload error `-32001`, let outstanding work finish before retrying. Start a
+fresh process if the session has used all 16,384 request IDs.

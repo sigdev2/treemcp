@@ -1,4 +1,4 @@
-# C++ formatting (see StyleGuide.CPP.md).
+# C++ formatting (see docs/development/style.md).
 #
 # The reference is clang-format 15 (as bundled with Qt Creator). Newer versions wrap some cases
 # differently (nested calls, concatenated string literals, a lambda that is not the last argument,

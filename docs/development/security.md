@@ -3,7 +3,7 @@
 A stdio session owns an immutable workspace directory handle. Tool inputs select
 relative names and the standalone root selector `.`. The directory walk streams
 entries through open handles and applies scoped ignore and filter rules before
-reading source. [Workspace inputs, filters and active limits](../reference/tools.md#workspace-files)
+reading source. [Workspace inputs, filters and active limits](../user/tools.md#workspace-files)
 
 POSIX opens each child with `openat` and `O_NOFOLLOW`, checks its device, inode
 and type against a no-follow metadata lookup, and uses nonblocking opens.
@@ -19,20 +19,29 @@ open outbound sockets; or write caches, indexes, logs, temporary files or state.
 Diagnostics go to stderr. Build helpers may invoke build tools and write artifacts;
 these are development operations, separate from server runtime behavior.
 
-## Enforced limits in 1.0.0
 
-| Scope | Where the limit applies |
-| --- | --- |
-| Tool input and results | The [tool reference](../reference/tools.md#single-file-limits) defines input sizes, match counts, clipping and the single-response byte limit. [Workspace limits](../reference/tools.md#filters-and-limits) bound candidate files and directory entries separately. |
-| Batch request | The [batch contract](../reference/tools.md#batch-search) gives defaults, configurable ranges and aggregate query, match and response budgets. |
-| Session | `--workers` selects 1 to 8 shared search workers. The default is the hardware thread count clamped to that range. The [request lifecycle](lifecycle.md) explains admission by request count and cost, overload errors and deadlines. |
-| Stdio transport | The [wire limits](../adr/protocol-compatibility.md#wire-limits-and-errors) govern incoming records. The writer can hold 16 MiB of pending output across replies, including the record being written. Exceeding that budget closes the transport. |
+## Ignore decisions
 
-Large-file opt-in and sandbox profiles are [open design decisions](../../ROADMAP.md#open-design-decisions).
+Resolve rules from the workspace root to the candidate's parent. Use the exact
+lowercase filenames on both platforms. Applying the same rules to tracked and
+untracked files keeps searches reproducible without consulting a Git index,
+global excludes or directories outside the workspace. Re-read rules on each
+request and prune an ignored parent before opening its children. A rejected
+single-file path yields an error. A scoped selector inside a pruned directory
+contributes no candidates.
 
-Threat tests must cover path races, symlink swaps, Windows reparse points, devices,
-oversized input, pathological grammar/query execution, overload, starvation,
-cancel/complete races, nondeterministic truncation and retention after requests.
+Keep request globs and ignore patterns independent. The former operate on
+Unicode names. The latter follow Git 2.55.0 byte semantics, including escaping,
+bracket classes and component-aware double stars. For example, a question mark
+matches one UTF-8 byte in an ignore file, so it cannot match the whole character
+é. Read LF, CRLF or an initial UTF-8 BOM. A malformed wildcard affects only
+its own rule. Unreadable, binary, invalid UTF-8 or oversized ignore files skip
+the subtree and mark a scoped search incomplete.
+
+The matcher uses the existing bounded workspace reader, checks cancellation
+and needs no Git subprocess at runtime. Compare isolated fixtures against
+Git with case-sensitive matching and empty external exclude sources.
+[Public filters and limits](../user/tools.md#workspace-files) · [Reference fixtures](../../tests/fixtures/workspace-ignore.json)
 
 ## Release package review
 
@@ -42,7 +51,7 @@ on ICU and GLib. The release traces exercised all five tools and recorded
 one process, read-only source access and no network operations. The file
 identity, replacement, cancellation, overload and repeated-request checks
 cover the workspace and request boundaries exercised by the packaged server.
-See the [acceptance evidence](../development/release-evidence.md).
+See the [acceptance evidence](release-evidence.md).
 
 Protocol JSON enters through yyjson. Qt reads tool descriptors from embedded
 resources. Tree-sitter processes workspace source and structural queries.
@@ -71,5 +80,5 @@ notices to their providers. The signed manifest binds both archives and both
 inventories to the reviewed workflow revision. Verification requires the
 expected repository, workflow, ref and commit. A modified archive, substituted
 inventory or signature from another ref fails that procedure.
-[Dependency audit](../development/dependencies.md#reference-package-audit)
-and [verification procedure](../development/publication.md#verify-downloaded-packages).
+[Dependency audit](dependencies.md#reference-package-audit)
+and [verification procedure](../user/install.md#verify-downloaded-packages).

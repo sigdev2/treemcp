@@ -1,7 +1,6 @@
 # MCP protocol compatibility
 
-TreeMCP targets **2025-11-25** over stdio. Clients launch `treemcp` with
-no arguments. Changing the pin requires updating the handshake, wire tests and
+TreeMCP targets **2025-11-25** over stdio. Clients launch `treemcp` without a subcommand. Changing the pin requires updating the handshake, wire tests and
 this record together. [Published specification](https://modelcontextprotocol.io/specification/2025-11-25)
 
 ## Session contract
@@ -45,21 +44,11 @@ Unknown methods receive
 handshake completes receive `-32002`. The server issues no client requests.
 Unknown notifications and unsolicited well-formed responses are ignored.
 
-## Tool contract
+## Tool errors
 
-The catalog exposes `languages`, `query_validate`, `syntax_tree`, `structural_search` and `batch_search`.
-Discovery and execution use `tools/list` and `tools/call`. A successful call
-returns the output object in `structuredContent` and its compact JSON in text
-content. Unknown tools and malformed calls return protocol errors. Arguments
-that violate a known tool's input schema produce a tool result with `isError`.
-[Official tool contract](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
-
-Search calls execute asynchronously. A cancellation notification with an active
-request ID removes queued work and signals its workers. The server suppresses
-the response when cancellation arrives before publication. EOF cancels
-unfinished work and joins workers. Client-specific compatibility requires a
-separate test against the named client and version.
-[Cancellation](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)
-
-The [verification record](../development/testing.md#protocol-foundation-verification)
-identifies the tested build, wire tests and SDK client.
+An unknown tool or malformed call produces a protocol error. An argument that
+violates a known tool's schema produces a tool result with `isError`. An invalid
+query passed to `query_validate` is a successful validation call with
+`valid: false`. Preserve these distinctions when changing dispatch or schemas.
+Successful calls expose the same object as `structuredContent` and compact
+JSON in text content. [Tool contracts](../user/tools.md)
