@@ -30,7 +30,8 @@ system without preserving the build machine's Qt or compiler installation paths.
 
 ## Build, test and install
 
-Run these commands from the repository root in a configured shell.
+The build helpers and presets are part of the source checkout. Run these
+commands from its root in a configured shell.
 
 Windows:
 
@@ -96,7 +97,8 @@ git archive --format=tar.gz --output=build/treemcp-source.tar.gz HEAD
 ```
 
 For the reference release kits, configure the Release preset with
-`-DTREEMCP_RELEASE_AUDIT=ON` before running CPack. This includes runtime
+`-DTREEMCP_RELEASE_AUDIT=ON` before running CPack. The audit requires Python
+3.10 or newer, runtime bundling and the [reference kit libraries and notices](../development/dependencies.md#reference-package-audit). It includes runtime
 notices and generates a `.cdx.json` inventory alongside the archive.
 Follow the [package verification instructions](../development/publication.md#verify-downloaded-packages)
 when installing downloaded archives.

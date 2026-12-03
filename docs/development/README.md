@@ -4,7 +4,9 @@
 - [Code style](style.md)
 - [Dependencies](dependencies.md)
 - [Testing](testing.md)
+- [Search performance and benchmark methodology](search-performance.md)
 - [Release acceptance criteria](acceptance.md)
+- [Release acceptance evidence](release-evidence.md)
 - [Repository publication](publication.md)
 
 Use short changes with focused verification. Update the roadmap and relevant

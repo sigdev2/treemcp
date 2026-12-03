@@ -43,11 +43,13 @@ current file set, securely opens and reads eligible files, builds fresh trees,
 compiles queries, executes them and produces a bounded result. Sources, trees,
 compiled queries, results and directory metadata are released with that request.
 
-There is no application cache between requests: no ASTs, source buffers, query
-objects, directory listings, outlines, symbol tables or pagination snapshots.
-Only immutable configuration, schemas, extension mappings and compiled grammars
-may remain process-wide. Worker parsers may be infrastructure objects, with a
-reset after cancelled parsing and no retained user tree.
+Configuration, schemas, extension mappings and compiled grammars are immutable
+process metadata. Worker parsers may be reused after reset without retaining a
+user tree. The session also tracks handshake progress, active work, pending
+output and up to 16,384 admitted request IDs. Once the ID history is full, new
+requests receive `-32001` and the client must start a fresh process.
+See the [wire contract](../adr/protocol-compatibility.md#wire-limits-and-errors)
+and the [`protocol.session-memory` test](../development/testing.md#local-checks).
 
 A coherent read applies to each file independently. Read through the opened
 handle and check identity, size and modification metadata before and after reading.

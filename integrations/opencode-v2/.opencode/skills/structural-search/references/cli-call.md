@@ -10,7 +10,10 @@ and uses that directory when `cwd` is omitted. Resolve a relative
 `--workspace-root` against this server working directory. If the command
 omits `--workspace-root`, use the server working directory as the root.
 Pass that root to the CLI and copy each configured `--ignore-dir` option.
-For batches, also copy the configured `--max-batch-queries` value.
+Copy an explicit `--workers N` (alias `--batch-workers N`), including for
+`structural_search` with `paths`. For batches, also copy `--max-batch-queries`
+when configured. Matching these settings preserves resource limits. Timing and
+partial results at a deadline can vary between runs.
 When there is no server configuration, use the active project directory and
 the built-in exclusions. If a configured root or its exclusions cannot be
 determined, stop and report which settings are unavailable.
@@ -19,7 +22,9 @@ names and JSON arguments. Use `call languages` for a call without arguments.
 
 The examples use the shipped configuration with the project directory as
 the root and the built-in exclusions. For a custom configuration, substitute
-the effective root and add the configured `--ignore-dir` options.
+the effective root and copy its options before `call`. For example, if the
+server command uses `--workers 2`, use `--workspace-root . --workers 2 call`
+in either shell.
 Pass complex arguments through stdin with `--args -`. Keep executable and
 workspace paths quoted. Use the syntax of the client's shell.
 OpenCode can run Bash on Windows.
@@ -66,6 +71,7 @@ ranges, and check `truncated`, `incomplete`, `deadlineExceeded`,
 
 Exit 1 reports a tool or I/O failure on stderr. Exit 2 reports invalid
 invocation, JSON or workspace configuration. If the binary is missing,
-lacks `call`, or the client cannot execute it, report that the structural
-search could not run and end the search. Keep rejected paths outside
-subsequent attempts.
+lacks `call`, or the client cannot execute it, the first launch diagnostic
+ends the attempt, even if the shell tool labels the command completed.
+Quote that diagnostic and reply immediately that the search could not run.
+Keep rejected paths outside subsequent attempts.

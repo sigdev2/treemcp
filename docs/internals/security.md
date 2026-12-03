@@ -19,27 +19,16 @@ open outbound sockets; or write caches, indexes, logs, temporary files or state.
 Diagnostics go to stderr. Build helpers may invoke build tools and write artifacts;
 these are development operations, separate from server runtime behavior.
 
-| Resource | Initial default | Hard cap |
-| --- | --- | --- |
-| Workers | min(hardware threads, 8) | 64 |
-| Queued requests | max(32, 4 x workers) | 4096 |
-| Source file | 8 MiB | 256 MiB |
-| Files per request | 10,000 | 100,000 |
-| Single-search results | 100 | 10,000 |
-| Deadline | 30 seconds | 300 seconds |
-| Context lines | 0 | 20 |
-| Overall response | 16 MiB | 64 MiB |
-| Batch query count | 16 | 64 |
-| Batch query text | 256 KiB | 1 MiB |
-| Batch results | 200 | 10,000 |
-| Batch response | 8 MiB | 64 MiB |
+## Enforced limits in 1.0.0
 
-The active worker count is capped at eight. The [request lifecycle](lifecycle.md)
-describes the enforced request and cost budgets.
+| Scope | Where the limit applies |
+| --- | --- |
+| Tool input and results | The [tool reference](../reference/tools.md#single-file-limits) defines input sizes, match counts, clipping and the single-response byte limit. [Workspace limits](../reference/tools.md#filters-and-limits) bound candidate files and directory entries separately. |
+| Batch request | The [batch contract](../reference/tools.md#batch-search) gives defaults, configurable ranges and aggregate query, match and response budgets. |
+| Session | `--workers` selects 1 to 8 shared search workers. The default is the hardware thread count clamped to that range. The [request lifecycle](lifecycle.md) explains admission by request count and cost, overload errors and deadlines. |
+| Stdio transport | The [wire limits](../adr/protocol-compatibility.md#wire-limits-and-errors) govern incoming records. The writer can hold 16 MiB of pending output across replies, including the record being written. Exceeding that budget closes the transport. |
 
-This table describes target budgets for the full service. These are design budgets, not measured performance guarantees. Validate input
-before enqueue and enforce resource limits during execution and serialization,
-including both structured and text representations of the same response.
+Large-file opt-in and sandbox profiles are [open design decisions](../../ROADMAP.md#open-design-decisions).
 
 Threat tests must cover path races, symlink swaps, Windows reparse points, devices,
 oversized input, pathological grammar/query execution, overload, starvation,

@@ -1,6 +1,6 @@
 # Search performance
 
-The [benchmark driver](../../scripts/benchmark-search.py) creates a versioned
+The [benchmark driver](https://github.com/sigdev2/treemcp/blob/v1.0.0/scripts/benchmark-search.py) in the source checkout creates a versioned
 corpus and verifies its pinned SHA-256 digests before starting. The 1,000- and
 10,000-file workloads share their generator with `batch.corpus`. The driver
 checks the sparse matches against independent path, range and capture values.
@@ -104,7 +104,7 @@ measure "$reference" holdout.json && python3 "$scripts/search-thresholds.py" che
 measure "$candidate" candidate.json && python3 "$scripts/search-thresholds.py" check limits.json candidate.json
 ```
 
-For each workload and worker count, the [calibration tool](../../scripts/search-thresholds.py) computes elapsed
+For each workload and worker count, the [calibration tool](https://github.com/sigdev2/treemcp/blob/v1.0.0/scripts/search-thresholds.py) computes elapsed
 median and process peak memory from the raw samples. For tail series it also
 computes nearest-rank p95 of the short request in `mixed.tail`, or of elapsed
 time for other workloads. For each metric, divide the larger of the two

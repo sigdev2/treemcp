@@ -74,10 +74,25 @@ This loads the configuration, skill, CLI guide and fixture from that package.
 The runner installs the integration into a temporary Git project, configures the
 local model there and uses private OpenCode data directories. It checks skill
 loading, tool choices, captures, batch statistics, invalid queries, partial results,
-workspace boundaries and CLI fallback with a disabled server. Model-generated queries and answers
-can vary across runs.
+workspace boundaries and CLI fallback with a disabled server configured for two workers.
+Both fallback scenarios require exactly one shell call after reading the CLI guide.
+For C query validation the runner checks the literal `(missing_node)` input and the
+unknown-node diagnostic at byte offset 1. Model-generated queries and answers can vary.
 
-See the [1.0.0 qualification record](../development/release-evidence.md#opencode-scenarios) for all seven scenarios on the signed Windows package.
+The [1.0.0 qualification record](../development/release-evidence.md#opencode-scenarios)
+covers the integration shipped in the signed Windows candidate.
+
+## Windows verification, 2026-12-03
+
+OpenCode 2.1.4 ran the checkout's integration and fixtures with the published
+v1.0.0 Windows executable (SHA-256
+`62b08d9e69376cb9f49583bf6864a535ca6f6825930652e7759e9241e49b256b`).
+The five MCP scenarios passed. The validation call sent `(missing_node)` as C
+and received `Unknown node type` at byte offset 1. After tightening the CLI
+guide and runner, both fallback scenarios passed with `--workers 2`. Each read
+the guide and made one shell call. The missing-executable case reported the
+launch diagnostic immediately. The client used Git Bash and local Gemma 4
+26B A4B IT QAT UD-Q4_K_XL served by llama.cpp b11748.
 
 ## Original MCP verification record
 

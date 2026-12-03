@@ -11,8 +11,12 @@ Qt installation and native GCC/Ninja, including when invoked through WSL.
 Platform/configuration presets have distinct build directories. Tool locations
 come from PATH, environment variables or ignored local configuration files.
 
-CLI output stays on stderr. In server mode the Qt main thread dispatches
-requests and writes protocol replies to stdout.
+In stdio mode the Qt main thread dispatches requests, serializes replies and
+enqueues them in publication order. A dedicated writer drains the queue to
+stdout. See the [request lifecycle](../internals/lifecycle.md).
+
+In one-shot mode, a successful `treemcp call` writes one UTF-8 JSON line to
+stdout. Diagnostics, help, version and self-check output use stderr.
 
 The style guide governs source conventions. Its general concurrency examples do
 not override the project's requirement for controlled, bounded scheduling.

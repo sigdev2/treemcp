@@ -40,7 +40,9 @@ Run `treemcp --version` to check the installation. Windows includes Qt and the
 compiler runtime DLLs. Linux includes Qt and its supporting libraries and uses
 the system's glibc and loader. The v1.0.0 Linux package requires glibc 2.35 or
 newer and is tested on Ubuntu 22.04.
-[Release downloads](https://github.com/sigdev2/treemcp/releases/latest) · [Install paths and updates](docs/getting-started/deployment.md#release-installation)
+[Release downloads](https://github.com/sigdev2/treemcp/releases/latest) · [Install paths and updates](docs/getting-started/deployment.md#release-installation) · [Verify a signed download](docs/development/publication.md#verify-downloaded-packages)
+
+To compile TreeMCP or run its test suite, follow the [source build requirements](docs/getting-started/README.md).
 
 ## Use with MCP
 

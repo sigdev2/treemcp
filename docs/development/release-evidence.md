@@ -118,9 +118,9 @@ is planned for after publication.
 The 0.1.0 reference candidate was built and signed from
 `1d3f41476e88038dde8f304b20116b957c826501` on
 `refs/heads/release-candidate/7.5`. All 12 required jobs passed.
-The release publication job was skipped. The six files are in the
-[signed-packages artifact](https://github.com/sigdev2/treemcp/actions/runs/46353500848/artifacts/15347044102)
-of the [candidate run](https://github.com/sigdev2/treemcp/actions/runs/46353500848).
+The release publication job was skipped. The [candidate run](https://github.com/sigdev2/treemcp/actions/runs/46353500848)
+uploaded the six files as `signed-packages`. Sign in to GitHub to download
+Actions artifacts while they are retained.
 
 | Archive | SHA-256 of the final archive | CTest | SBOM file entries |
 | --- | --- | --- | --- |
@@ -148,8 +148,22 @@ records the dependency assessment for this candidate.
 The [v1.0.0 release](https://github.com/sigdev2/treemcp/releases/tag/v1.0.0)
 uses commit `d26cefc2ef72d75e40310d3357a59a67aebdf069`. The
 [candidate workflow](https://github.com/sigdev2/treemcp/actions/runs/46463390217)
-passed all 12 required jobs. The [signed candidate artifact](https://github.com/sigdev2/treemcp/actions/runs/46463390217/artifacts/15399348369)
+passed all 12 required jobs. Its `signed-packages` artifact
 includes both archives, CycloneDX inventories, checksum manifest and signature bundle.
+GitHub lists 2027-02-28 as the expiry date for that candidate artifact and the
+tag run's artifacts. The release page hosts the published archives, SBOMs,
+manifest and signature. The raw benchmark report is local.
+
+All five executables below came from the commit above. Each row identifies
+the binary exercised. The CI suite counts follow the table.
+
+| Build and platform | Executable SHA-256 | Checks passed | Evidence |
+| --- | --- | --- | --- |
+| Signed candidate, Windows | `6306bd4acd17717d504f1ff1d7aff9ffe59b375740190e741c4e7932983b5538` | Packaged smoke test and seven OpenCode scenarios, with a separate literal-query check | [Client observations](#opencode-scenarios) |
+| Signed candidate, Linux | `61a0b9b7f1391c72fa0c3bb484e2d07985f663c9289e77381b7806d0c193e399` | Packaged smoke test in the clean runtime container | [Candidate workflow](https://github.com/sigdev2/treemcp/actions/runs/46463390217) |
+| Local Release, Linux/WSL2 | `6bf98a908df764e0e9cc6028a570d35572119a38db51c5a2c565febf34d8cb5e` | 44 locally calibrated benchmark limits | [Local comparison](#local-benchmark-comparison) |
+| Downloaded release, Windows | `62b08d9e69376cb9f49583bf6864a535ca6f6825930652e7759e9241e49b256b` | Self-check, stdio discovery, shipped CLI example and batch-limit boundaries over MCP and CLI | [Published archives](#published-archives) |
+| Downloaded release, Linux | `c9ce44f5e4046cb434acb1eccc9fbd0ac3d168315e566ef96a753e46f3271d8c` | Self-check, stdio discovery, shipped CLI example and batch-limit boundaries over MCP and CLI | [Published archives](#published-archives) |
 
 | Candidate check | Result |
 | --- | --- |
@@ -161,7 +175,7 @@ includes both archives, CycloneDX inventories, checksum manifest and signature b
 | Both Release transports and packages | MCP SDK 1.26.0 passed. Each OS trace accounted for five fixture reads and eight reply writes with zero filesystem mutations, child processes or network operations. Both clean runtime containers passed the packaged smoke test. |
 
 The [batch-limit contract](../reference/requirements.md#stable-batch-limit-contract)
-uses `--max-batch-queries` with a default of 16 and an inclusive range of 1вЂ“64.
+uses `--max-batch-queries` with a default of 16 and an inclusive range of 1-64.
 `batch.correctness` checked both advertised schemas, accepted calls at limits
 1, 16, 23 and 64, and rejected one extra item through MCP and the CLI.
 
@@ -181,8 +195,9 @@ The runner loaded the ZIP's project config, skill, CLI reference and fixtures
 into a temporary Git project. It used MCP `2025-11-25`, Git Bash and local
 Gemma 4 26B A4B IT QAT UD-Q4_K_XL via llama.cpp b11748, a 16,384-token
 context and a ten-step OpenCode build agent. The
-[runner and reproduction instructions](../integrations/opencode-v2.md#reproduce-the-checks)
-specify the permissions and assertions.
+[runner at the release tag](https://github.com/sigdev2/treemcp/blob/v1.0.0/tests/check_opencode.py)
+checked that the combined scenario returned an invalid query. The exact input
+and diagnostic were verified in the separate call recorded below.
 
 | Scenario | Observed result |
 | --- | --- |
@@ -222,3 +237,5 @@ archive. The packaged skill, fixtures and runtime libraries matched.
 The downloaded Windows and Linux executables passed self-check, stdio
 discovery, the shipped skill's CLI example, and the configured query-count
 boundaries on both transports. See the [verification commands](publication.md#verify-downloaded-packages).
+A [later Windows client check](../integrations/opencode-v2.md#windows-verification-2026-12-03)
+paired the published executable with the revised integration from the source checkout.

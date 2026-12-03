@@ -34,7 +34,7 @@ for local invariants that cannot be expressed clearly by names and types.
 ## Compiler warnings
 
 Every project C++ target uses `treemcp_set_warnings` from
-[`cmake/Warnings.cmake`](../../cmake/Warnings.cmake). Strict warnings and
+[`cmake/Warnings.cmake`](https://github.com/sigdev2/treemcp/blob/v1.0.0/cmake/Warnings.cmake) in the source checkout. Strict warnings and
 warnings-as-errors are mandatory in Debug, Release and sanitizer builds.
 
 GCC and Clang use `-Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion

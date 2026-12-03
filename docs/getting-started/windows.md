@@ -2,8 +2,9 @@
 
 [Getting started](README.md)
 
-Install CMake 3.22 or newer and a Qt 6.4.1 or newer MinGW kit with its matching
-MinGW compiler. Add CMake and MinGW's `bin` directories to PATH and set
+Run the commands below from a source checkout. Install CMake 3.22 or newer
+and a Qt 6.4.1 or newer MinGW kit with matching C11 and C++20 compilers and
+`mingw32-make`. Add CMake and MinGW's `bin` directories to PATH and set
 `CMAKE_PREFIX_PATH` to the Qt kit root.
 
 To keep these settings in a private file, copy and edit the template once:

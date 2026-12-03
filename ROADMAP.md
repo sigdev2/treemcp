@@ -20,7 +20,7 @@ Version 0.1.0 was the bootstrap. [TreeMCP 1.0.0](docs/development/release-eviden
 
 - [x] Verify and pin an official MCP revision; document its handshake and compatibility policy.[^protocol-policy]
 - [x] Implement bounded UTF-8 NDJSON framing and strict JSON-RPC validation.
-- [x] Add Windows and POSIX stdin transports, one main-thread stdout writer and EOF shutdown.
+- [x] Add Windows and POSIX stdin transports and EOF shutdown. The main thread now queues replies for a dedicated stdout writer.
 - [x] Implement initialize, notifications, tools/list, tools/call and request ID tracking.
 - [x] Publish strict input/output schemas only for tools that actually work.
 - [x] Test malformed input, interleaved requests, clean stdout and shutdown.
@@ -253,7 +253,6 @@ See the [1.0.0 qualification record](docs/development/release-evidence.md#treemc
 
 ## Open design decisions
 
-- [x] Define the [stable batch-limit contract](docs/reference/requirements.md#stable-batch-limit-contract).
 - [ ] Profile scheduler weights, batch admission costs and memory budgets.
 - [ ] Select release sandbox profiles and large-file opt-in policy.
 - [ ] Decide whether a future stateless pagination API is useful.

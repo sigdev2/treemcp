@@ -11,8 +11,8 @@ CI builds the Windows/MinGW and Linux Debug and Release presets plus
 Each configuration verifies every file in `third_party/` against `SHA256SUMS`,
 including the dependency lock file. Update the manifest when vendored inputs change.
 
-Before running CTest, CI checks the enabled suite names against
-[`check-ci-inventory.py`](../../scripts/check-ci-inventory.py). Include new
+Before running CTest, CI checks the enabled suite names with
+`scripts/check-ci-inventory.py` in the source checkout. Use the [required suite list](https://github.com/sigdev2/treemcp/blob/v1.0.0/scripts/check-ci-inventory.py) to check a 1.0.0 build. Include new
 mandatory suites in the inventory for their platforms. Both Release jobs also
 run the MCP Python SDK 1.26.0 check and compare ignore fixtures with Git.
 Each build job uploads a `ci-<preset>` artifact with the commit and toolchain,
@@ -74,7 +74,7 @@ the ordinary Qt kit for build tools. This test build selects Qt's fork-based
 process launcher because the LLVM 15 TSan runtime aborts in the test client's
 `clone(CLONE_VM | CLONE_VFORK)` path. Configure treemcp with
 `-DCMAKE_PREFIX_PATH=/path/to/qt-tsan-build -DQT_HOST_PATH=/path/to/qt-kit`.
-The exact Qt configure command is in the [CI workflow](../../.github/workflows/ci.yml).
+The exact Qt configure command is in `.github/workflows/ci.yml` in the source checkout. [1.0.0 CI workflow](https://github.com/sigdev2/treemcp/blob/v1.0.0/.github/workflows/ci.yml).
 
 ```sh
 cmake --build --preset linux-tsan
@@ -183,12 +183,9 @@ targets; see the [compiler warning policy](style.md#compiler-warnings).
 Use the `linux-asan` preset for AddressSanitizer plus UndefinedBehaviorSanitizer. Instrumentation includes
 the compiled Tree-sitter and grammar sources; the installed Qt library is not rebuilt.
 
-Future tests are grouped by unit behavior, protocol, secure filesystem access,
-determinism, batching, OpenCode integration and fixtures. The highest-value regressions
-cover file changes between requests, no writes, no path escapes, cancellation,
-bounded overload, one read/parse per batch and deterministic truncation.
-The [release acceptance criteria](acceptance.md) define the required scenarios
-and evidence for each suite.
+The [release evidence](release-evidence.md) links the acceptance criteria to
+the suites and records that cover them, including the separately run OpenCode
+scenarios and platform-specific checks.
 
 Performance measurements require a correctness oracle, fixed corpus revisions and
 a hardware/software manifest. Compare sequential searches, concurrent searches and

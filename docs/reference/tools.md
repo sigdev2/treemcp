@@ -9,8 +9,8 @@ its `name` and `arguments` to `tools/call`.
 | [languages](../../schemas/languages.json) | None | Compiled grammar IDs and their file extensions |
 | [query_validate](../../schemas/query_validate.json) | `language`, `query` | `valid` and either a pattern count or a diagnostic with a UTF-8 byte offset |
 | [syntax_tree](../../schemas/syntax_tree.json) | `language` and one of `source` or `path` | Nodes in preorder with depth, type, named/missing flags and range |
-| [structural_search](../../schemas/structural_search.json) | `language`, `query` and one of `source`, `path` or `paths` | Matches in Tree-sitter cursor order with pattern indexes and ordered, named captures |
-| [batch_search](../../schemas/batch_search.json) | `queries` and `paths` | One ordered result per ID, scan statistics and completion flags |
+| [structural_search](../../schemas/structural_search.json) | `language`, `query` and one of `source`, `path` or `paths` | Matches in cursor order within each file. With `paths`, files contribute matches in discovery order. |
+| [batch_search](../../schemas/batch_search.json) | `queries` and `paths` | One result per ID in input order. Each item keeps the [first matches in sorted order](#batch-search) across the files searched. |
 
 Use a language ID returned by `languages`. The compiled IDs are `c`, `cpp`, `rust`,
 `python`, `javascript`, `typescript`, `tsx`, `go` and `java`. Inline source and
@@ -107,6 +107,16 @@ A failed single-file read returns a tool error.
   files and inspects up to 100,000 directory entries. Reaching a limit with more
   work pending marks the result incomplete. Read consistency is per opened file.
   An in-place change detected during a read allows one fresh attempt.
+
+Request glob examples for `include` and `exclude`:
+
+| Pattern | Matches | Outside the match |
+| --- | --- | --- |
+| `/top.py` | `top.py` at the workspace root | `sub/top.py` |
+| `dir/**` | `dir/a.py`, `dir/sub/a.py` and subdirectories of `dir` | `dir` itself |
+| `?.py` | `é.py` (one Unicode code point before the suffix) | `ab.py` |
+| `[a-c].py` | `a.py`, `b.py`, `c.py` | `d.py` |
+| `[!a-c].py` | `d.py`, `é.py` | `a.py` |
 
 ## Example
 

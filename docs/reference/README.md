@@ -1,4 +1,4 @@
 # Reference
 
-- [Project requirements and open decisions](requirements.md)
-- [Available and planned MCP tools](tools.md)
+- [Project requirements and acceptance groups](requirements.md)
+- [MCP tool contracts, examples and limits](tools.md)

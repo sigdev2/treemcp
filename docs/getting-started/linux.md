@@ -2,7 +2,8 @@
 
 [Getting started](README.md)
 
-Install a C++20 compiler, CMake 3.22 or newer, Ninja and Linux Qt Core development
+Run the commands below from a source checkout. Install C11 and C++20 compilers,
+CMake 3.22 or newer, Ninja and Linux Qt Core development
 files version 6.4.1 or newer. CMake discovers a system Qt installation directly.
 For another Qt kit, set `CMAKE_PREFIX_PATH` to its root.
 

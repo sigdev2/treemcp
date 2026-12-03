@@ -37,11 +37,14 @@ def scenario(cli, workspace, env, prompt, *, fallback=False):
     return calls, answer
 
 
-def result(calls, name):
+def result(calls, name, *, expected_input=None):
     states = [c["state"] for c in calls if c["tool"] == "treemcp_" + name]
     completed = [s for s in states if s["status"] == "completed"]
     assert len(completed) == 1, (name, states)
-    return json.loads(completed[0]["output"])
+    state = completed[0]
+    if expected_input is not None:
+        assert all(state["input"].get(key) == value for key, value in expected_input.items()), state["input"]
+    return json.loads(state["output"])
 
 
 def exercise(cli, workspace, env, config):
@@ -61,11 +64,12 @@ def exercise(cli, workspace, env, config):
     assert all(name in answer for name in ("refresh", "dispatch", "Worker")), answer
 
     calls, answer = scenario(cli, workspace, env, "List registered languages. Inspect the root syntax node of "
-                             "src/value.h explicitly as C. Validate the C query (missing_node) verbatim "
-                             "without correcting it. Report the root type and validation error.")
+                             'src/value.h explicitly as C. Call query_validate with this exact JSON: '
+                             '{"language":"c","query":"(missing_node)"}. Report the root type and validation error.')
     assert len(result(calls, "languages")["languages"]) == 9
     assert result(calls, "syntax_tree")["nodes"][0]["type"] == "translation_unit"
-    assert not result(calls, "query_validate")["valid"]
+    validation = result(calls, "query_validate", expected_input={"language": "c", "query": "(missing_node)"})
+    assert validation == {"valid": False, "diagnostic": {"message": "Unknown node type", "byteOffset": 1}}, validation
 
     calls, answer = scenario(cli, workspace, env, 'Search src with a single batch using exactly these two Python '
                              'queries: id names, (identifier) @name, maxMatches 1; id invalid, (missing_node). '
@@ -86,9 +90,10 @@ def exercise(cli, workspace, env, config):
 
 
 def fallback_calls(cli, workspace, env, config):
-    config["mcp"]["servers"]["treemcp"]["disabled"] = True
+    server = config["mcp"]["servers"]["treemcp"]
+    server["disabled"] = True
     executable = shlex.quote(Path(env["TREEMCP_EXECUTABLE"]).as_posix())
-    command = f"{executable} --workspace-root . call structural_search --args"
+    command = f"{executable} {shlex.join(server['command'][1:])} call structural_search --args"
     fallback_config = {**config, "permissions": [
         *config["permissions"],
         {"action": "read", "resource": REFERENCE, "effect": "allow"},
@@ -97,34 +102,35 @@ def fallback_calls(cli, workspace, env, config):
     (workspace / "opencode.json").write_text(json.dumps(fallback_config), encoding="utf-8")
 
     prompt = ("The TreeMCP MCP server is disabled. Its configuration uses the project root and the default "
-              f"directory exclusions. Use the read tool to open {REFERENCE} and wait for its output. "
+              f"directory exclusions and two workers. Use the read tool to open {REFERENCE} and wait for its output. "
               "To find the Python function defined "
               "in src/worker.py, make one shell call using this exact prefix and append the single-quoted "
               f"JSON argument: {command}\n"
               "Report the captured name and path on success. If the executable cannot be launched, "
-              "report the shell diagnostic and stop.")
+              "quote the first shell diagnostic in your final answer immediately.")
     calls, answer = scenario(cli, workspace, env, prompt, fallback=True)
     reference_index = next((i for i, call in enumerate(calls) if call["tool"] == "read"
                             and call["state"]["status"] == "completed"
                             and PureWindowsPath(call["state"]["input"]["path"]).as_posix().endswith(REFERENCE)), None)
     assert reference_index is not None, [(c["tool"], c["state"]["input"]) for c in calls]
-    output = [c["state"]["output"] for c in calls[reference_index + 1:] if c["tool"] == "shell"
-              and c["state"]["status"] == "completed" and c["state"]["input"]["command"].startswith(command + " ")]
-    assert output, calls
-    return output, answer
+    shell_indices = [i for i, c in enumerate(calls) if c["tool"] == "shell"]
+    assert len(shell_indices) == 1 and shell_indices[0] > reference_index, calls
+    state = calls[shell_indices[0]]["state"]
+    assert state["status"] == "completed" and state["input"]["command"].startswith(command + " "), state
+    return state["output"], answer
 
 
 def exercise_fallback(cli, workspace, env, config):
+    config["mcp"]["servers"]["treemcp"]["command"].extend(["--workers", "2"])
     output, answer = fallback_calls(cli, workspace, env, config)
-    assert any('"text":"refresh"' in out and '"path":"src/worker.py"' in out for out in output), output
+    assert '"text":"refresh"' in output and '"path":"src/worker.py"' in output, output
     assert "refresh" in answer and "src/worker.py" in answer, answer
 
     missing_executable = workspace / "missing-treemcp"
     missing = dict(env, TREEMCP_EXECUTABLE=str(missing_executable))
     output, answer = fallback_calls(cli, workspace, missing, config)
     launch_error = re.compile(r"no such file or directory|command not found|is not recognized", re.IGNORECASE)
-    assert any(missing_executable.name in line and launch_error.search(line)
-               for out in output for line in out.splitlines()), output
+    assert any(missing_executable.name in line and launch_error.search(line) for line in output.splitlines()), output
     assert any(s in answer.lower() for s in ("unavailable", "unable", "cannot", "could not", "can't",
                                              "not available", "not found", "couldn't", "missing",
                                              "failed", "does not exist")), answer

@@ -17,8 +17,8 @@
 
 ## Acceptance groups
 
-The [release acceptance criteria](../development/acceptance.md) define the future
-executable suites and the evidence required for each:
+The [release acceptance criteria](../development/acceptance.md) group the checks below.
+The [verification record](../development/release-evidence.md) identifies the suites, platforms and results for each group.
 
 - [Freshness and persistence](../development/acceptance.md#freshness-and-persistence):
   fresh results after edits/deletions, no retained request data and no runtime writes.

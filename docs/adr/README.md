@@ -14,11 +14,11 @@ choices still require a compatibility or contract decision.
 | [Request-local state without persistent caches](request-state.md) | Accepted |
 | [C++20, Qt Core and native platform builds](runtime-and-build.md) | Accepted |
 | [Bounded scheduling and worker ownership](../internals/lifecycle.md) | Implemented |
-| [Workspace boundaries and handle-based security](../internals/security.md) | Planned |
+| [Workspace boundaries and handle-based security](../internals/security.md) | Implemented on Windows and POSIX |
 | [No subprocess, network or persistent runtime writes](../internals/security.md) | Adopted constraint |
 | [Vendored dependencies and exact revisions](vendored-dependencies.md) | Accepted |
 | [Workspace ignore semantics and matcher dependencies](workspace-ignore.md) | Accepted |
-| [Search without stored pagination snapshots](../reference/tools.md) | Planned |
+| [Search without stored pagination snapshots](request-state.md) | Implemented. A [stateless pagination API](../../ROADMAP.md#open-design-decisions) remains open. |
 | [Deterministic ordering and bounded result selection](../internals/batch.md) | Implemented for batches |
 | [Explicit predicate support](../reference/tools.md) | Implemented for single and batch search |
 | [Coherent file reads and cancellation lifecycle](../internals/lifecycle.md) | Implemented |

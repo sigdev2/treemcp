@@ -177,6 +177,11 @@ def check_scope_boundaries(executable, root):
         assert captures(call(path="by_type/sample.txt")) == [("by_type/sample.txt", "value")]
         for glob, paths in [("/top.py", ["top.py"]), ("sub/**", ["sub/nested/top.py", "sub/top.py"])]:
             assert captures(call(paths=["top.py", "sub"], include=[glob])) == [(p, "value") for p in paths]
+        for name in ["é.py", "😀.py", "ab.py", "a.py", "d.py"]:
+            write(root, "unicode/" + name, "value")
+        for glob, names in [("?.py", ["a.py", "d.py", "é.py", "😀.py"]),
+                            ("[a-c].py", ["a.py"]), ("[!a-c].py", ["d.py", "é.py", "😀.py"])]:
+            assert captures(call(paths=["unicode"], include=[glob])) == [("unicode/" + n, "value") for n in names]
         for glob in ["[", "a\\b", "a\x00b"]:
             error = call(paths=["sub"], include=[glob])
             assert error["isError"] and error["content"][0]["text"] == "Invalid workspace glob", error

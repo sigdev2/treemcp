@@ -32,7 +32,15 @@ and [stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/b
 
 Malformed UTF-8 or JSON, blank records and an unfinished record at EOF produce
 `-32700`. Invalid envelopes, batch arrays and reused IDs produce `-32600`.
-An error omits `id` when it cannot be identified. Unknown methods receive
+TreeMCP echoes an identifiable request ID, including on an invalid envelope.
+Malformed JSON and an ambiguous top-level ID (such as duplicate `id` members)
+produce an error with the field omitted. The pinned MCP schema makes the error
+ID optional and types a present ID as a string or integer. Generic JSON-RPC
+2.0 specifies `"id": null` for an unknown ID. TreeMCP follows the MCP wire
+schema here. [MCP error response](https://modelcontextprotocol.io/specification/2025-11-25/schema#jsonrpcerrorresponse)
+and [JSON-RPC response object](https://www.jsonrpc.org/specification#response_object).
+
+Unknown methods receive
 `-32601`, malformed parameters receive `-32602`, and tools called before the
 handshake completes receive `-32002`. The server issues no client requests.
 Unknown notifications and unsolicited well-formed responses are ignored.
