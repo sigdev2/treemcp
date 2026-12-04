@@ -26,9 +26,28 @@ add_executable(check-scheduler CheckScheduler.cpp)
 target_link_libraries(check-scheduler PRIVATE treemcp_core)
 treemcp_set_warnings(check-scheduler)
 add_test(NAME scheduler.workers COMMAND check-scheduler)
+add_executable(check-query-compile CheckQueryCompile.cpp)
+target_link_libraries(check-query-compile PRIVATE treemcp_core)
+treemcp_set_warnings(check-query-compile)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR MINGW)
+    target_compile_definitions(check-query-compile PRIVATE TREEMCP_WRAP_QUERY)
+    target_link_options(check-query-compile PRIVATE "LINKER:--wrap=ts_query_new"
+        "LINKER:--wrap=ts_query_predicates_for_pattern" "LINKER:--wrap=ts_query_capture_quantifier_for_id"
+        "LINKER:--wrap=ts_query_string_value_for_id")
+endif()
+add_test(NAME search.query-compile COMMAND check-query-compile)
 
 set(catalog_files ${tool_descriptors})
 list(TRANSFORM catalog_files PREPEND "${PROJECT_SOURCE_DIR}/")
+add_executable(check-thread-start-driver ../src/main.cpp StartThreadProbe.cpp)
+qt_add_resources(check-thread-start-driver "thread_start_catalog" PREFIX "/" BASE "${PROJECT_SOURCE_DIR}"
+    FILES ${catalog_files})
+target_link_libraries(check-thread-start-driver PRIVATE treemcp_core)
+treemcp_set_warnings(check-thread-start-driver)
+add_executable(check-thread-start CheckThreadStart.cpp)
+target_link_libraries(check-thread-start PRIVATE Qt6::Core)
+treemcp_set_warnings(check-thread-start)
+add_test(NAME scheduler.thread-start COMMAND check-thread-start "$<TARGET_FILE:check-thread-start-driver>")
 add_executable(check-publication CheckPublication.cpp)
 qt_add_resources(check-publication "publication_catalog" PREFIX "/" BASE "${PROJECT_SOURCE_DIR}" FILES ${catalog_files})
 target_link_libraries(check-publication PRIVATE treemcp_core)
@@ -45,7 +64,7 @@ target_link_libraries(check-entry-replacement PRIVATE treemcp_core)
 treemcp_set_warnings(check-entry-replacement)
 add_test(NAME workspace.entry-replacement COMMAND check-entry-replacement)
 
-set(protocol_tests scheduler.workers bootstrap.runtime bootstrap.cli bootstrap.broken-grammar protocol.decoder protocol.stdio search.stdio
+set(protocol_tests scheduler.workers scheduler.thread-start search.query-compile bootstrap.runtime bootstrap.cli bootstrap.broken-grammar protocol.decoder protocol.stdio search.stdio
     workspace.ignore-pattern workspace.entry-replacement scheduler.publication)
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
@@ -66,6 +85,23 @@ if(Python3_Interpreter_FOUND)
     endforeach()
     add_test(NAME scheduler.stdio COMMAND "${Python3_EXECUTABLE}"
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_concurrency.py" "$<TARGET_FILE:treemcp>")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR MINGW)
+        add_executable(check-stdio-gates CheckStdioGates.cpp)
+        qt_add_resources(check-stdio-gates "stdio_gates_catalog" PREFIX "/" BASE "${PROJECT_SOURCE_DIR}"
+            FILES ${catalog_files})
+        target_link_libraries(check-stdio-gates PRIVATE treemcp_core)
+        target_link_options(check-stdio-gates PRIVATE "LINKER:--wrap=ts_query_new"
+            "LINKER:--wrap=_ZNK7treemcp13WorkspaceNode4readEPcx"
+            "LINKER:--wrap=_ZN7treemcp13WorkspaceGlob7compileE7QString")
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+            target_compile_definitions(check-stdio-gates PRIVATE TREEMCP_WRAP_QT_ARRAY)
+            target_link_options(check-stdio-gates PRIVATE "LINKER:--wrap=_ZN10QArrayData8allocateEPPS_xxxNS_16AllocationOptionE")
+        endif()
+        treemcp_set_warnings(check-stdio-gates)
+        add_test(NAME scheduler.stdio-gates COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/check_stdio_gates.py" "$<TARGET_FILE:check-stdio-gates>" "$<TARGET_FILE:treemcp>")
+        list(APPEND protocol_tests scheduler.stdio-gates)
+    endif()
     add_test(NAME benchmark.mixed COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/check_benchmark.py")
     add_test(NAME benchmark.thresholds COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/check_search_thresholds.py")
     list(APPEND protocol_tests benchmark.mixed benchmark.thresholds)
@@ -83,9 +119,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         FILES ${catalog_files})
     target_link_libraries(check-batch-work PRIVATE treemcp_core)
     target_link_options(check-batch-work PRIVATE "LINKER:--wrap=read"
-        "LINKER:--wrap=ts_parser_parse_with_options" "LINKER:--wrap=ts_tree_delete")
+        "LINKER:--wrap=ts_parser_parse_with_options" "LINKER:--wrap=ts_tree_delete" "LINKER:--wrap=readdir")
     treemcp_set_warnings(check-batch-work)
     add_test(NAME batch.shared-work COMMAND check-batch-work)
+    set_tests_properties(batch.shared-work PROPERTIES TIMEOUT 30)
 
     add_executable(check-parallel-search CheckParallelSearch.cpp)
     qt_add_resources(check-parallel-search "parallel_catalog" PREFIX "/" BASE "${PROJECT_SOURCE_DIR}"
@@ -104,8 +141,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME workspace.changed-read COMMAND check-changed-read)
 
     add_executable(check-traversal CheckTraversal.cpp)
+    qt_add_resources(check-traversal "traversal_catalog" PREFIX "/" BASE "${PROJECT_SOURCE_DIR}"
+        FILES ${catalog_files})
     target_link_libraries(check-traversal PRIVATE treemcp_core)
-    target_link_options(check-traversal PRIVATE "LINKER:--wrap=readdir" "LINKER:--wrap=fstat")
+    target_link_options(check-traversal PRIVATE
+        "LINKER:--wrap=readdir" "LINKER:--wrap=fstat" "LINKER:--wrap=fstatat"
+        "LINKER:--wrap=openat" "LINKER:--wrap=__openat_2")
     treemcp_set_warnings(check-traversal)
     add_test(NAME workspace.traversal-limits COMMAND check-traversal)
     set_tests_properties(workspace.traversal-limits PROPERTIES TIMEOUT 30)

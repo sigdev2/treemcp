@@ -60,7 +60,7 @@ QJsonObject search(
     const auto reply = catalog.call(
         1,
         { { "name", "structural_search" }, { "arguments", arguments } },
-        [&](const QString& name, const QJsonObject& validated) {
+        [&](const QString& name, const QJsonObject& validated, const treemcp::PreparedGlobs& globs) {
             return treemcp::Tools::execute(
                 1,
                 name,
@@ -68,7 +68,8 @@ QJsonObject search(
                 workspace,
                 { cancelled, std::chrono::steady_clock::now() + std::chrono::seconds(15) },
                 scheduler,
-                &files);
+                &files,
+                globs);
         });
     return reply->value("result").toObject().value("structuredContent").toObject();
 }

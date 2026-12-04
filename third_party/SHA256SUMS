@@ -1,4 +1,4 @@
-ed63a6ab7488125eb27782a7cf62a4c0564b5b0dca85ed40bcffae9b26fea3fd  dependencies.lock.json
+ffc9f75df9903e7901d8f2911b734b31626bab6e236185b9f0fafef06aa2b011  dependencies.lock.json
 0929027be2ff54627be560f3bafc1af59e81ac6d5a8d5864455601a0dbee50ff  tree-sitter/lib/src/point.h
 0e8d1a21e0d60981e762989108231df6610d95591892f631c6c78a9ef831a2ab  tree-sitter/lib/src/error_costs.h
 10be747ea4c733ca181dc43d55d155ac8e5b8caa247079621cca0ce633347bfb  tree-sitter/lib/src/reusable_node.h
@@ -36,7 +36,7 @@ ed63a6ab7488125eb27782a7cf62a4c0564b5b0dca85ed40bcffae9b26fea3fd  dependencies.l
 805520eb9fb1e590a1470d740f5afa29cd48aa4f681b887d171cef13ad600aca  tree-sitter/lib/src/wasm/wasm-stdlib.h
 8d94832d6d68784252b2ff4c8abf9c37dd1672d2af9c4ab5588f342ed44b106e  tree-sitter/lib/src/tree_cursor.c
 8f40396e431d7ff558694ca248eed1332b6cf6f7e6255f06cddfde78020bd308  tree-sitter/lib/src/reduce_action.h
-655584fc1b091ebaebcfc7ad0054bc2470a02e326a8c1ae22e387ab9f5a73152  tree-sitter/lib/include/tree_sitter/api.h
+895e5efc989c7d3e92cb1be9c8efc867632b4c347e81501c0e631956f4bce99f  tree-sitter/lib/include/tree_sitter/api.h
 9380a9984a3a071d6a32ed05f7fad8b8853afa991f0a36cc29ccb90f1e3a1a0f  tree-sitter/lib/src/subtree.h
 a1f6ef161fbaf48a0e10fca90ef5290a062462b307b3898aa562993853b9f80a  tree-sitter-cpp/src/tree_sitter/parser.h
 a2456847bea3adff5b2222b2f7b03a870159470d8908622204e6eb29ee2fe45e  tree-sitter-python/src/node-types.json
@@ -49,7 +49,7 @@ abd8fa83a805900f8e03b8b2b1abd47f9c7b8252f4401485c060348c407f5448  tree-sitter/li
 ac1ec4b7ba388a9d8708feeb6c5c766b2927cecfd6db644b939772e1dc086526  tree-sitter/lib/src/ts_assert.h
 b29c1c9fb7cc82f58c84b376df1297d6e2737a1d655fd356db0859e3c29c2fea  tree-sitter-cpp/src/tree_sitter/alloc.h
 b29c1c9fb7cc82f58c84b376df1297d6e2737a1d655fd356db0859e3c29c2fea  tree-sitter-python/src/tree_sitter/alloc.h
-0e88728346d3746c0493c575b566a60a228109d35afbf77a7a8cab9283f65fda  tree-sitter/lib/src/query.c
+6cedecdab2f0ab8bef83a6af2d87b1239f7248cdc8a21a503e067f8876b50f98  tree-sitter/lib/src/query.c
 bb3434364fd50960a2c0936e211f66c9fa005a0dcea26de63692ebae3ae33c83  tree-sitter/lib/src/wasm_store.c
 bbc630cb913ac64274ce4412bc9d504174220323993f306ded74abe502867e74  tree-sitter/lib/src/atomic.h
 bfe9c7867881142600ad48570ef345dbb2b25319e61e1e08c7a15cc519dcb6a6  tree-sitter/lib/src/node.c

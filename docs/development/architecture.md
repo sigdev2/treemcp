@@ -10,7 +10,7 @@ files can observe them at different times.
 | Use Tree-sitter S-expressions for validation, single and batch search | All three agree on node types, captures and ranges. The application validates and evaluates the supported predicates explicitly. [Public query contract](../user/tools.md#search-a-project) |
 | Keep workspace data within one request | Each search opens files and builds fresh trees. One batch may share reads and parses across its items. Only immutable configuration, grammar metadata, schemas and reset worker parsers can persist alongside session bookkeeping. |
 | Use C++20 and Qt Core with native platform I/O | The Qt event loop keeps control messages responsive. Windows and POSIX need different handle operations to enforce the same workspace boundary. The executable runs without subprocesses, network access or persistent writes. [Workspace boundary](security.md) |
-| Use one publication point | The main thread orders cancellation, deadline checks and replies. A dedicated writer keeps a slow client off the event loop. MCP and the CLI use the same tool runner and active schemas. [Wire contract](protocol.md) |
+| Use one publication point | Workers prepare complete reply lines. The main thread orders cancellation, deadline checks and publication. A dedicated writer keeps a slow client off the event loop. MCP and the CLI use the same tool runner and active schemas. [Wire contract](protocol.md) |
 
 ## A request through the server
 

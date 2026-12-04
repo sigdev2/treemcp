@@ -133,7 +133,10 @@ typedef struct {
 /**
  * CaptureQuantifiers - a data structure holding the quantifiers of pattern captures.
  */
-typedef Array(uint8_t) CaptureQuantifiers;
+typedef struct {
+  Array(uint8_t) values;
+  bool has_repeated;
+} CaptureQuantifiers;
 
 /*
  * PatternEntry - Information about the starting point for matching a particular
@@ -294,6 +297,7 @@ struct TSQuery {
   SymbolTable captures;
   SymbolTable predicate_values;
   Array(CaptureQuantifiers) capture_quantifiers;
+  bool has_repeated_capture;
   Array(QueryStep) steps;
   Array(PatternEntry) pattern_map;
   Array(TSQueryPredicateStep) predicate_steps;
@@ -658,21 +662,22 @@ static TSQuantifier quantifier_add(
 
 // Create new capture quantifiers structure
 static CaptureQuantifiers capture_quantifiers_new(void) {
-  return (CaptureQuantifiers) array_new();
+  return (CaptureQuantifiers) {.values = array_new(), .has_repeated = false};
 }
 
 // Delete capture quantifiers structure
 static void capture_quantifiers_delete(
   CaptureQuantifiers *self
 ) {
-  array_delete(self);
+  array_delete(&self->values);
 }
 
 // Clear capture quantifiers structure
 static void capture_quantifiers_clear(
   CaptureQuantifiers *self
 ) {
-  array_clear(self);
+  array_clear(&self->values);
+  self->has_repeated = false;
 }
 
 // Replace capture quantifiers with the given quantifiers
@@ -680,8 +685,9 @@ static void capture_quantifiers_replace(
   CaptureQuantifiers *self,
   CaptureQuantifiers *quantifiers
 ) {
-  array_clear(self);
-  array_push_all(self, quantifiers);
+  array_clear(&self->values);
+  array_push_all(&self->values, &quantifiers->values);
+  self->has_repeated = quantifiers->has_repeated;
 }
 
 // Return capture quantifier for the given capture id
@@ -689,7 +695,11 @@ static TSQuantifier capture_quantifier_for_id(
   const CaptureQuantifiers *self,
   uint16_t id
 ) {
-  return (self->size <= id) ? TSQuantifierZero : (TSQuantifier) *array_get(self, id);
+  return (self->values.size <= id) ? TSQuantifierZero : (TSQuantifier) *array_get(&self->values, id);
+}
+
+static bool quantifier_is_repeated(TSQuantifier quantifier) {
+  return quantifier == TSQuantifierZeroOrMore || quantifier == TSQuantifierOneOrMore;
 }
 
 // Add the given quantifier to the current value for id
@@ -698,11 +708,13 @@ static void capture_quantifiers_add_for_id(
   uint16_t id,
   TSQuantifier quantifier
 ) {
-  if (self->size <= id) {
-    array_grow_by(self, id + 1 - self->size);
+  if (self->values.size <= id) {
+    array_grow_by(&self->values, id + 1 - self->values.size);
   }
-  uint8_t *own_quantifier = array_get(self, id);
-  *own_quantifier = (uint8_t) quantifier_add((TSQuantifier) *own_quantifier, quantifier);
+  uint8_t *own_quantifier = array_get(&self->values, id);
+  TSQuantifier added = quantifier_add((TSQuantifier) *own_quantifier, quantifier);
+  *own_quantifier = (uint8_t) added;
+  self->has_repeated |= quantifier_is_repeated(added);
 }
 
 // Point-wise add the given quantifiers to the current values
@@ -710,13 +722,15 @@ static void capture_quantifiers_add_all(
   CaptureQuantifiers *self,
   CaptureQuantifiers *quantifiers
 ) {
-  if (self->size < quantifiers->size) {
-    array_grow_by(self, quantifiers->size - self->size);
+  if (self->values.size < quantifiers->values.size) {
+    array_grow_by(&self->values, quantifiers->values.size - self->values.size);
   }
-  for (uint16_t id = 0; id < (uint16_t)quantifiers->size; id++) {
-    uint8_t *quantifier = array_get(quantifiers, id);
-    uint8_t *own_quantifier = array_get(self, id);
-    *own_quantifier = (uint8_t) quantifier_add((TSQuantifier) *own_quantifier, (TSQuantifier) *quantifier);
+  for (uint32_t id = 0; id < quantifiers->values.size; id++) {
+    uint8_t *quantifier = array_get(&quantifiers->values, id);
+    uint8_t *own_quantifier = array_get(&self->values, id);
+    TSQuantifier added = quantifier_add((TSQuantifier) *own_quantifier, (TSQuantifier) *quantifier);
+    *own_quantifier = (uint8_t) added;
+    self->has_repeated |= quantifier_is_repeated(added);
   }
 }
 
@@ -725,10 +739,15 @@ static void capture_quantifiers_mul(
   CaptureQuantifiers *self,
   TSQuantifier quantifier
 ) {
-  for (uint16_t id = 0; id < (uint16_t)self->size; id++) {
-    uint8_t *own_quantifier = array_get(self, id);
-    *own_quantifier = (uint8_t) quantifier_mul((TSQuantifier) *own_quantifier, quantifier);
+  if (quantifier == TSQuantifierOne) return;
+  bool has_repeated = false;
+  for (uint32_t id = 0; id < self->values.size; id++) {
+    uint8_t *own_quantifier = array_get(&self->values, id);
+    TSQuantifier multiplied = quantifier_mul((TSQuantifier) *own_quantifier, quantifier);
+    *own_quantifier = (uint8_t) multiplied;
+    has_repeated |= quantifier_is_repeated(multiplied);
   }
+  self->has_repeated = has_repeated;
 }
 
 // Point-wise join the quantifiers from a list of alternatives with the current values
@@ -736,18 +755,20 @@ static void capture_quantifiers_join_all(
   CaptureQuantifiers *self,
   CaptureQuantifiers *quantifiers
 ) {
-  if (self->size < quantifiers->size) {
-    array_grow_by(self, quantifiers->size - self->size);
+  if (self->values.size < quantifiers->values.size) {
+    array_grow_by(&self->values, quantifiers->values.size - self->values.size);
   }
-  for (uint32_t id = 0; id < quantifiers->size; id++) {
-    uint8_t *quantifier = array_get(quantifiers, id);
-    uint8_t *own_quantifier = array_get(self, id);
+  for (uint32_t id = 0; id < quantifiers->values.size; id++) {
+    uint8_t *quantifier = array_get(&quantifiers->values, id);
+    uint8_t *own_quantifier = array_get(&self->values, id);
     *own_quantifier = (uint8_t) quantifier_join((TSQuantifier) *own_quantifier, (TSQuantifier) *quantifier);
   }
-  for (uint32_t id = quantifiers->size; id < self->size; id++) {
-    uint8_t *own_quantifier = array_get(self, id);
+  for (uint32_t id = quantifiers->values.size; id < self->values.size; id++) {
+    uint8_t *own_quantifier = array_get(&self->values, id);
     *own_quantifier = (uint8_t) quantifier_join((TSQuantifier) *own_quantifier, TSQuantifierZero);
   }
+  // Joining alternatives preserves repetition if either alternative repeats.
+  self->has_repeated |= quantifiers->has_repeated;
 }
 
 /**************
@@ -2846,6 +2867,7 @@ TSQuery *ts_query_new(
 
     // Maintain a list of capture quantifiers for each pattern
     array_push(&self->capture_quantifiers, capture_quantifiers);
+    self->has_repeated_capture |= capture_quantifiers.has_repeated;
 
     // Maintain a map that can look up patterns for a given root symbol.
     for (;;) {
@@ -2945,6 +2967,10 @@ TSQuantifier ts_query_capture_quantifier_for_id(
 ) {
   CaptureQuantifiers *capture_quantifiers = array_get(&self->capture_quantifiers, pattern_index);
   return capture_quantifier_for_id(capture_quantifiers, capture_index);
+}
+
+bool ts_query_has_repeated_capture(const TSQuery *self) {
+  return self->has_repeated_capture;
 }
 
 const char *ts_query_string_value_for_id(

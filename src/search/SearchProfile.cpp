@@ -1,4 +1,5 @@
 #include "SearchProfile.hpp"
+#include <QScopeGuard>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -14,7 +15,8 @@ namespace {
 thread_local Request* current = nullptr;
 constexpr std::array NAMES { "scan",    "list",  "listVisitor", "ignoreRead", "filter",      "open",  "queue",
                              "read",    "parse", "query",       "collect",    "collectLock", "merge", "serialize",
-                             "compile", "busy",  "selected",    "committed",  "resultWait" };
+                             "compile", "busy",  "selected",    "committed",  "resultWait",
+                             "compileNative", "compilePostprocess", "batchCopy", "batchInsert", "batchEvict" };
 static_assert(NAMES.size() == static_cast<size_t>(Phase::Count));
 
 QString directory()
@@ -54,7 +56,7 @@ Request::Request(const QJsonValue& requestId, const QString& name) :
     }
 }
 
-Request::~Request()
+Request::~Request() try
 {
     if (current != this) {
         return;
@@ -74,6 +76,9 @@ Request::~Request()
              { "phases", stats },
              { "startNs", nanoseconds(started.time_since_epoch()) },
              { "timeNs", nanoseconds(finished.time_since_epoch()) } });
+} catch (const std::bad_alloc&) {
+    // Profiling must not interrupt request cleanup if allocation fails.
+    return;
 }
 
 Timer::Timer(Phase phase, bool enabled) :
@@ -104,24 +109,35 @@ std::function<void()> fileJob(std::function<void()> job)
         return job;
     }
     return [profile = current, job = std::move(job)] {
+        const auto restore = qScopeGuard([previous = current] { current = previous; });
         current = profile;
-        {
-            const Timer busy(Phase::Busy);
-            job();
-        }
-        current = nullptr;
+        const Timer busy(Phase::Busy);
+        job();
     };
 }
 
-void event(const QJsonValue& id, const char* type, Clock::time_point time)
+void event(const QJsonValue& id, const char* type, Clock::time_point time) noexcept try
 {
     record(
         { { "id", id }, { "event", QString::fromLatin1(type) }, { "timeNs", nanoseconds(time.time_since_epoch()) } });
 }
+catch (const std::bad_alloc&) {
+}
 
-void wireSerialized(const QJsonValue& id, Clock::duration duration, qsizetype bytes)
+void wireSerialized(const QJsonValue& id, Clock::duration duration, qsizetype bytes, bool preparedInWorker)
 {
-    record({ { "id", id }, { "event", "wireSerialize" }, { "ns", nanoseconds(duration) }, { "bytes", bytes } });
+    record({ { "id", id }, { "event", "wireSerialize" }, { "ns", nanoseconds(duration) }, { "bytes", bytes },
+             { "timeNs", nanoseconds(Clock::now().time_since_epoch()) },
+             { "preparedInWorker", preparedInWorker } });
+}
+
+void bufferBytes(const char* type, qsizetype bytes) noexcept
+{
+    try {
+        record({ { "event", QString::fromLatin1(type) }, { "bytes", bytes },
+                 { "timeNs", nanoseconds(Clock::now().time_since_epoch()) } });
+    } catch (const std::bad_alloc&) {
+    }
 }
 
 } // namespace treemcp::SearchProfile

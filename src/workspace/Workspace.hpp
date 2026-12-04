@@ -9,6 +9,8 @@
 
 namespace treemcp {
 
+struct PreparedGlobs;
+
 struct Workspace {
     Workspace(WorkspaceNode directory, QSet<QString> exclusions) :
             root(std::make_shared<WorkspaceNode>(std::move(directory))),
@@ -40,6 +42,7 @@ struct ScanOptions {
     int maxFiles = 10000;
     std::function<bool()> stop;
     int* visitedFiles = nullptr;
+    const PreparedGlobs* globs = nullptr;
 };
 
 struct SelectedFile {

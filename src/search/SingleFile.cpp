@@ -230,10 +230,8 @@ Result searchScope(
         const SearchStop fileStop { stop.cancelled, stop.deadline, &abandoned };
         std::deque<std::future<FileResult>> pending;
         const auto cleanup = qScopeGuard([&] {
-            if (results.full || stop.requested() || !pending.empty()) {
-                abandoned.store(true, std::memory_order_relaxed);
-                scheduler.cancelFiles(*files);
-            }
+            abandoned.store(true, std::memory_order_relaxed);
+            scheduler.cancelFiles(*files);
             scheduler.joinFiles(*files);
         });
         const auto stopped = [&] { return results.full || stop.requested(); };
@@ -351,8 +349,8 @@ Result
     }
     CompiledQuery compiled;
     if (name != "syntax_tree") {
-        const auto diagnostic = compiled.compile(grammar->language, arguments.value("query").toString());
-        if (diagnostic) {
+        const auto compilation = compiled.compile(grammar->language, arguments.value("query").toString(), stop);
+        if (const auto* diagnostic = std::get_if<QueryDiagnostic>(&compilation)) {
             if (name == "query_validate") {
                 return QJsonObject { { "valid", false },
                                      { "diagnostic",
@@ -360,6 +358,9 @@ Result
                                                      { "message", diagnostic->message } } } };
             }
             return QStringLiteral("Query error at byte %1: %2").arg(diagnostic->byteOffset).arg(diagnostic->message);
+        }
+        if (std::get<QueryStatus>(compilation) == QueryStatus::Interrupted) {
+            return QStringLiteral("Search interrupted");
         }
         if (name == "query_validate") {
             return QJsonObject { { "valid", true },

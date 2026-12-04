@@ -16,30 +16,31 @@ if not __debug__:
 
 
 @contextmanager
-def wire_session(executable, root, *options, default_root=False, prefix=(), reply_sizes=None, process=None, env=None):
+def wire_session(executable, root, *options, default_root=False, prefix=(), reply_sizes=None, process=None, env=None,
+                 expected_status=0):
     command = [executable, *options] if default_root else [executable, "--workspace-root", root, *options]
     with subprocess.Popen(
         [*prefix, *command], cwd=root if default_root else root.parent, env=env,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, encoding="utf-8",
     ) as child:
         if process is not None:
             process(child)
         request_id = 0
 
-        def send(method, params, notify=False):
+        def send(method, params, notify=False, *, ident=None):
             nonlocal request_id
             frame = {"jsonrpc": "2.0", "method": method, "params": params}
             if not notify:
                 request_id += 1
-                frame["id"] = request_id
-            child.stdin.write(json.dumps(frame) + "\n")
+                frame["id"] = request_id if ident is None else ident
+            child.stdin.write((json.dumps(frame) + "\n").encode("utf-8"))
             child.stdin.flush()
-            return request_id
+            return frame.get("id")
 
         def receive():
             line = child.stdout.readline()
-            size = len(line.encode("utf-8"))
+            assert line.endswith(b"\n") and not line.endswith(b"\r\n"), line[-100:]
+            size = len(line)
             if reply_sizes is not None:
                 reply_sizes.append(size)
             return json.loads(line), size
@@ -66,8 +67,10 @@ def wire_session(executable, root, *options, default_root=False, prefix=(), repl
                 child.kill()
                 raise
             diagnostics = child.stderr.read()
-            assert status == 0 and not diagnostics, (status, diagnostics)
-            assert child.stdout.read() == ""
+            expected_diagnostics = b"MCP stdio operation failed.\n" if expected_status else b""
+            assert status == expected_status and diagnostics.replace(b"\r\n", b"\n") == expected_diagnostics, (
+                status, diagnostics)
+            assert child.stdout.read() == b""
 
 
 @contextmanager
@@ -93,6 +96,32 @@ def write(root, path, data):
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data.encode("utf-8") if isinstance(data, str) else data)
     return target
+
+
+@contextmanager
+def deny_read(path):
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+        kernel.CreateFileW.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0x80, None)
+        if handle == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            assert kernel.CloseHandle(handle)
+    else:
+        path.chmod(0)
+        try:
+            yield
+        finally:
+            path.chmod(0o600)
 
 
 def captures(result):
@@ -331,6 +360,8 @@ def check_explicit_access(call, root):
         folder.chmod(0o111)
         try:
             assert captures(call(path=path)) == [(path, "visible")]
+            selected = call(paths=[path])
+            assert captures(selected) == [(path, "visible")] and not selected["incomplete"], selected
             assert call("syntax_tree", path=path)["nodes"]
             assert call(path="traverse/hidden.py").get("isError")
             if os.geteuid() != 0:
@@ -340,6 +371,31 @@ def check_explicit_access(call, root):
                 print("POSIX: explicit traversal and denied directory listing exercised")
         finally:
             folder.chmod(0o755)
+
+
+def check_selector_spelling(executable, root):
+    write(root, "Folder/Upper.PY", "wrong_extension\n")
+    write(root, "Folder/match.py", "visible\n")
+    with session(executable, root) as call:
+        query = dict(id="names", language="python", query="(identifier) @name")
+        for paths, missing, expected in (
+            (["Folder/upper.py"], "Folder/upper.py", []),
+            (["Folder/upper.py", "Folder/Upper.PY"], "Folder/upper.py", []),
+            (["folder/match.py"], "folder", []),
+            (["Folder"], None, [("Folder/match.py", "visible")]),
+            (["Folder/match.py"], None, [("Folder/match.py", "visible")]),
+        ):
+            single = call(paths=paths)
+            batch = call("batch_search", paths=paths, queries=[query])
+            diagnostics = [dict(path=missing, message="Workspace path not found")] if missing else []
+            for result in (single, batch):
+                assert result["diagnostics"] == diagnostics and result["incomplete"] == bool(missing), result
+            assert captures(single) == captures(batch["items"][0]) == expected
+        if os.name == "posix" and os.pathconf(root, "PC_NAME_MAX") == 255:
+            for length in (127, 128):
+                name = "\u00e9" * length
+                for result in (call(paths=[name]), call("batch_search", paths=[name], queries=[query])):
+                    assert result["diagnostics"] == [dict(path=name, message="Workspace path not found")], result
 
 
 def check_directory_swap(call, root, outside):
@@ -392,6 +448,13 @@ def check_directory_swap(call, root, outside):
 def main():
     executable = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory() as temp:
+        check_selector_spelling(executable, Path(temp) / "spelling")
+        if mount := os.environ.get("TREEMCP_CASE_INSENSITIVE_TEST_DIR"):
+            with tempfile.TemporaryDirectory(dir=mount) as mounted:
+                root = Path(mounted)
+                write(root, "Probe", "")
+                assert (root / "probe").is_file(), "The supplied test directory must ignore filename case"
+                check_selector_spelling(executable, root)
         check_search_exclusions(executable, Path(temp) / "exclusions")
         check_scope_boundaries(executable, Path(temp) / "scope")
         root = Path(temp) / "workspace"

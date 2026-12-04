@@ -1,9 +1,18 @@
+#include "Tools.hpp"
 #include "Workspace.hpp"
+#include "Scheduler.hpp"
 
 #include <cerrno>
+#include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <dirent.h>
+#include <fcntl.h>
+#include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QHash>
+#include <QJsonArray>
 #include <QTemporaryDir>
 #include <sys/stat.h>
 
@@ -15,11 +24,65 @@ int markerPosition = 0;
 int listed = 0;
 int endError = 0;
 bool changeIdentity = false;
+bool countLookups = false;
+QHash<QByteArray, int> lookups;
+int unknownFailures = 0;
+int fileOpens = 0;
+QList<std::pair<QByteArray, unsigned char>> entries;
+
+void observeOpen(const char* name)
+{
+    if (countLookups && (std::strcmp(name, "ignored.txt") == 0 || std::strcmp(name, "marker.py") == 0)) {
+        ++fileOpens;
+    }
+}
 
 } // namespace
 
 extern "C" int __real_fstat(int fd, struct stat* info);
 extern "C" int __wrap_fstat(int fd, struct stat* info);
+extern "C" int __real_fstatat(int fd, const char* name, struct stat* info, int flags);
+extern "C" int __wrap_fstatat(int fd, const char* name, struct stat* info, int flags);
+extern "C" int __real_openat(int fd, const char* name, int flags, ...);
+extern "C" int __wrap_openat(int fd, const char* name, int flags, ...);
+
+extern "C" int __wrap_openat(int fd, const char* name, int flags, ...)
+{
+    observeOpen(name);
+    if ((flags & O_CREAT) != 0 || (flags & O_TMPFILE) == O_TMPFILE) {
+        va_list arguments;
+        va_start(arguments, flags);
+        const auto mode = va_arg(arguments, mode_t);
+        va_end(arguments);
+        return __real_openat(fd, name, flags, mode);
+    }
+    return __real_openat(fd, name, flags);
+}
+
+#ifdef __GLIBC__
+// Fortified glibc builds can route openat calls with runtime flags through this entry point.
+extern "C" int __real___openat_2(int fd, const char* name, int flags);
+extern "C" int __wrap___openat_2(int fd, const char* name, int flags);
+
+extern "C" int __wrap___openat_2(int fd, const char* name, int flags)
+{
+    observeOpen(name);
+    return __real___openat_2(fd, name, flags);
+}
+#endif
+
+extern "C" int __wrap_fstatat(int fd, const char* name, struct stat* info, int flags)
+{
+    if (countLookups) {
+        ++lookups[QByteArray(name)];
+    }
+    if (unknownFailures && std::strcmp(name, "marker.py") == 0) {
+        --unknownFailures;
+        errno = EACCES;
+        return -1;
+    }
+    return __real_fstatat(fd, name, info, flags);
+}
 
 extern "C" int __wrap_fstat(int fd, struct stat* info)
 {
@@ -37,6 +100,17 @@ extern "C" dirent* __wrap_readdir(DIR* directory);
 
 extern "C" dirent* __wrap_readdir(DIR* directory)
 {
+    if (!entries.isEmpty()) {
+        if (listed == entries.size()) {
+            errno = 0;
+            return nullptr;
+        }
+        static dirent entry {};
+        const auto& [name, type] = entries.at(listed++);
+        entry.d_type = type;
+        std::snprintf(entry.d_name, sizeof(entry.d_name), "%s", name.constData());
+        return &entry;
+    }
     if (!markerPosition) {
         return __real_readdir(directory);
     }
@@ -56,8 +130,9 @@ extern "C" dirent* __wrap_readdir(DIR* directory)
     return &entry;
 }
 
-int main()
+int main(int argc, char** argv)
 {
+    QCoreApplication application(argc, argv);
     QTemporaryDir directory;
     QFile marker(directory.filePath("marker.py"));
     if (!directory.isValid() || !marker.open(QIODevice::WriteOnly) || marker.write("present") != 7) {
@@ -65,12 +140,17 @@ int main()
     }
     marker.close();
     const treemcp::Workspace workspace { treemcp::WorkspaceNode::openRoot(directory.path()), {} };
+    if (!QDir(directory.path()).mkdir("dir") || !QFile::copy(marker.fileName(), directory.filePath("dir/marker.py")) ||
+        !QFile::copy(marker.fileName(), directory.filePath("z.py")) ||
+        !QFile::copy(marker.fileName(), directory.filePath("ignored.txt"))) {
+        return 1;
+    }
     changeIdentity = true;
     if (workspace.root->child(QStringLiteral("marker.py")).kind() != treemcp::NodeKind::Error || changeIdentity) {
         return 1;
     }
     std::puts("POSIX rejected a mismatched inode at opened-handle validation");
-    const treemcp::FileScope scope { { "." }, {}, {}, { ".py" } };
+    const treemcp::FileScope scope { { "dir" }, {}, {}, { ".py" } };
     const auto scan =
         [&](int position, int error, const QStringList& expectedMessages, const QStringList& expectedFiles) {
             markerPosition = position;
@@ -93,8 +173,98 @@ int main()
             markerPosition = 0;
             return problem.isEmpty() && files == expectedFiles && messages == expectedMessages && listed == position;
         };
-    return scan(100000, 0, {}, { "marker.py" }) && scan(100001, 0, { ".: Directory entry limit exceeded" }, {}) &&
-            scan(1, EIO, { ".: Cannot enumerate workspace directory" }, { "marker.py" })
-        ? 0
-        : 1;
+    if (!scan(100000, 0, {}, { "dir/marker.py" }) ||
+        !scan(100001, 0, { "dir: Directory entry limit exceeded" }, {}) ||
+        !scan(1, EIO, { "dir: Cannot enumerate workspace directory" }, { "dir/marker.py" })) {
+        return 1;
+    }
+    QStringList files;
+    QStringList diagnostics;
+    const auto selection = [&](const QStringList& paths, int maxFiles) {
+        files.clear();
+        diagnostics.clear();
+        lookups.clear();
+        listed = 0;
+        fileOpens = 0;
+        const auto error = treemcp::scanWorkspace(
+            workspace, { paths, {}, {}, { ".py" } },
+            [&](const QString& path, treemcp::SelectedFile) { files.append(path); return true; },
+            [&](const QString& path, const QString& message, treemcp::ScanFailure) {
+                diagnostics.append(path + ": " + message);
+            }, { maxFiles, {} });
+        return error.isEmpty();
+    };
+    countLookups = true;
+    markerPosition = 100001;
+    if (!selection({ "dir/marker.py" }, 10) || listed != 0 || files != QStringList { "dir/marker.py" } ||
+        !diagnostics.isEmpty() || lookups.value("dir") != 1 || lookups.value("marker.py") != 1 || fileOpens != 1) {
+        return 1;
+    }
+    if (!selection({ "ignored.txt" }, 10) || listed != 0 || !files.isEmpty() || !diagnostics.isEmpty() ||
+        lookups.value("ignored.txt") != 1 || fileOpens != 0) {
+        return 1;
+    }
+    markerPosition = 0;
+    entries = { { "z.py", DT_REG }, { "marker.py", DT_REG } };
+    if (!selection({ "marker.py", "z.py" }, 1) || files != QStringList { "z.py" } || listed != 2 ||
+        diagnostics != QStringList { "marker.py: Workspace file limit exceeded" }) {
+        return 1;
+    }
+    QFile empty(directory.filePath("empty.py"));
+    if (!empty.open(QIODevice::WriteOnly)) {
+        return 1;
+    }
+    empty.close();
+    countLookups = false;
+    const auto fileLimit = [&](bool batch) {
+        // The synthetic stream fills the single tool's fixed limit with a real empty file.
+        entries = QList<std::pair<QByteArray, unsigned char>>(batch ? 0 : 9999, { "empty.py", DT_REG });
+        entries.append({ "z.py", DT_REG });
+        entries.append({ "marker.py", DT_REG });
+        listed = 0;
+        const QJsonObject query { { "language", "python" }, { "query", "(identifier) @name" } };
+        QJsonObject args = batch ? QJsonObject {
+            { "paths", QJsonArray { "marker.py", "z.py" } },
+            { "queries", QJsonArray { QJsonObject { { "id", "py" }, { "language", "python" },
+                                                    { "query", "(identifier) @name" } } } },
+            { "maxFiles", 1 }
+        } : query;
+        if (!batch) {
+            args.insert("paths", QJsonArray { "." });
+        }
+        treemcp::Scheduler scheduler(1);
+        treemcp::FileJobs jobs;
+        std::atomic_bool cancelled = false;
+        const treemcp::Tools::Catalog catalog;
+        const auto reply = catalog.call(1, { { "name", batch ? "batch_search" : "structural_search" },
+                                              { "arguments", args } },
+            [&](const QString& name, const QJsonObject& arguments, const treemcp::PreparedGlobs& globs) {
+                return treemcp::Tools::execute(
+                    1, name, arguments, workspace, { cancelled, std::chrono::steady_clock::now() + std::chrono::seconds(20) },
+                    scheduler, &jobs, globs);
+            });
+        if (!reply) {
+            return false;
+        }
+        const auto data = reply->value("result").toObject().value("structuredContent").toObject();
+        const auto matches = (batch ? data.value("items").toArray().at(0).toObject() : data).value("matches").toArray();
+        return listed == entries.size() && data.value("incomplete") == true && matches.size() == 1 &&
+            matches.at(0).toObject().value("path") == "z.py" &&
+            data.value("diagnostics").toArray() == QJsonArray { QJsonObject {
+                { "path", "marker.py" }, { "message", "Workspace file limit exceeded" } } };
+    };
+    if (!fileLimit(false) || !fileLimit(true)) {
+        return 1;
+    }
+    countLookups = true;
+    entries = { { "pipe.py", DT_FIFO }, { "link.py", DT_LNK }, { "marker.py", DT_UNKNOWN } };
+    for (int failures : { 0, 1, 2 }) {
+        unknownFailures = failures;
+        if (!selection({ "." }, 10) || lookups.value("marker.py") != 2 || lookups.contains("pipe.py") ||
+            lookups.contains("link.py") || (failures == 2 ? (!files.isEmpty() || diagnostics.size() != 1)
+                                                           : (files.size() != 1 || !diagnostics.isEmpty()))) {
+            return 1;
+        }
+    }
+    return 0;
 }

@@ -35,6 +35,11 @@ enum class Phase {
     Selected,
     Committed,
     ResultWait,
+    CompileNative,
+    CompilePostprocess,
+    BatchCopy,
+    BatchInsert,
+    BatchEvict,
     Count
 };
 
@@ -70,8 +75,9 @@ private:
 
 void count(Phase phase);
 std::function<void()> fileJob(std::function<void()> job);
-void event(const QJsonValue& id, const char* type, Clock::time_point time);
-void wireSerialized(const QJsonValue& id, Clock::duration duration, qsizetype bytes);
+void event(const QJsonValue& id, const char* type, Clock::time_point time) noexcept;
+void bufferBytes(const char* type, qsizetype bytes) noexcept;
+void wireSerialized(const QJsonValue& id, Clock::duration duration, qsizetype bytes, bool preparedInWorker);
 #else
 struct Request {
     Request(const QJsonValue&, const QString&)

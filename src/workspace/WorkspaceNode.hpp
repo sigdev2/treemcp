@@ -14,6 +14,7 @@ enum class NodeKind {
     Directory,
     Missing,
     Excluded,
+    Unknown,
     Error
 };
 
@@ -32,7 +33,12 @@ struct FileStamp {
 class WorkspaceNode {
 public:
     static WorkspaceNode openRoot(const QString& path);
+    // The optional filter inspects the entry before opening it for data access.
+    // A rejected entry returns Excluded. A failed data open still returns an error.
+    // Unknown asks the scanner to resolve the spelling and type by listing the parent.
+    using ChildFilter = std::function<bool(NodeKind)>;
     WorkspaceNode child(const QString& component) const;
+    WorkspaceNode child(const QString& component, const ChildFilter& accept) const;
     // Entry kinds are hints for filtering. Always validate opened handles before use.
     using EntryVisitor = std::function<bool(const QString& name, NodeKind kind)>;
     bool list(const EntryVisitor& visit) const;

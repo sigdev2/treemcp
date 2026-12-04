@@ -77,13 +77,16 @@ int runCall(
             .call(
                 id,
                 { { "name", tool }, { "arguments", *args } },
-                [&](const QString& name, const QJsonObject& validated) -> QJsonObject {
+                [&](const QString& name, const QJsonObject& validated, const treemcp::PreparedGlobs& globs) -> QJsonObject {
                     const std::atomic_bool cancelled { false };
                     const auto timeout = std::chrono::milliseconds(validated.value("deadlineMs").toInt());
                     const treemcp::SearchStop stop { cancelled, received + timeout };
-                    treemcp::Scheduler scheduler(workers);
+                    const bool pool = name == "batch_search" ||
+                        (name == "structural_search" && validated.contains("paths") && workers > 1);
+                    treemcp::Scheduler scheduler(pool ? workers : 0);
                     treemcp::FileJobs files;
-                    auto result = treemcp::Tools::execute(id, name, validated, workspace, stop, scheduler, &files);
+                    auto result = treemcp::Tools::execute(
+                        id, name, validated, workspace, stop, scheduler, pool ? &files : nullptr, globs);
                     return stop.requested() ? treemcp::Tools::deadlineReply(id, result) : result;
                 });
     if (!reply) {
@@ -245,8 +248,11 @@ int main(int argc, char* argv[])
                     workers,
                     maxBatchQueries,
                     diagnostics);
-            } catch (const std::system_error& error) {
+            } catch (const std::exception& error) {
                 diagnostics << "Tool execution failed: " << error.what() << '\n';
+                return 1;
+            } catch (...) {
+                diagnostics << "Tool execution failed.\n";
                 return 1;
             }
         }

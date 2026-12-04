@@ -1,5 +1,6 @@
 #include "Scheduler.hpp"
 #include "SearchProfile.hpp"
+#include "StartThread.hpp"
 
 #include <algorithm>
 #include <QScopeGuard>
@@ -11,8 +12,9 @@ Scheduler::Scheduler(int workers) :
         fileCapacity(capacity)
 {
     try {
+        threads.reserve(capacity);
         for (int i = 0; i < workers; ++i) {
-            threads.emplace_back([this] { run(); });
+            threads.push_back(startThread([this] { run(); }));
         }
     } catch (...) {
         {
@@ -74,7 +76,12 @@ bool Scheduler::submitFile(FileJobs& owner, const SearchStop& stop, Job job, boo
         changed.notify_all();
         return false;
     }
-    files.emplace_back(&owner, SearchProfile::fileJob(std::move(job)));
+    try {
+        files.emplace_back(&owner, SearchProfile::fileJob(std::move(job)));
+    } catch (...) {
+        changed.notify_all();
+        throw;
+    }
     ++owner.outstanding;
     ++outstandingFiles;
     const bool moreCapacity = !fileSubmitters.empty() && outstandingFiles < fileCapacity;
@@ -86,7 +93,7 @@ bool Scheduler::submitFile(FileJobs& owner, const SearchStop& stop, Job job, boo
     return true;
 }
 
-bool Scheduler::tryRunFileInline(FileJobs& owner, const SearchStop& stop, const Job& job)
+bool Scheduler::tryRunFileInline(FileJobs& owner, const SearchStop& stop, Job job)
 {
     {
         std::lock_guard lock(mutex);
@@ -101,6 +108,7 @@ bool Scheduler::tryRunFileInline(FileJobs& owner, const SearchStop& stop, const 
         ++owner.outstanding;
     }
     const auto release = qScopeGuard([&] {
+        job = {};
         std::lock_guard lock(mutex);
         --runningJobs;
         --runningFiles;
@@ -112,19 +120,31 @@ bool Scheduler::tryRunFileInline(FileJobs& owner, const SearchStop& stop, const 
         }
     });
     const SearchProfile::Timer busy(SearchProfile::Phase::Busy);
-    job();
+    try {
+        job();
+    } catch (...) {
+        std::lock_guard lock(mutex);
+        if (!owner.failure) {
+            owner.failure = std::current_exception();
+        }
+        cancelFilesLocked(owner);
+        throw;
+    }
     return true;
 }
 
 void Scheduler::cancelFiles(FileJobs& owner)
 {
-    {
-        std::lock_guard lock(mutex);
-        owner.cancelled = true;
-        const auto removed = std::erase_if(files, [&](const auto& entry) { return entry.first == &owner; });
-        owner.outstanding -= removed;
-        outstandingFiles -= removed;
-    }
+    std::lock_guard lock(mutex);
+    cancelFilesLocked(owner);
+}
+
+void Scheduler::cancelFilesLocked(FileJobs& owner)
+{
+    owner.cancelled.store(true, std::memory_order_relaxed);
+    const auto removed = std::erase_if(files, [&](const auto& entry) { return entry.first == &owner; });
+    owner.outstanding -= removed;
+    outstandingFiles -= removed;
     changed.notify_all();
 }
 
@@ -132,6 +152,18 @@ void Scheduler::joinFiles(const FileJobs& owner)
 {
     std::unique_lock lock(mutex);
     changed.wait(lock, [&] { return owner.outstanding == 0; });
+}
+
+void Scheduler::rethrowFileError(const FileJobs& owner)
+{
+    std::exception_ptr failure;
+    {
+        std::lock_guard lock(mutex);
+        failure = owner.failure;
+    }
+    if (failure) {
+        std::rethrow_exception(failure);
+    }
 }
 
 void Scheduler::reserveWorkerForSingles(bool reserve)
@@ -163,6 +195,7 @@ void Scheduler::run()
         const bool file = canRunFile() && (preferFile || singles.empty());
         preferFile = !file;
         FileJobs* owner = nullptr;
+        std::exception_ptr failure;
         {
             Job job;
             if (file) {
@@ -179,18 +212,27 @@ void Scheduler::run()
             }
             ++runningJobs;
             lock.unlock();
-            job();
+            try {
+                job();
+            } catch (...) {
+                // Request jobs report their own failure. File jobs report through their owner.
+                failure = std::current_exception();
+            }
         }
         lock.lock();
         --runningJobs;
         if (owner) {
+            if (failure && !owner->failure) {
+                owner->failure = std::move(failure);
+                cancelFilesLocked(*owner);
+            }
             --owner->outstanding;
             --outstandingFiles;
             --runningFiles;
             changed.notify_all();
-            if (canRunFile()) {
-                ready.notify_one();
-            }
+        }
+        if (canRunFile() || !singles.empty()) {
+            ready.notify_one();
         }
     }
 }

@@ -81,7 +81,7 @@
     { "name": "linux-asan", "configurePreset": "linux-asan", "output": { "outputOnFailure": true } },
     {
       "name": "linux-tsan", "configurePreset": "linux-tsan",
-      "filter": { "include": { "name": "^(scheduler\\.|protocol\\.stdio$|batch\\.(correctness|shared-work)$|search\\.parallel-order$)" } },
+      "filter": { "include": { "name": "^(scheduler\\.|protocol\\.stdio$|batch\\.(correctness|shared-work)$|search\\.(parallel-order|query-compile)$)" } },
       "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true },
       "environment": { "TSAN_OPTIONS": "halt_on_error=1:$penv{TSAN_OPTIONS}" }

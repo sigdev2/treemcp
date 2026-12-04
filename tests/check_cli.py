@@ -10,13 +10,13 @@ import tempfile
 from check_workspace import captures, wire_session, write
 
 
-def check(executable, root):
+def check(executable, root, workers):
     example = "src/café.py"
     write(root, example, "def café():\n    return 1\n\nclass Worker:\n    pass\n")
     write(root, "src/hidden.py", "def ignored(): pass\n")
     write(root, ".gitignore", "hidden.py\n")
     write(root, "generated/other.py", "def generated(): pass\n")
-    options = ("--ignore-dir", "generated", "--workers", "2")
+    options = ("--ignore-dir", "generated", "--workers", str(workers))
     command = [executable, "--workspace-root", root, *options]
 
     def invoke(tool, *arguments, data=b"", exit_code=0, message=None):
@@ -46,6 +46,7 @@ def check(executable, root):
             ("languages", {}),
             ("query_validate", {**language, "query": function}),
             ("syntax_tree", {**language, "path": example, "maxDepth": 2}),
+            ("structural_search", {**language, "source": "def inline(): pass\n", "query": function}),
             ("structural_search", single),
             ("structural_search", scoped),
             ("batch_search", batch),
@@ -99,5 +100,6 @@ def check(executable, root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp) / "workspace with spaces"
-        check(Path(sys.argv[1]).resolve(), root)
+        for workers in (1, 8):
+            root = Path(temp) / f"workspace with spaces {workers}"
+            check(Path(sys.argv[1]).resolve(), root, workers)

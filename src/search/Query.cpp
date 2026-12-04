@@ -9,9 +9,11 @@
 namespace treemcp {
 namespace {
 
+constexpr int STOP_CHECK_MASK = 63;
+
 // The C API supplies predicate steps without source offsets. Record operator positions
 // outside strings and comments while checking bounds for the recursive query compiler.
-std::optional<QueryDiagnostic> inspectQuery(QStringView source, QList<qsizetype>& operators)
+QueryCompilation inspectQuery(QStringView source, QList<qsizetype>& operators, const SearchStop& stop)
 {
     constexpr int MAX_NESTING = 128;
     int depth = 0;
@@ -24,6 +26,10 @@ std::optional<QueryDiagnostic> inspectQuery(QStringView source, QList<qsizetype>
         return QueryDiagnostic { source.left(nul).toUtf8().size(), QStringLiteral("Unexpected NUL in query") };
     }
     for (qsizetype i = 0; i < source.size(); ++i) {
+        // Escaped characters may advance the index twice.
+        if ((i & STOP_CHECK_MASK) <= 1 && stop.requested()) {
+            return QueryStatus::Interrupted;
+        }
         const QChar ch = source[i];
         if (comment) {
             comment = ch != '\n';
@@ -59,7 +65,7 @@ std::optional<QueryDiagnostic> inspectQuery(QStringView source, QList<qsizetype>
             }
         }
     }
-    return std::nullopt;
+    return QueryStatus::Compiled;
 }
 
 QByteArrayView literal(const TSQuery* query, uint32_t id)
@@ -95,7 +101,8 @@ QString readPredicate(
     const TSQuery* query,
     uint32_t pattern,
     std::span<const TSQueryPredicateStep> steps,
-    QList<Predicate>& output)
+    QList<Predicate>& output,
+    const SearchStop& stop)
 {
     const QByteArrayView name = literal(query, steps.front().value_id);
     const bool anyOf = name == "any-of?";
@@ -106,7 +113,11 @@ QString readPredicate(
         return QStringLiteral("Expected a capture followed by %1")
             .arg(anyOf ? QStringLiteral("one or more literals") : QStringLiteral("one capture or literal"));
     }
-    for (const auto& step : steps.subspan(1)) {
+    for (size_t i = 1; i < steps.size(); ++i) {
+        if ((i & STOP_CHECK_MASK) == 0 && stop.requested()) {
+            return {};
+        }
+        const auto& step = steps[i];
         if (step.type == TSQueryPredicateStepTypeCapture &&
             ts_query_capture_quantifier_for_id(query, pattern, step.value_id) == TSQuantifierZero)
         {
@@ -114,7 +125,11 @@ QString readPredicate(
         }
     }
     Predicate predicate { steps[1].value_id, name == "not-eq?", {}, {} };
-    for (const auto& step : steps.subspan(2)) {
+    for (size_t i = 2; i < steps.size(); ++i) {
+        if ((i & STOP_CHECK_MASK) == 0 && stop.requested()) {
+            return {};
+        }
+        const auto& step = steps[i];
         if (step.type == TSQueryPredicateStepTypeString) {
             predicate.literals.insert(literal(query, step.value_id));
         } else if (!anyOf) {
@@ -162,45 +177,65 @@ bool Predicate::accepts(const TSQueryMatch& match, QByteArrayView source, const 
     return !otherCapture || !nextCapture(match, *otherCapture, right, source);
 }
 
-std::optional<QueryDiagnostic> CompiledQuery::compile(const TSLanguage* language, const QString& source)
+QueryCompilation CompiledQuery::compile(const TSLanguage* language, const QString& source, const SearchStop& stop)
 {
     const SearchProfile::Timer compile(SearchProfile::Phase::Compile);
     predicates.clear();
     hasRepeatedCapture = false;
     query.reset();
     QList<qsizetype> operators;
-    if (auto error = inspectQuery(source, operators)) {
-        return error;
+    if (stop.requested()) {
+        return QueryStatus::Interrupted;
+    }
+    auto inspected = inspectQuery(source, operators, stop);
+    const auto* status = std::get_if<QueryStatus>(&inspected);
+    if (!status || *status == QueryStatus::Interrupted) {
+        return inspected;
     }
     uint32_t offset = 0;
     TSQueryError error = TSQueryErrorNone;
     const QByteArray bytes = source.toUtf8();
-    query.reset(ts_query_new(language, bytes.constData(), static_cast<uint32_t>(bytes.size()), &offset, &error));
-    if (!query) {
+    if (stop.requested()) {
+        return QueryStatus::Interrupted;
+    }
+    SearchProfile::Timer nativeTime(SearchProfile::Phase::CompileNative);
+    Query native(ts_query_new(language, bytes.constData(), static_cast<uint32_t>(bytes.size()), &offset, &error),
+                 ts_query_delete);
+    nativeTime.finish();
+    if (stop.requested()) {
+        return QueryStatus::Interrupted;
+    }
+    if (!native) {
         return QueryDiagnostic { offset, compileError(error) };
     }
-    const uint32_t patterns = ts_query_pattern_count(query.get());
+    const SearchProfile::Timer postprocess(SearchProfile::Phase::CompilePostprocess);
+    const uint32_t patterns = ts_query_pattern_count(native.get());
     if (patterns == 0) {
         return QueryDiagnostic { 0, QStringLiteral("Expected a query pattern") };
     }
-    predicates.resize(patterns);
-    const uint32_t captures = ts_query_capture_count(query.get());
+    QList<QList<Predicate>> prepared(patterns);
     qsizetype operatorIndex = 0;
     for (uint32_t i = 0; i < patterns; ++i) {
-        for (uint32_t id = 0; !hasRepeatedCapture && id < captures; ++id) {
-            const auto quantifier = ts_query_capture_quantifier_for_id(query.get(), i, id);
-            hasRepeatedCapture = quantifier == TSQuantifierOneOrMore || quantifier == TSQuantifierZeroOrMore;
+        if (stop.requested()) {
+            return QueryStatus::Interrupted;
         }
         uint32_t count = 0;
-        const auto* steps = ts_query_predicates_for_pattern(query.get(), i, &count);
+        const auto* steps = ts_query_predicates_for_pattern(native.get(), i, &count);
         uint32_t start = 0;
         for (uint32_t end = 0; end < count; ++end) {
+            if ((end & STOP_CHECK_MASK) == 0 && stop.requested()) {
+                return QueryStatus::Interrupted;
+            }
             if (steps[end].type == TSQueryPredicateStepTypeDone) {
-                const QString message = readPredicate(query.get(), i, { steps + start, end - start }, predicates[i]);
+                const QString message =
+                    readPredicate(native.get(), i, { steps + start, end - start }, prepared[i], stop);
+                if (stop.requested()) {
+                    return QueryStatus::Interrupted;
+                }
                 if (!message.isEmpty()) {
                     const qsizetype byteOffset = operatorIndex < operators.size()
                         ? QStringView(source).left(operators.at(operatorIndex)).toUtf8().size()
-                        : ts_query_start_byte_for_pattern(query.get(), i);
+                        : ts_query_start_byte_for_pattern(native.get(), i);
                     return QueryDiagnostic { byteOffset, message };
                 }
                 ++operatorIndex;
@@ -208,7 +243,13 @@ std::optional<QueryDiagnostic> CompiledQuery::compile(const TSLanguage* language
             }
         }
     }
-    return std::nullopt;
+    if (stop.requested()) {
+        return QueryStatus::Interrupted;
+    }
+    hasRepeatedCapture = ts_query_has_repeated_capture(native.get());
+    predicates = std::move(prepared);
+    query = std::move(native);
+    return QueryStatus::Compiled;
 }
 
 } // namespace treemcp

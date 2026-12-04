@@ -7,6 +7,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 
 namespace {
@@ -55,7 +56,9 @@ int main(int argc, char** argv)
     file.close();
     const treemcp::Workspace workspace { treemcp::WorkspaceNode::openRoot(directory.path()), {} };
     QList<QJsonObject> replies;
-    treemcp::Session session(workspace, 2, [&](const QJsonObject& reply) { replies.append(reply); });
+    treemcp::Session session(workspace, 2, [&](const QByteArray& line) {
+        replies.append(QJsonDocument::fromJson(line).object());
+    });
     if (!session.handle(
             R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{},"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"}}})"))
     {

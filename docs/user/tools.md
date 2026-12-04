@@ -71,13 +71,17 @@ matching rule wins. A leading `!` can restore a file while its parent remains
 searchable. Patterns use Git syntax and match UTF-8 bytes case-sensitively.
 An unreadable or invalid ignore file skips its subtree and gives a diagnostic.
 Hidden entries, links, reparse points, special files and binary files are skipped.
+During enumeration, an entry observed as an excluded type can be skipped even
+if it is replaced concurrently.
 
 ## Read a search result
 
 Ranges use zero-based rows and **UTF-8 byte** columns. The end is exclusive.
 Add one to the row for an editor line number. Scoped single searches return
 matches in file discovery order, which can vary by filesystem. Each file's
-matches follow query cursor order.
+matches follow query cursor order. When a scoped single search reaches its match
+or byte limit, its flags reflect the scan through the first match that does not
+fit, including the cursor state at that point.
 
 | Field | How to use it |
 | --- | --- |
@@ -143,6 +147,13 @@ All tools except `languages` accept `deadlineMs` (1–300,000 ms, default
 30,000). Queue time counts. An expired single call reports `Request deadline
 exceeded`. MCP clients can send `notifications/cancelled` with the original
 ID in `params.requestId`. Cancellation before publication suppresses the reply.
+Deadlines and cancellation are cooperative. Tree-sitter query compilation and
+an in-progress filesystem operation can delay the reply, release of a worker,
+and shutdown after stdin closes. This includes I/O on slow local or network volumes.
+
+A repeated capture in any pattern can make the entire query ineligible on a
+large tree. Put independent patterns in separate batch items so that an item
+with a simple pattern can still return matches on the same file.
 
 Set `--workers N` (alias `--batch-workers`) to use 1–8 workers. The default
 uses available CPUs up to eight. One batch runs per session. If a call receives

@@ -1,10 +1,12 @@
 """Exercise search admission, cancellation and deadlines through a live MCP connection."""
 
 import json
+import errno
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import time
 
 from check_batch import params, query
@@ -151,6 +153,33 @@ def check_output_backpressure(executable, root):
             finally:
                 child.kill()
 
+    # Fill the bounded output queue without sending EOF or reading stdout. The
+    # running writer is still blocked on the first few records.
+    command = [executable, "--workspace-root", root]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) as child:
+        errors = []
+        def feed_catalogs():
+            initialize = dict(protocolVersion="2025-11-25", capabilities={}, clientInfo=dict(name="test", version="1"))
+            commands = [("initialize", initialize, {"id": 0}), ("notifications/initialized", {}, {})]
+            commands.extend(("tools/list", {}, {"id": i}) for i in range(1, 6001))
+            try:
+                for method, arguments, fields in commands:
+                    child.stdin.write((json.dumps(dict(jsonrpc="2.0", method=method, params=arguments, **fields)) + "\n").encode())
+                child.stdin.flush()
+            except OSError as error:
+                if error.errno not in (errno.EPIPE, errno.EINVAL):
+                    errors.append(error)
+
+        feeder = Thread(target=feed_catalogs)
+        feeder.start()
+        try:
+            assert child.wait(timeout=10) == 1 and b"stdio" in child.stderr.read()
+        finally:
+            child.kill()
+            feeder.join(3)
+            assert not feeder.is_alive()
+        assert not errors, errors
+
 
 def check_session_limit(executable, root):
     def ping(request_id):
@@ -193,6 +222,68 @@ def check_scoped_prefix(executable, root):
     for workers in (2, 4, 8):
         with session(executable, root, "--workers", str(workers)) as call:
             assert [call(**args) for args in variants] == oracle
+
+    # Determine the native order before assigning the two files their test roles.
+    first, second = [f"cursor-prefix/{name}.py" for name in ("a", "b")]
+    padding = "# " + "x" * 1100 + "\n"
+    for path in (first, second):
+        write(root, path, padding + "1\n")
+    with session(executable, root, "--workers", "1") as call:
+        ordered = call(paths=["cursor-prefix"], query="(integer) @number")
+        first, second = [match["path"] for match in ordered["matches"]]
+    arguments = dict(paths=["cursor-prefix"], deadlineMs=30000,
+                     query="(integer) @number\n" + "(identifier) @name\n" * 300)
+    for exhausted_at_boundary in (False, True):
+        write(root, second, padding + ("name\n1\n" if exhausted_at_boundary else "1\nname\n"))
+        limits = (1, 2, 3, 1000)
+        with session(executable, root, "--workers", "1") as call:
+            oracle = [call(**arguments, maxMatches=limit) for limit in limits]
+        assert oracle[0]["matches"][0]["path"] == first
+        assert oracle[0]["truncated"] and oracle[0]["incomplete"] == exhausted_at_boundary
+        assert len(oracle[-1]["matches"]) == 258 and oracle[-1]["incomplete"] and not oracle[-1]["truncated"]
+        for workers in (2, 4, 8):
+            with session(executable, root, "--workers", str(workers)) as call:
+                assert [call(**arguments, maxMatches=limit) for limit in limits] == oracle
+
+    # Fill the independent 240 KiB entry budget exactly, then observe a cursor
+    # failure at or after the first byte-limited match in the next file.
+    names = [f"byte-prefix/{name}.py" for name in ("a", "b", "c")]
+    for path in names:
+        write(root, path, "1\n")
+    with session(executable, root, "--workers", "1") as call:
+        first, second, last = [match["path"] for match in call(paths=["byte-prefix"], query="(integer) @n")["matches"]]
+        text_lines = ["x" * 800 for _ in range(250)]
+
+        def write_first():
+            write(root, first, "".join(f"'{line}'\n" for line in text_lines))
+
+        def entry_bytes(matches):
+            return sum(len(json.dumps(match, separators=(",", ":"))) + 1 for match in matches)
+
+        write_first()
+        rough = call(paths=[first], query="(string) @s", maxMatches=1000)
+        assert rough["truncated"]
+        text_lines = text_lines[:len(rough["matches"])]
+        remaining = 240 * 1024 - entry_bytes(rough["matches"])
+        for i in range(len(text_lines) - 1, len(text_lines) - 10, -1):
+            add = min(remaining, 140)
+            text_lines[i] += "x" * add
+            remaining -= add
+        assert remaining == 0
+        write_first()
+        query_text = "(string) @s\n(integer) @number\n" + "(identifier) @name\n" * 300
+        exact = call(paths=[first], query=query_text, maxMatches=1000)
+        assert entry_bytes(exact["matches"]) == 240 * 1024 and not exact["truncated"]
+    write(root, last, b"x" * (8 * 1024 * 1024 + 1))
+    for exhausted_at_boundary in (False, True):
+        write(root, second, padding + ("name\n1\n" if exhausted_at_boundary else "1\nname\n"))
+        with session(executable, root, "--workers", "1") as call:
+            prefix = call(paths=["byte-prefix"], query=query_text, maxMatches=1000)
+        assert prefix["matches"] == exact["matches"] and prefix["diagnostics"] == []
+        assert prefix["truncated"] and prefix["incomplete"] == exhausted_at_boundary
+        for workers in (2, 4, 8):
+            with session(executable, root, "--workers", str(workers)) as call:
+                assert call(paths=["byte-prefix"], query=query_text, maxMatches=1000) == prefix
 
 
 def check_scoped_owners(executable, root):

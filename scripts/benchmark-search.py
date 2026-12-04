@@ -37,15 +37,16 @@ CORPUS_HASHES = {
 def process_resources(pid):
     if sys.platform == "linux":
         proc = Path(f"/proc/{pid}")
-        peak = next(line for line in (proc / "status").read_text().splitlines() if line.startswith("VmHWM:"))
-        return int(peak.split()[1]) * 1024, len(os.listdir(proc / "fd"))
+        fields = dict(line.split(":", 1) for line in (proc / "status").read_text().splitlines())
+        return (int(fields["VmHWM"].split()[0]) * 1024, len(os.listdir(proc / "fd")),
+                int(fields["VmRSS"].split()[0]) * 1024)
     if os.name == "nt":
         import ctypes as c
         from ctypes import wintypes as w
 
         class Memory(c.Structure):
             _fields_ = [("size", w.DWORD), ("faults", w.DWORD), ("peakWorkingSet", c.c_size_t),
-                        ("remainingFields", c.c_size_t * 7)]
+                        ("workingSet", c.c_size_t), ("remainingFields", c.c_size_t * 6)]
 
         kernel = c.WinDLL("kernel32", use_last_error=True)
         psapi = c.WinDLL("psapi", use_last_error=True)
@@ -62,13 +63,13 @@ def process_resources(pid):
             if not (psapi.GetProcessMemoryInfo(handle, c.byref(memory), c.sizeof(memory)) and
                     kernel.GetProcessHandleCount(handle, c.byref(handles))):
                 raise c.WinError(c.get_last_error())
-            return memory.peakWorkingSet, handles.value
+            return memory.peakWorkingSet, handles.value, memory.workingSet
         finally:
             kernel.CloseHandle(handle)
     raise RuntimeError("Resource sampling supports Windows and Linux")
 
 
-def measured_exchange(connection, mode, specs, pid, resources):
+def measured_exchange(connection, mode, specs, pid, resources, profile=None):
     handles = []
     errors = []
     done = threading.Event()
@@ -81,11 +82,11 @@ def measured_exchange(connection, mode, specs, pid, resources):
             errors.append(error)
 
     if resources:
-        _, handles_before = process_resources(pid)
+        _, handles_before, resident_before = process_resources(pid)
         poller = threading.Thread(target=sample)
         poller.start()
     try:
-        payload, result = exchange(connection, mode, specs)
+        payload, result = exchange(connection, mode, specs, profile=profile, resource_pid=pid if resources else None)
     finally:
         if resources:
             done.set()
@@ -93,8 +94,9 @@ def measured_exchange(connection, mode, specs, pid, resources):
     if resources:
         if errors:
             raise errors[0]
-        peak, handles_after = process_resources(pid)
+        peak, handles_after, resident_after = process_resources(pid)
         result.update(peakResidentBytes=peak, handlesBefore=handles_before, handlesAfter=handles_after,
+                      residentBytesBefore=resident_before, residentBytesAfter=resident_after,
                       handlesSampledMax=max([handles_before, handles_after, *handles]))
     result["pid"] = pid
     return payload, result
@@ -161,6 +163,8 @@ def workloads():
     cases["dense.batch-sparse"] = "sequential", [series("dense", [missing])[1]]
     cases["mixed"] = "mixed", [params([missing], paths=["large"], deadlineMs=120000),
                                single(missing, paths=["large"]), single(query("short"), source="short\n")]
+    cases["long.free"] = "free", [params([long], paths=["long"], deadlineMs=120000)]
+    cases["long.paused"] = "paused", [params([long], paths=["long"], deadlineMs=120000)]
     return cases
 
 
@@ -172,11 +176,76 @@ def data(reply):
     return structured
 
 
-def exchange_once(connection, mode, requests):
+def profile_events(path, offset):
+    if not path.exists():
+        return
+    with path.open("rb") as stream:
+        stream.seek(offset)
+        for line in stream:
+            if not line.endswith(b"\n"):
+                break
+            offset += len(line)
+            yield json.loads(line), offset
+
+
+def await_profile(path, offset, select):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        for event, offset in profile_events(path, offset):
+            if select(event):
+                return event, offset
+        time.sleep(0.002)
+    raise RuntimeError(f"No matching search profile event from {path}")
+
+
+def exchange_once(connection, mode, requests, profile=None, resource_pid=None):
     send, receive, _ = connection
     replies = {}
     started = {}
     begin = time.perf_counter_ns()
+    if mode in ("free", "paused"):
+        offset = profile.stat().st_size if profile and profile.exists() else 0
+        batch = send(METHOD, requests[0])
+        sample = {}
+        if mode == "paused":
+            ready, offset = await_profile(profile, offset, lambda e: e["event"] == "replyReady" and e["id"] == batch)
+            write_started, offset = await_profile(
+                profile, offset, lambda e: e["event"] == "outputWriteStarted" and e["bytes"] > 65536)
+            write_offset = offset
+            sample.update(batchReadyNs=ready["timeNs"], outputWriteStartedNs=write_started["timeNs"],
+                          outputWriteBytes=write_started["bytes"])
+            if resource_pid is not None:
+                sample["residentBytesWithBlockedOutput"] = process_resources(resource_pid)[2]
+        else:
+            reply, size = receive()
+            received = time.perf_counter_ns()
+        ping_sent = time.perf_counter_ns()
+        ping = send("ping", {})
+        ping_events = ("pingInput", "pingReceived", "wireSerialize")
+        if mode == "paused":
+            for event in ping_events:
+                stamp, offset = await_profile(profile, offset, lambda e: e["event"] == event and e.get("id") == ping)
+                sample[event + "Ns"] = stamp["timeNs"]
+            reply, size = receive()
+            received = time.perf_counter_ns()
+            assert size == sample["outputWriteBytes"], (size, sample)
+        assert reply["id"] == batch, reply
+        ping_reply, _ = receive()
+        ping_received = time.perf_counter_ns()
+        assert ping_reply["id"] == ping and ping_reply["result"] == {}, ping_reply
+        if mode == "paused":
+            drained, _ = await_profile(profile, write_offset, lambda e: e["event"] == "outputQueuedBytes"
+                                       and e["bytes"] < sample["outputWriteBytes"])
+            assert sample["pingReceivedNs"] <= drained["timeNs"], "Writer drained the batch before ping handling"
+            sample["batchWriteFinishedNs"] = drained["timeNs"]
+        if mode == "free" and profile:
+            for stamp, _ in profile_events(profile, offset):
+                if stamp.get("id") == ping and stamp["event"] in ping_events:
+                    sample[stamp["event"] + "Ns"] = stamp["timeNs"]
+        sample.update(elapsedNs=ping_received - begin, wireBytes=size, replyNs=[received - begin], ids=[batch],
+                      pingId=ping, pingSentClientNs=ping_sent, pingReceivedClientNs=ping_received,
+                      batchReceivedClientNs=received, pingNs=ping_received - ping_sent, cancelledId=None)
+        return [data(reply)], sample
     for index, spec in enumerate(requests):
         if mode == "mixed" and index == 2:
             # Let the competing requests enter the pool before injecting the short search.
@@ -221,9 +290,9 @@ def exchange_once(connection, mode, requests):
     return [data(reply) for reply, _, _ in ordered], sample
 
 
-def exchange(connection, mode, requests):
+def exchange(connection, mode, requests, profile=None, resource_pid=None):
     for attempt in range(1, 4):
-        result = exchange_once(connection, mode, requests)
+        result = exchange_once(connection, mode, requests, profile=profile, resource_pid=resource_pid)
         if result is not None:
             if mode == "mixed":
                 result[1]["cancelRaceRetries"] = attempt - 1
@@ -312,7 +381,9 @@ def main():
     if args.max_memory_ratio and not args.resources:
         parser.error("the memory gate requires --resources")
     cases = workloads()
-    selected = args.case or list(cases)
+    selected = args.case or [case for case in cases if case != "long.paused"]
+    if "long.paused" in [*selected, *tail_cases] and not args.profiles:
+        parser.error("long.paused requires --profiles and binaries built with the writer profile event")
     configurations = [(i, w) for w in args.workers for i in range(len(args.binary))]
     if args.profiles:
         args.profiles = args.profiles.resolve()
@@ -336,7 +407,7 @@ def main():
             mode, specs = cases[case]
             print(label, flush=True)
             with wire_session(args.binary[0], root, "--workers", "1", env=environments[0] if environments else None) as connection:
-                oracle, _ = exchange(connection, mode, specs)
+                oracle, _ = exchange(connection, "sequential" if mode in ("paused", "free") else mode, specs)
                 verify_sparse(case, oracle)
             samples = {config: [] for config in configurations}
             with ExitStack() as stack:
@@ -348,7 +419,9 @@ def main():
                 for iteration in range(args.warmups + repeats):
                     offset = iteration % len(configurations)
                     for config in configurations[offset:] + configurations[:offset]:
-                        payload, sample = measured_exchange(connections[config], mode, specs, pids[config], args.resources)
+                        pid = pids[config]
+                        profile = args.profiles / f"{pid}.jsonl" if args.profiles else None
+                        payload, sample = measured_exchange(connections[config], mode, specs, pid, args.resources, profile)
                         assert payload == oracle, (label, config, "response differs from the one-worker baseline")
                         file_count = {"1000": 1000, "10000": 10000, "large": 8, "wide": 128,
                                       "dense": 1000, "long": 8, "mixed": 8}[case.split(".")[0]]

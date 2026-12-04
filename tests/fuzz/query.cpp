@@ -17,13 +17,18 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     const auto query = split < 0 ? input : input.first(split);
     const auto* language = treemcp::LanguageRegistry::getLanguage(data[0] % 2 ? "cpp" : "python")->language;
     treemcp::CompiledQuery compiled;
-    if (query.size() > 2048 || compiled.compile(language, QString::fromUtf8(query))) {
+    const std::atomic_bool cancelled = false;
+    const treemcp::SearchStop stop { cancelled, std::chrono::steady_clock::now() + std::chrono::milliseconds(100) };
+    if (query.size() > 2048) {
+        return 0;
+    }
+    const auto result = compiled.compile(language, QString::fromUtf8(query), stop);
+    if (!std::holds_alternative<treemcp::QueryStatus>(result) ||
+        std::get<treemcp::QueryStatus>(result) != treemcp::QueryStatus::Compiled) {
         return 0;
     }
     // Match the valid UTF-8 source contract of the inline tool.
     const QByteArray source = split < 0 ? QByteArray("x = x") : QString::fromUtf8(input.sliced(split + 1)).toUtf8();
-    const std::atomic_bool cancelled = false;
-    const treemcp::SearchStop stop { cancelled, std::chrono::steady_clock::now() + std::chrono::milliseconds(100) };
     const auto tree = treemcp::parseTree(source, language, stop);
     if (tree) {
         int visited = 0;

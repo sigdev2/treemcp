@@ -20,18 +20,6 @@ bool matches(const QList<WorkspaceGlob>& globs, const QStringList& parts, bool d
     });
 }
 
-bool compileGlobs(const QStringList& patterns, QList<WorkspaceGlob>& output)
-{
-    for (const auto& pattern : patterns) {
-        auto glob = WorkspaceGlob::compile(pattern);
-        if (!glob) {
-            return false;
-        }
-        output.append(std::move(*glob));
-    }
-    return true;
-}
-
 class Scan {
 public:
     Scan(
@@ -66,8 +54,14 @@ public:
             }
             current->all = true;
         }
-        if (!compileGlobs(scope.include, include) || !compileGlobs(scope.exclude, exclude)) {
-            return QStringLiteral("Invalid workspace glob");
+        globs = options.globs;
+        std::optional<PreparedGlobs> local;
+        if (!globs) {
+            local = PreparedGlobs::compile(scope.include, scope.exclude);
+            if (!local) {
+                return QStringLiteral("Invalid workspace glob");
+            }
+            globs = &*local;
         }
         if (!options.stop || !options.stop()) {
             walk(workspace.root, {}, selection, {});
@@ -81,8 +75,7 @@ private:
     const FileVisitor& visit;
     const ScanDiagnostic& report;
     const ScanOptions& options;
-    QList<WorkspaceGlob> include;
-    QList<WorkspaceGlob> exclude;
+    const PreparedGlobs* globs = nullptr;
     int entries = 0;
     int files = 0;
     bool stopped = false;
@@ -110,6 +103,19 @@ private:
                 process(directory, parts, child, rules, std::nullopt);
             }
             return;
+        }
+        if (!selection.all && selection.children.size() == 1) {
+            if (options.stop && options.stop()) {
+                stopped = true;
+                return;
+            }
+            const auto& [name, child] = *selection.children.begin();
+            auto parts = prefix;
+            parts.append(name);
+            if (process(directory, parts, child, rules, std::nullopt, true)) {
+                return;
+            }
+            // Resolve an ambiguous direct lookup using the same bounded traversal as sibling selectors.
         }
         QSet<QString> found;
         SearchProfile::Timer list(SearchProfile::Phase::List);
@@ -155,30 +161,21 @@ private:
         }
     }
 
-    void process(
+    bool process(
         const std::shared_ptr<const WorkspaceNode>& parent,
         const QStringList& parts,
         const Selection& selection,
         const IgnoreRules& rules,
-        std::optional<NodeKind> kind)
+        std::optional<NodeKind> kind,
+        bool direct = false)
     {
         const QString& name = parts.back();
         const bool ignoreDirectory = !scope.singleFile && workspace.ignoredDirectories.contains(name);
-        if (kind == NodeKind::Directory && ignoreDirectory) {
-            return;
-        }
         const QString path = parts.join('/');
         const QByteArray pathBytes = path.toUtf8();
-        if (parts.size() > 64 || pathBytes.size() > MAX_PATH_BYTES) {
-            report(
-                path,
-                QStringLiteral("Workspace path limit exceeded"),
-                kind == NodeKind::File ? ScanFailure::File : ScanFailure::Scope);
-            return;
-        }
         const auto excluded = [&](bool dir) {
             const SearchProfile::Timer filter(SearchProfile::Phase::Filter);
-            return matches(exclude, parts, dir) || rules.excludes(pathBytes, dir, options.stop);
+            return matches(globs->exclude, parts, dir) || rules.excludes(pathBytes, dir, options.stop);
         };
         std::optional<bool> fileExcluded;
         std::optional<bool> directoryExcluded;
@@ -201,49 +198,83 @@ private:
                         scope.extensions.begin(),
                         scope.extensions.end(),
                         [&](const QString& suffix) { return name.endsWith(suffix); })) &&
-                (include.isEmpty() || matches(include, parts, false));
+                (globs->include.isEmpty() || matches(globs->include, parts, false));
         };
-        bool skip;
-        if (kind == NodeKind::Directory) {
-            skip = excludeDirectory();
-        } else if (kind == NodeKind::File && selection.all) {
-            skip = !eligibleFile() || excludeFile();
-        } else {
-            skip = excludeDirectory() && excludeFile();
-        }
-        if (options.stop && options.stop()) {
-            stopped = true;
-            return;
-        }
-        if (skip) {
-            return;
+        const auto shouldOpen = [&] {
+            if (name.startsWith('.') || (kind == NodeKind::Directory && ignoreDirectory)) {
+                return false;
+            }
+            if (parts.size() > 64 || pathBytes.size() > MAX_PATH_BYTES) {
+                report(
+                    path,
+                    QStringLiteral("Workspace path limit exceeded"),
+                    kind == NodeKind::File ? ScanFailure::File : ScanFailure::Scope);
+                return false;
+            }
+            if (kind == NodeKind::Excluded) {
+                return false;
+            }
+            const bool skip = kind == NodeKind::Directory ? excludeDirectory()
+                : kind == NodeKind::File && selection.all ? !eligibleFile() || excludeFile()
+                                                          : excludeDirectory() && excludeFile();
+            stopped = options.stop && options.stop();
+            return !stopped && !skip;
+        };
+        if (!direct && !shouldOpen()) {
+            return true;
         }
         SearchProfile::Timer open(SearchProfile::Phase::Open);
-        auto node = parent->child(name);
+        std::optional<SearchProfile::Timer> dataOpen;
+        auto node = direct ? parent->child(name, [&](NodeKind observed) {
+            open.finish();
+            kind = observed;
+            if (!shouldOpen()) {
+                return false;
+            }
+            dataOpen.emplace(SearchProfile::Phase::Open);
+            return true;
+        }) : parent->child(name);
         open.finish();
+        dataOpen.reset();
+        if (direct && node.kind() == NodeKind::Unknown) {
+            return false;
+        }
+        if (direct) {
+            if (options.stop && options.stop()) {
+                stopped = true;
+                return true;
+            }
+            if (!kind && node.kind() == NodeKind::Missing) {
+                report(path, QStringLiteral("Workspace path not found"), ScanFailure::Scope);
+                return true;
+            }
+            if (name.startsWith('.') || (!kind && node.kind() != NodeKind::Excluded && !shouldOpen())) {
+                return true;
+            }
+        }
         if (node.kind() == NodeKind::Directory) {
             if (!(scope.singleFile && selection.all) && !excludeDirectory()) {
                 walk(std::make_shared<WorkspaceNode>(std::move(node)), parts, selection, rules);
             }
-            return;
+            return true;
         }
         if (node.kind() == NodeKind::Excluded) {
-            return;
+            return true;
         }
         if (node.kind() != NodeKind::File || !selection.all) {
             report(
                 path,
                 QStringLiteral("Cannot open selected workspace entry"),
                 kind == NodeKind::File ? ScanFailure::File : ScanFailure::Scope);
-            return;
+            return true;
         }
         if (kind != NodeKind::File && (!eligibleFile() || excludeFile())) {
-            return;
+            return true;
         }
         if (files == options.maxFiles) {
             report(path, QStringLiteral("Workspace file limit exceeded"), ScanFailure::Scope);
             stopped = true;
-            return;
+            return true;
         }
         ++files;
         SearchProfile::count(SearchProfile::Phase::Selected);
@@ -251,10 +282,30 @@ private:
             *options.visitedFiles = files;
         }
         stopped = !visit(path, { parent, name, std::move(node) });
+        return true;
     }
 };
 
 } // namespace
+
+std::optional<PreparedGlobs> PreparedGlobs::compile(const QStringList& include, const QStringList& exclude)
+{
+    const auto prepare = [](const QStringList& patterns, QList<WorkspaceGlob>& output) {
+        for (const auto& pattern : patterns) {
+            auto glob = WorkspaceGlob::compile(pattern);
+            if (!glob) {
+                return false;
+            }
+            output.append(std::move(*glob));
+        }
+        return true;
+    };
+    PreparedGlobs prepared;
+    if (!prepare(include, prepared.include) || !prepare(exclude, prepared.exclude)) {
+        return std::nullopt;
+    }
+    return prepared;
+}
 
 QString scanWorkspace(
     const Workspace& workspace,

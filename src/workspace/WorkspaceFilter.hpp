@@ -21,6 +21,13 @@ private:
     bool directoriesOnly = false;
 };
 
+struct PreparedGlobs {
+    QList<WorkspaceGlob> include;
+    QList<WorkspaceGlob> exclude;
+
+    static std::optional<PreparedGlobs> compile(const QStringList& include, const QStringList& exclude);
+};
+
 class IgnoreRules {
 public:
     QString extend(const WorkspaceNode& directory, qsizetype baseOffset, const std::function<bool()>& stop);

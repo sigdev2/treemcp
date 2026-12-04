@@ -1,4 +1,5 @@
 #include "Tools.hpp"
+#include "WorkspaceFilter.hpp"
 #include "SearchProfile.hpp"
 
 #include "BatchSearch.hpp"
@@ -182,11 +183,16 @@ QJsonObject Catalog::list(const QJsonValue& id, const QJsonObject& params) const
 QJsonObject deadlineReply(const QJsonValue& id, const QJsonObject& reply)
 {
     auto data = reply.value("result").toObject().value("structuredContent").toObject();
-    if (!data.contains("items")) {
-        return toolError(id, QStringLiteral("Request deadline exceeded"));
-    }
     if (data.value("deadlineExceeded").toBool()) {
         return reply;
+    }
+    return batchDeadlineReply(id, std::move(data));
+}
+
+QJsonObject batchDeadlineReply(const QJsonValue& id, QJsonObject data)
+{
+    if (!data.contains("items")) {
+        return toolError(id, QStringLiteral("Request deadline exceeded"));
     }
     auto items = data.value("items").toArray();
     for (qsizetype i = 0; i < items.size(); ++i) {
@@ -200,6 +206,19 @@ QJsonObject deadlineReply(const QJsonValue& id, const QJsonObject& reply)
     return dataReply(id, data);
 }
 
+QByteArray wireLine(const QJsonObject& reply, [[maybe_unused]] bool preparedInWorker)
+{
+#ifdef TREEMCP_SEARCH_PROFILE
+    const auto started = SearchProfile::Clock::now();
+#endif
+    auto line = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+    line.append('\n');
+#ifdef TREEMCP_SEARCH_PROFILE
+    SearchProfile::wireSerialized(reply.value("id"), SearchProfile::Clock::now() - started, line.size(), preparedInWorker);
+#endif
+    return line;
+}
+
 QJsonObject execute(
     const QJsonValue& id,
     const QString& name,
@@ -207,27 +226,42 @@ QJsonObject execute(
     const Workspace& workspace,
     const SearchStop& stop,
     Scheduler& scheduler,
-    FileJobs* files)
+    FileJobs* files,
+    const PreparedGlobs& globs,
+    QByteArray* prepared)
 {
     const SearchProfile::Request profile(id, name);
     const bool batch = name == "batch_search";
+    const auto respond = [&](QJsonObject reply) {
+        if (prepared) {
+            *prepared = wireLine(reply, true);
+        }
+        return reply;
+    };
     if (!batch && stop.requested()) {
-        return deadlineReply(id);
+        return respond(deadlineReply(id));
     }
-    const auto result = batch ? batchSearch(id, arguments, workspace, stop, scheduler, *files)
+    const auto result = batch ? batchSearch(id, arguments, workspace, stop, scheduler, *files, globs)
                               : SingleFile::run(name, arguments, workspace, stop, scheduler, files);
     if (stop.cancelled.load()) {
         return {};
     }
     if (!batch && stop.requested()) {
-        return deadlineReply(id);
+        return respond(deadlineReply(id));
     }
     if (const auto* failure = std::get_if<QString>(&result)) {
-        return toolError(id, *failure);
+        return respond(toolError(id, *failure));
     }
     const auto reply = dataReply(id, std::get<QJsonObject>(result));
     constexpr qsizetype MAX_RESPONSE_BYTES = 1024 * 1024;
-    if (!batch && SearchProfile::compactJson(QJsonDocument(reply)).size() + 1 > MAX_RESPONSE_BYTES) {
+    if (prepared) {
+        *prepared = wireLine(reply, true);
+        const auto limit = batch ? arguments.value("maxResponseBytes").toInt() : MAX_RESPONSE_BYTES;
+        if (prepared->size() > limit) {
+            return respond(toolError(id, batch ? QStringLiteral("Response exceeds maxResponseBytes")
+                                               : QStringLiteral("Response exceeds byte limit")));
+        }
+    } else if (!batch && SearchProfile::compactJson(QJsonDocument(reply)).size() + 1 > MAX_RESPONSE_BYTES) {
         return toolError(id, QStringLiteral("Response exceeds byte limit"));
     }
     return reply;
@@ -253,8 +287,9 @@ std::optional<QJsonObject> Catalog::call(const QJsonValue& id, const QJsonObject
         if (!error.isEmpty()) {
             return toolError(id, error);
         }
+        PreparedGlobs globs;
         if (name == "batch_search") {
-            const QString problem = validateBatch(args);
+            const QString problem = validateBatch(args, globs);
             if (!problem.isEmpty()) {
                 return toolError(id, problem);
             }
@@ -262,7 +297,7 @@ std::optional<QJsonObject> Catalog::call(const QJsonValue& id, const QJsonObject
         if (name == "languages") {
             return dataReply(id, languageList());
         }
-        return run(name.toString(), args);
+        return run(name.toString(), args, globs);
     }
     return JsonRpc::error(id, -32602, QStringLiteral("Unknown tool"));
 }

@@ -11,6 +11,7 @@
 
 #include <memory>
 #include <optional>
+#include <variant>
 
 namespace treemcp {
 
@@ -23,6 +24,9 @@ struct QueryDiagnostic {
     qsizetype byteOffset;
     QString message;
 };
+
+enum class QueryStatus { Compiled, Interrupted };
+using QueryCompilation = std::variant<QueryStatus, QueryDiagnostic>;
 
 struct Predicate {
     uint32_t capture;
@@ -37,7 +41,7 @@ struct CompiledQuery {
     Query query { nullptr, ts_query_delete };
     QList<QList<Predicate>> predicates;
     bool hasRepeatedCapture = false;
-    std::optional<QueryDiagnostic> compile(const TSLanguage* language, const QString& source);
+    QueryCompilation compile(const TSLanguage* language, const QString& source, const SearchStop& stop);
 };
 
 } // namespace treemcp

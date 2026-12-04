@@ -2,8 +2,10 @@
 #include "SearchProfile.hpp"
 
 #include "Tools.hpp"
+#include "WorkspaceFilter.hpp"
 
 #include <QJsonArray>
+#include <QScopeGuard>
 
 #include "treemcp/Version.hpp"
 
@@ -11,16 +13,31 @@ namespace treemcp {
 namespace {
 
 constexpr qsizetype MAX_SESSION_REQUESTS = 16384;
+constexpr auto COMPLETION_POLL = std::chrono::milliseconds(50);
+
+QJsonObject internalError(const QJsonValue& id)
+{
+    return JsonRpc::error(id, -32603, QStringLiteral("Internal tool execution error"));
+}
 
 } // namespace
 
-Session::Session(const Workspace& searchWorkspace, int workers, ReplyWriter writer, int maxBatchQueries) :
+Session::Session(
+    const Workspace& searchWorkspace,
+    int workers,
+    ReplyWriter writer,
+    int maxBatchQueries,
+    std::function<void()> onTransportFailure,
+    std::function<void(const QJsonValue&)> beforeCompletionPost) :
         workspace(searchWorkspace),
         catalog(maxBatchQueries),
         maxRequests(std::max(32, 4 * workers) + workers),
         publish(std::move(writer)),
+        failTransport(std::move(onTransportFailure)),
+        beforePost(std::move(beforeCompletionPost)),
         scheduler(workers)
 {
+    expiryIds.reserve(static_cast<size_t>(maxRequests));
     deadlines.setSingleShot(true);
     deadlines.setTimerType(Qt::PreciseTimer);
     connect(&deadlines, &QTimer::timeout, this, &Session::expire);
@@ -41,7 +58,7 @@ void Session::shutdown()
     {
         std::lock_guard lock(completionMutex);
         for (const auto& work : std::as_const(active)) {
-            if (!work->reply) {
+            if (!work->finished) {
                 work->cancelled.store(true);
             }
         }
@@ -58,7 +75,8 @@ void Session::shutdown()
         }
     }
     scheduler.shutdown();
-    for (const auto& id : active.keys()) {
+    while (!active.isEmpty()) {
+        const auto id = active.cbegin().key();
         complete(id);
     }
 }
@@ -102,42 +120,106 @@ void Session::complete(const QJsonValue& id)
     if (!work) {
         return;
     }
-    std::optional<QJsonObject> reply;
+    QByteArray wire;
+    QJsonObject batchData;
+    bool failed;
     {
         std::lock_guard lock(completionMutex);
-        reply = std::move(work->reply);
+        wire = std::move(work->wire);
+        batchData = std::move(work->batchData);
+        failed = work->failed;
+#ifdef TREEMCP_SEARCH_PROFILE
+        readyBytes -= wire.size();
+        SearchProfile::bufferBytes("readyBytes", readyBytes);
+#endif
     }
     if (work->coordinator && work->coordinator->joinable()) {
         work->coordinator->join();
         scheduler.reserveWorkerForSingles(false);
     }
     forget(id);
-    if (!work->cancelled.load() && reply) {
-        publish(Clock::now() >= work->deadline ? Tools::deadlineReply(id, *reply) : *reply);
+#ifdef TREEMCP_SEARCH_PROFILE
+    SearchProfile::event(id, "released", Clock::now());
+#endif
+    if (work->cancelled.load()) {
+        return;
+    }
+    if (failed) {
+        publishInternalError(id);
+        return;
+    }
+    try {
+        if (!wire.isEmpty()) {
+            if (Clock::now() >= work->deadline && !batchData.value("deadlineExceeded").toBool()) {
+                wire = Tools::wireLine(Tools::batchDeadlineReply(id, std::move(batchData)));
+            }
+            publish(std::move(wire));
+        }
+    } catch (const std::bad_alloc&) {
+        publishInternalError(id);
+    }
+}
+
+void Session::publishInternalError(const QJsonValue& id)
+{
+    try {
+        publish(Tools::wireLine(internalError(id)));
+    } catch (const std::bad_alloc&) {
+        if (failTransport) {
+            failTransport();
+        }
     }
 }
 
 void Session::expire()
 {
     const auto now = Clock::now();
-    auto next = Clock::time_point::max();
-    for (const auto& id : active.keys()) {
+    auto next = now + COMPLETION_POLL;
+    // complete() and forget() can invalidate QHash iterators. Snapshot into the
+    // admission-sized buffer even when a worker could not allocate its Qt event.
+    expiryIds.clear();
+    for (auto it = active.cbegin(); it != active.cend(); ++it) {
+        expiryIds.push_back(it.key());
+    }
+    for (const auto& id : expiryIds) {
         const auto work = active.value(id);
-        if (work->cancelled.load()) {
+        bool notificationFailed;
+        {
+            std::lock_guard lock(completionMutex);
+            notificationFailed = work->notificationFailed;
+        }
+        if (notificationFailed) {
+            complete(id);
             continue;
         }
         if (now < work->deadline) {
             next = std::min(next, work->deadline);
             continue;
         }
-        if (work->coordinator) {
-            scheduler.cancelFiles(work->files);
-        } else if (scheduler.remove(id)) {
-            forget(id);
-            publish(Tools::deadlineReply(id));
+        if (!work->cancelled.load() && !work->deadlineSignalled) {
+            work->deadlineSignalled = true;
+#ifdef TREEMCP_SEARCH_PROFILE
+            SearchProfile::event(id, "deadline", now);
+#endif
+            if (work->coordinator) {
+                scheduler.cancelFiles(work->files);
+            } else if (scheduler.remove(id)) {
+                forget(id);
+#ifdef TREEMCP_SEARCH_PROFILE
+                SearchProfile::event(id, "released", Clock::now());
+#endif
+                try {
+                    publish(Tools::wireLine(Tools::deadlineReply(id)));
+                } catch (const std::bad_alloc&) {
+                    publishInternalError(id);
+                }
+                continue;
+            }
         }
     }
-    if (next != Clock::time_point::max()) {
+    expiryIds.clear();
+    if (!active.isEmpty()) {
+        // Recover from a failed Qt event allocation even for requests with a long deadline.
         deadlines.start(std::chrono::ceil<std::chrono::milliseconds>(next - now));
     }
 }
@@ -146,6 +228,7 @@ std::optional<QJsonObject> Session::schedule(
     const QJsonValue& id,
     const QString& name,
     const QJsonObject& args,
+    const PreparedGlobs& globs,
     Clock::time_point received,
     qsizetype frameBytes)
 {
@@ -166,33 +249,56 @@ std::optional<QJsonObject> Session::schedule(
     work->deadline = deadline;
     work->cost = cost;
     if (!publish) {
-        return Tools::execute(id, name, args, workspace, { work->cancelled, deadline }, scheduler, &work->files);
+        try {
+            return Tools::execute(id, name, args, workspace, { work->cancelled, deadline }, scheduler, &work->files, globs);
+        } catch (...) {
+            return internalError(id);
+        }
     }
     active.insert(id, work);
     admittedCost += cost;
     const auto remaining = std::max(
         std::chrono::milliseconds::zero(),
         std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now()));
-    if (!deadlines.isActive() || remaining < std::chrono::milliseconds(deadlines.remainingTime())) {
-        deadlines.start(remaining);
+    const auto delay = std::min(remaining, COMPLETION_POLL);
+    if (!deadlines.isActive() || delay < std::chrono::milliseconds(deadlines.remainingTime())) {
+        deadlines.start(delay);
     }
-    auto run = [this, id, name, args, work] {
-        auto reply = Tools::execute(
-            id,
-            name,
-            args,
-            workspace,
-            { work->cancelled, work->deadline },
-            scheduler,
-            work->coordinator ? &work->files : nullptr);
-        {
+    auto run = [this, id, name, args, globs, work, batch] {
+        try {
+            QByteArray wire;
+            auto reply = Tools::execute(
+                id, name, args, workspace, { work->cancelled, work->deadline }, scheduler,
+                work->coordinator ? &work->files : nullptr, globs, &wire);
+            auto batchData = batch ? reply.value("result").toObject().value("structuredContent").toObject()
+                                   : QJsonObject {};
             std::lock_guard lock(completionMutex);
-            work->reply = std::move(reply);
+            work->wire = std::move(wire);
+            work->batchData = std::move(batchData);
+            work->finished = true;
+#ifdef TREEMCP_SEARCH_PROFILE
+            readyBytes += work->wire.size();
+            SearchProfile::bufferBytes("readyBytes", readyBytes);
+#endif
+        } catch (...) {
+            std::lock_guard lock(completionMutex);
+            work->failed = true;
+            work->finished = true;
         }
-        QMetaObject::invokeMethod(
-            this,
-            [this, id] { complete(id); },
-            Qt::QueuedConnection);
+#ifdef TREEMCP_SEARCH_PROFILE
+        SearchProfile::event(id, "replyReady", Clock::now());
+#endif
+        try {
+            if (beforePost) {
+                beforePost(id);
+            }
+            if (QMetaObject::invokeMethod(this, [this, id] { complete(id); }, Qt::QueuedConnection)) {
+                return;
+            }
+        } catch (const std::bad_alloc&) {
+        }
+        std::lock_guard lock(completionMutex);
+        work->notificationFailed = true;
     };
     if (batch) {
         work->coordinator = &batchCoordinator;
@@ -207,29 +313,45 @@ std::optional<QJsonObject> Session::schedule(
         if (competing) {
             scheduler.reserveWorkerForSingles(true);
         }
-        try {
-            *work->coordinator = std::thread(run);
-            return std::nullopt;
-        } catch (const std::system_error&) {
+        auto restore = qScopeGuard([&] {
             if (competing) {
                 scheduler.reserveWorkerForSingles(false);
             }
+        });
+        try {
+            *work->coordinator = std::thread(run);
+            restore.dismiss();
+            return std::nullopt;
+        } catch (const std::system_error&) {
             if (batch) {
                 forget(id);
                 return JsonRpc::error(id, -32001, QStringLiteral("Batch coordinator unavailable"));
             }
             work->coordinator = nullptr;
+        } catch (...) {
+            forget(id);
+            return internalError(id);
         }
     }
-    scheduler.submit(id, std::move(run));
+    try {
+        scheduler.submit(id, std::move(run));
+    } catch (...) {
+        forget(id);
+        return internalError(id);
+    }
     return std::nullopt;
 }
 
-std::optional<QJsonObject> Session::handle(QByteArrayView frame)
+std::optional<QJsonObject> Session::handle(QByteArrayView frame, [[maybe_unused]] Clock::time_point inputArrived)
 {
     const auto received = Clock::now();
     const auto decoded = JsonRpc::decode(frame);
     if (const auto* request = std::get_if<JsonRpc::Request>(&decoded)) {
+#ifdef TREEMCP_SEARCH_PROFILE
+        if (request->method == "ping" && inputArrived != Clock::time_point {}) {
+            SearchProfile::event(request->id, "pingInput", inputArrived);
+        }
+#endif
         return dispatch(*request, received, frame.size());
     }
     if (const auto* reply = std::get_if<QJsonObject>(&decoded)) {
@@ -266,6 +388,9 @@ std::optional<QJsonObject>
         return JsonRpc::error(id, -32602, QStringLiteral("Expected an object for params and optional _meta"));
     }
     if (request.method == "ping") {
+#ifdef TREEMCP_SEARCH_PROFILE
+        SearchProfile::event(id, "pingReceived", received);
+#endif
         return JsonRpc::success(id, {});
     }
     if (request.method == "initialize") {
@@ -278,8 +403,8 @@ std::optional<QJsonObject>
         return catalog.list(id, params);
     }
     if (request.method == "tools/call") {
-        return catalog.call(id, params, [&](const QString& name, const QJsonObject& args) {
-            return schedule(id, name, args, received, frameBytes);
+        return catalog.call(id, params, [&](const QString& name, const QJsonObject& args, const PreparedGlobs& globs) {
+            return schedule(id, name, args, globs, received, frameBytes);
         });
     }
     return JsonRpc::error(id, -32601, QStringLiteral("Method not found"));

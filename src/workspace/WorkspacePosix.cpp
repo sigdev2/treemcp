@@ -9,6 +9,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifdef Q_OS_LINUX
+#include <linux/fs.h>
+#include <linux/magic.h>
+#include <sys/ioctl.h>
+#include <sys/vfs.h>
+#endif
+
 namespace treemcp {
 namespace {
 
@@ -20,6 +27,38 @@ constexpr int DIRECTORY_FLAGS = O_SEARCH | O_DIRECTORY;
 #else
 constexpr int DIRECTORY_FLAGS = O_RDONLY | O_DIRECTORY;
 #endif
+
+bool exactLookup([[maybe_unused]] int directory, [[maybe_unused]] const QByteArray& name)
+{
+#ifdef Q_OS_LINUX
+    struct statfs fs {};
+    if (fstatfs(directory, &fs) != 0 ||
+        (fs.f_type != EXT4_SUPER_MAGIC && fs.f_type != TMPFS_MAGIC && fs.f_type != F2FS_SUPER_MAGIC)) {
+        return false;
+    }
+    const int fd = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd >= 0) {
+        int flags = 0;
+        const int status = ioctl(fd, FS_IOC_GETFLAGS, &flags);
+        close(fd);
+        if (status == 0) {
+            return !(flags & FS_CASEFOLD_FL);
+        }
+    }
+    // With search-only access we cannot read the directory flags. These
+    // filesystems fold every ASCII letter in a casefolded directory, so an
+    // absent alternate spelling of an existing name rules out case folding.
+    QByteArray alternate = name;
+    for (char& c : alternate) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+            c ^= 0x20;
+            struct stat entry {};
+            return fstatat(directory, alternate.constData(), &entry, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT;
+        }
+    }
+#endif
+    return false;
+}
 
 } // namespace
 
@@ -38,25 +77,37 @@ WorkspaceNode WorkspaceNode::openRoot(const QString& path)
 
 WorkspaceNode WorkspaceNode::child(const QString& component) const
 {
+    return child(component, {});
+}
+
+WorkspaceNode WorkspaceNode::child(const QString& component, const ChildFilter& accept) const
+{
     if (nodeKind != NodeKind::Directory || !validComponent(component)) {
         return WorkspaceNode(NodeKind::Error);
     }
     const QByteArray name = component.toUtf8();
     struct stat entry {};
     if (fstatat(static_cast<int>(native), name.constData(), &entry, AT_SYMLINK_NOFOLLOW) < 0) {
-        return WorkspaceNode(errno == ENOENT ? NodeKind::Missing : NodeKind::Error);
+        return WorkspaceNode(errno == ENOENT || errno == ENAMETOOLONG ? NodeKind::Missing : NodeKind::Error);
+    }
+    if (accept && !exactLookup(static_cast<int>(native), name)) {
+        return WorkspaceNode(NodeKind::Unknown);
     }
     if (!S_ISREG(entry.st_mode) && !S_ISDIR(entry.st_mode)) {
         return WorkspaceNode(NodeKind::Excluded);
     }
-    const int access = S_ISDIR(entry.st_mode) ? DIRECTORY_FLAGS : O_RDONLY | O_NONBLOCK | O_NOCTTY;
+    const bool directory = S_ISDIR(entry.st_mode);
+    if (accept && !accept(directory ? NodeKind::Directory : NodeKind::File)) {
+        return WorkspaceNode(NodeKind::Excluded);
+    }
+    const int access = directory ? DIRECTORY_FLAGS : O_RDONLY | O_NONBLOCK | O_NOCTTY;
     const int fd = openat(static_cast<int>(native), name.constData(), access | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) {
         return WorkspaceNode(errno == ENOENT ? NodeKind::Missing : NodeKind::Error);
     }
     struct stat opened {};
     if (fstat(fd, &opened) < 0 || opened.st_dev != entry.st_dev || opened.st_ino != entry.st_ino ||
-        (!S_ISREG(opened.st_mode) && !S_ISDIR(opened.st_mode)))
+        !(directory ? S_ISDIR(opened.st_mode) : S_ISREG(opened.st_mode)))
     {
         close(fd);
         return WorkspaceNode(NodeKind::Error);
@@ -97,6 +148,7 @@ bool WorkspaceNode::list(const EntryVisitor& visit) const
         }
         const NodeKind kind = type == DT_DIR ? NodeKind::Directory
             : type == DT_REG                 ? NodeKind::File
+            : type == DT_UNKNOWN             ? NodeKind::Unknown
                                              : NodeKind::Excluded;
         if (!visit(decoder.hasError() ? QString() : decoded, kind)) {
             return true;

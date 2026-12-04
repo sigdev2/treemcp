@@ -1010,6 +1010,9 @@ TSQuantifier ts_query_capture_quantifier_for_id(
   uint32_t capture_index
 );
 
+/** TreeMCP extension: whether any pattern has a capture quantified as `*` or `+`. */
+bool ts_query_has_repeated_capture(const TSQuery *self);
+
 const char *ts_query_string_value_for_id(
   const TSQuery *self,
   uint32_t index,

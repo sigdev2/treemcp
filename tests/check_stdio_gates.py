@@ -1,0 +1,317 @@
+"""Exercise the real stdio loop with a controlled search or publication barrier."""
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from threading import Timer
+import time
+
+from check_batch import params, query
+from check_concurrency import cancel, search
+from check_workspace import wire_session, write
+
+
+def await_path(path):
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        if path.exists():
+            return
+        time.sleep(0.002)
+    raise AssertionError(f"Did not reach {path.name} barrier")
+
+
+@contextmanager
+def probe(driver, root, mode, workers, expected_status=0, profile=None):
+    with tempfile.TemporaryDirectory() as tmp:
+        gate = Path(tmp)
+        processes = []
+        env = dict(os.environ, TREEMCP_TEST_GATE=mode, TREEMCP_TEST_GATE_DIR=tmp)
+        if profile is not None:
+            env["TREEMCP_SEARCH_PROFILE_DIR"] = str(profile)
+        with wire_session(driver, root, "--workers", str(workers), env=env, process=processes.append,
+                          expected_status=expected_status) as wire:
+            timeout = Timer(12, processes[0].kill)
+            timeout.start()
+            try:
+                yield wire, gate, processes[0]
+            finally:
+                (gate / "release").touch()
+                (gate / "other-release").touch()
+                timeout.cancel()
+        if mode == "glob-count":
+            assert int((gate / "glob-count").read_text()) == 256
+
+
+def success(request):
+    hit = request("tools/call", search(source="survivor"))["structuredContent"]["matches"]
+    assert hit[0]["captures"][0]["text"] == "survivor"
+
+
+def result_for(receive, ident):
+    reply, size = receive()
+    assert reply["id"] == ident, reply
+    return reply["result"], size
+
+
+def data(result):
+    payload = result["structuredContent"]
+    assert payload == json.loads(result["content"][0]["text"])
+    return payload
+
+
+def deadline(result):
+    assert result["isError"] and result["content"][0]["text"] == "Request deadline exceeded", result
+
+
+def partial(result):
+    payload = data(result)
+    assert payload["incomplete"] and payload["deadlineExceeded"], payload
+    assert [(item["id"], item["incomplete"]) for item in payload["items"]] == [("first", True), ("second", True)]
+    return payload
+
+
+def check_stop(driver, root):
+    specifications = {
+        "compile": [
+            {"name": "query_validate", "arguments": {"language": "python", "query": "(identifier)"}},
+            search(source="old"),
+            params([query("first"), query("second")], paths=["src"]),
+        ],
+        "read": [search(path="src/one.py"), params([query("first"), query("second")], paths=["src"])],
+    }
+    for mode, calls in specifications.items():
+        for spec in calls:
+            for expired in (False, True):
+                with probe(driver, root, mode, 1) as ((send, receive, request), gate, _):
+                    arguments = dict(spec["arguments"], deadlineMs=350 if expired else 10000)
+                    ident = send("tools/call", dict(spec, arguments=arguments))
+                    await_path(gate / "entered")
+                    if expired:
+                        time.sleep(0.4)
+                    else:
+                        cancel(send, ident)
+                    assert request("ping", {}) == {}
+                    (gate / "release").touch()
+                    if expired:
+                        result, _ = result_for(receive, ident)
+                        (partial if spec["name"] == "batch_search" else deadline)(result)
+                    success(request)
+
+
+def check_failures(driver, root):
+    batch = params([query("next")], paths=["src"])
+    cases = [("compile-failure", search(source="original"), 1),
+             ("compile-failure", batch, 1),
+             ("file-failure", batch, 1),
+             ("file-failure", search(paths=["src"]), 2)]
+    for mode, spec, workers in cases:
+        for cancelled in (False, True):
+            with probe(driver, root, mode, workers) as ((send, receive, request), gate, _):
+                ident = send("tools/call", spec)
+                await_path(gate / "entered")
+                if cancelled:
+                    cancel(send, ident)
+                assert request("ping", {}) == {}
+                (gate / "release").touch()
+                if not cancelled:
+                    reply, _ = receive()
+                    assert reply["id"] == ident and reply["error"]["code"] == -32603, reply
+                success(request)
+                end = time.monotonic() + 5
+                while time.monotonic() < end:
+                    next_id = send("tools/call", batch)
+                    reply, _ = receive()
+                    assert reply["id"] == next_id, reply
+                    if "result" in reply:
+                        assert data(reply["result"])["items"][0]["matches"]
+                        break
+                    assert reply["error"]["code"] == -32001
+                    time.sleep(0.01)
+                else:
+                    raise AssertionError("Faulted batch retained the coordinator slot")
+
+
+def check_eof(driver, root):
+    with probe(driver, root, "read", 1) as ((send, _, request), gate, process):
+        send("tools/call", search(path="src/one.py"))
+        await_path(gate / "entered")
+        assert request("ping", {}) == {}
+        process.stdin.close()
+        time.sleep(0.1)
+        assert process.poll() is None
+        (gate / "release").touch()
+
+
+def check_owner_isolation(driver, root):
+    write(root, "other.py", "other_owner\n")
+    batch = params([query("fault")], paths=["src"])
+    other = search(paths=["other.py"], query="(identifier) @other")
+    with probe(driver, root, "file-failure", 4) as ((send, receive, _), gate, _):
+        fault_id = send("tools/call", batch)
+        await_path(gate / "entered")
+        other_id = send("tools/call", other)
+        await_path(gate / "other-entered")
+        (gate / "release").touch()
+        reply, _ = receive()
+        assert reply["id"] == fault_id and reply["error"]["code"] == -32603, reply
+        (gate / "other-release").touch()
+        result, _ = result_for(receive, other_id)
+        assert data(result)["matches"][0]["captures"][0]["text"] == "other_owner"
+
+
+def check_queue_failure(driver, root):
+    batch = params([query("batch")], paths=["src"])
+    for fatal in (False, True):
+        mode = "queue-fatal" if fatal else "queue-once"
+        with probe(driver, root, mode, 2, int(fatal)) as ((send, receive, request), gate, process):
+            if fatal:
+                send("tools/call", batch, ident='queue "\n\u03c0')
+                await_path(gate / "transport-failed")
+                assert process.stdout.read() == b""  # stdin is still open
+            else:
+                # The cumulative cost exceeds admission if these failed publications leak their reservations.
+                for index in range(33):
+                    ident = send("tools/call", batch, ident=f'queue "\n\u03c0-{index}')
+                    reply, _ = receive()
+                    assert reply["id"] == ident and reply["error"]["code"] == -32603, reply
+                assert data(request("tools/call", batch))["items"][0]["matches"]
+                assert request("ping", {}) == {}
+
+
+def check_post_failure(driver, root):
+    batch = params([query("batch")], paths=["src"], deadlineMs=300000)
+    cases = [("post-failure", "continue"), ("post-failure", "cancel"),
+             ("post-failure", "eof"), ("ready-eof", "eof")]
+    if sys.platform == "linux" and sys.maxsize > 2**32:
+        cases.append(("post-oom", "continue"))
+    for mode, action in cases:
+        with probe(driver, root, mode, 2) as ((send, receive, request), gate, process):
+            ident = send("tools/call", batch)
+            await_path(gate / "entered")
+            if action == "eof":
+                process.stdin.close()
+                await_path(gate / "eof")
+                assert process.poll() is None
+            elif action == "cancel":
+                cancel(send, ident)
+                assert request("ping", {}) == {}
+            (gate / "release").touch()
+            started = time.monotonic()
+            if action != "cancel":
+                result, _ = result_for(receive, ident)
+                assert not data(result)["deadlineExceeded"]
+            if action != "eof":
+                while True:
+                    next_id = send("tools/call", batch)
+                    reply, _ = receive()
+                    assert reply["id"] == next_id, reply
+                    if "result" in reply:
+                        assert data(reply["result"])["items"][0]["matches"]
+                        break
+                    assert action == "cancel" and reply["error"]["code"] == -32001, reply
+                    assert time.monotonic() - started < 3
+                    time.sleep(0.01)
+            assert time.monotonic() - started < 3
+
+
+def check_output_boundary(driver, root):
+    for overflow in (False, True):
+        mode = "boundary-overflow" if overflow else "boundary-exact"
+        with probe(driver, root, mode, 1, int(overflow)) as ((send, receive, _), gate, process):
+            first = send("ping", {})
+            await_path(gate / "entered")
+            second = send("ping", {})
+            if overflow:
+                await_path(gate / "transport-failed")
+            else:
+                process.stdin.close()
+                await_path(gate / "eof")
+            (gate / "release").touch()
+            for ident in ([first] if overflow else [first, second]):
+                reply, size = receive()
+                assert reply["id"] == ident and reply["result"] == {} and size == 8 * 1024 * 1024, reply
+
+
+def check_waiting_writer(driver, root):
+    result = subprocess.run(
+        [driver, "--workspace-root", root, "--workers", "4"], input=b"", capture_output=True, timeout=8,
+        env=dict(os.environ, TREEMCP_TEST_GATE="reader-start-failure"))
+    assert result.returncode == 1 and not result.stdout, result
+    assert b"Cannot start MCP stdio: test reader start" in result.stderr, result
+
+
+def check_publication(driver, root):
+    batch = params([query("first"), query("second")], paths=["src"], maxResponseBytes=131072)
+    with probe(driver, root, "control", 2) as ((_, _, request), _, __):
+        expected = data(request("tools/call", batch))
+    assert not expected["incomplete"] and all(item["matches"] for item in expected["items"])
+    for spec in (search(path="src/one.py"), batch):
+        for mode in ("publish-deadline", "publish-cancel"):
+            with probe(driver, root, mode, 2) as ((send, receive, request), gate, _):
+                expired = mode == "publish-deadline"
+                ident = send("tools/call", dict(spec, arguments=dict(spec["arguments"], deadlineMs=350 if expired else 10000)))
+                await_path(gate / "entered")
+                if expired:
+                    time.sleep(0.4)
+                (gate / "release").touch()
+                if expired:
+                    result, size = result_for(receive, ident)
+                    if spec == batch:
+                        marked = partial(result)
+                        assert marked["stats"] == expected["stats"] and size <= 131072
+                        assert [i["matches"] for i in marked["items"]] == [i["matches"] for i in expected["items"]]
+                    else:
+                        deadline(result)
+                success(request)
+
+
+def check_filters(driver, executable, root):
+    globs = dict(include=["src/**/*.py"] + [f"dir{i}/**/never.py" for i in range(63)],
+                 exclude=[f"**/skip{i}.py" for i in range(64)])
+    with probe(driver, root, "glob-count", 4) as ((_, _, request), _, __):
+        for paths, filters in ((["src"], globs), (["src/one.py"], globs), (["src"], dict(include=[], exclude=[]))):
+            spec = params([query("names")], paths=paths, **filters)
+            actual = data(request("tools/call", spec))
+            assert actual["items"][0]["matches"]
+            cli = subprocess.run([executable, "--workspace-root", root, "call", "batch_search", "--args", "-"],
+                                 input=json.dumps(spec["arguments"]).encode(), capture_output=True, timeout=10, check=True)
+            assert not cli.stderr and json.loads(cli.stdout) == actual
+    # A valid overload and invalid glob reach the protocol thread while the first batch is blocked.
+    with probe(driver, root, "compile", 4) as ((send, receive, _), gate, _):
+        batch = params([query("names")], paths=["src"], **globs)
+        occupied = send("tools/call", batch)
+        await_path(gate / "entered")
+        busy = send("tools/call", batch)
+        reply, _ = receive()
+        assert reply["id"] == busy and reply["error"]["code"] == -32001, reply
+        invalid = params([query("names")], paths=["src"], include=["../invalid"])
+        bad_id = send("tools/call", invalid)
+        result, _ = result_for(receive, bad_id)
+        assert result["isError"] and "Invalid workspace glob" in result["content"][0]["text"]
+        (gate / "release").touch()
+        result, _ = result_for(receive, occupied)
+        assert data(result)["items"][0]["matches"]
+
+
+if __name__ == "__main__":
+    driver, executable = [Path(argument).resolve() for argument in sys.argv[1:]]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "workspace"
+        write(root, "src/one.py", "one\n#" + "x" * 2200 + "\n")
+        check_stop(driver, root)
+        check_failures(driver, root)
+        check_owner_isolation(driver, root)
+        check_eof(driver, root)
+        check_queue_failure(driver, root)
+        check_post_failure(driver, root)
+        with probe(driver, root, "idle", 1) as ((_, _, request), _, __):
+            time.sleep(0.3)
+            assert request("ping", {}) == {}
+        check_output_boundary(driver, root)
+        check_waiting_writer(driver, root)
+        check_publication(driver, root)
+        check_filters(driver, executable, root)

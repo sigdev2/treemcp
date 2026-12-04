@@ -1,6 +1,8 @@
 """Exercise the batch contract against the real server and independent single searches."""
 
 import json
+from contextlib import contextmanager
+import csv
 import os
 from pathlib import Path
 import subprocess
@@ -8,7 +10,7 @@ import sys
 import tempfile
 import time
 
-from check_workspace import session, wire_session, write
+from check_workspace import deny_read, session, wire_session, write
 
 
 def query(item_id, text="(identifier) @name", language="python", **limits):
@@ -215,6 +217,113 @@ def check_item_limits(executable, root):
         assert result["diagnostics"] == [diagnostic], result
         single = call(paths=["repeat.py"], query=repeated)
         assert single["incomplete"] and not single["matches"] and single["diagnostics"] == [diagnostic], single
+        mixed = "(identifier) @short\n(list (integer)+ @repeat)"
+        assert call("query_validate", query=mixed)["valid"]
+        for selector in (dict(path="repeat.py"), dict(source="x\n" * 11000 + "winner")):
+            error = call(query=mixed, **selector)
+            assert error["isError"] and error["content"][0]["text"] == diagnostic["message"]
+        assert not call(path="repeat.py", query='((identifier) @n (#eq? @n "winner"))')["incomplete"]
+
+
+def check_retention(executable, root):
+    numbers = "[" + ",".join(map(str, range(65))) + "]\n"
+    for name in ("z", "a", "\u00e9"):
+        write(root, f"retention/{name}.py", "f(a,b,c,d)\n'" + "x" * 1400 + "'\n" + numbers)
+    specs = [query("ties", "(argument_list (identifier) @x (identifier) @y)"),
+             query("no-captures", "(identifier)"), query("clipped", "(string) @s"),
+             query("capture-limit", "(list . " + " . ".join(["(integer) @n"] * 65) + " .)")]
+
+    def order(match):
+        ranges = tuple((c["range"]["startByte"], c["range"]["endByte"], c["name"].encode())
+                       for c in match["captures"])
+        first = ranges[0][:2] if ranges else (0, 0)
+        return match["path"].encode(), first, match["patternIndex"], ranges, match["capturesTruncated"]
+
+    paths = ["retention"]
+    with session(executable, root, "--workers", "1") as call:
+        complete_matches = [sorted(call(paths=paths, query=spec["query"])["matches"], key=order) for spec in specs]
+        unbounded = batch(call, specs, paths=paths)
+        assert [item["matches"] for item in unbounded["items"]] == complete_matches
+        assert not unbounded["incomplete"]
+        assert len(complete_matches[-1]) == 3 and all(m["capturesTruncated"] for m in complete_matches[-1])
+    for workers in (1, 2, 4, 8):
+        with session(executable, root, "--workers", str(workers)) as call:
+            for local, total in [((4, 2, 2, 2), 5), ((18, 15, 3, 3), 39), ((20, 20, 20, 20), 1), ((4, 2, 2, 2), 9)]:
+                data = batch(call, [dict(spec, maxMatches=count) for spec, count in zip(specs, local)],
+                             paths=paths, maxTotalMatches=total)
+                remaining = total
+                for actual, matches, count in zip(data["items"], complete_matches, local):
+                    expected = matches[:min(remaining, count)]
+                    remaining -= len(expected)
+                    clipped = any(m["capturesTruncated"] or any(c["textTruncated"] for c in m["captures"])
+                                  for m in expected)
+                    assert actual["matches"] == expected
+                    assert actual["truncated"] == (len(expected) < len(matches) or clipped)
+                    assert not actual["incomplete"] and not actual["hasSyntaxErrors"]
+                assert data["stats"] == unbounded["stats"] and data["diagnostics"] == []
+                assert data["truncated"] == any(item["truncated"] for item in data["items"])
+
+
+def check_wire_boundary(executable, root):
+    write(root, "wire-boundary.py", ("'" + '\\"\u00e9' * 125 + "'\n") * 160)
+    arguments = params([query("escaped", "(string) @s", maxMatches=160)], paths=["wire-boundary.py"],
+                       maxResponseBytes=8 * 1024 * 1024, deadlineMs=30000)
+    long_id = '\\"\u00e9' * 210
+    with wire_session(executable, root) as (send, receive, _):
+        def exchange(suffix, budget):
+            arguments["arguments"]["maxResponseBytes"] = budget
+            ident = send("tools/call", arguments, ident=long_id + suffix)
+            reply, size = receive()
+            assert reply["id"] == ident and size <= budget
+            data = reply["result"]["structuredContent"]
+            assert json.loads(reply["result"]["content"][0]["text"]) == data
+            return data, size
+
+        full, exact_size = exchange("a", 8 * 1024 * 1024)
+        assert 131072 < exact_size and len(complete(full)[0]["matches"]) == 160
+        assert exchange("b", exact_size) == exchange("c", exact_size + 1) == (full, exact_size)
+        limited, _ = exchange("d", exact_size - 1)
+        assert limited["truncated"] and not limited["incomplete"]
+        assert limited["items"][0]["matches"] == full["items"][0]["matches"][:-1]
+    arguments["arguments"]["maxResponseBytes"] = exact_size
+    cli = subprocess.run([executable, "--workspace-root", root, "call", "batch_search", "--args", "-"],
+                         input=json.dumps(arguments["arguments"]).encode(), capture_output=True, timeout=10, check=True)
+    assert not cli.stderr and json.loads(cli.stdout) == full
+
+
+@contextmanager
+def deny_synchronize(path):
+    account = subprocess.check_output(["whoami", "/user", "/fo", "csv", "/nh"])
+    sid = "*" + next(csv.reader([account.decode("ascii", errors="replace").strip()]))[-1]
+    subprocess.run(["icacls", path, "/deny", sid + ":(S)"], check=True, capture_output=True)
+    try:
+        yield
+    finally:
+        subprocess.run(["icacls", path, "/remove:d", sid], check=True, capture_output=True)
+
+
+def check_unreadable_selectors(executable, root):
+    if os.name != "nt" and os.geteuid() == 0:
+        print("Unreadable-file check requires an unprivileged POSIX user")
+        return
+    queries = [query("python"), query("c", language="c")]
+    with session(executable, root) as call:
+        for name, python_incomplete in [("ignored.txt", False), ("locked.py", True)]:
+            path = write(root, "access/" + name, "locked\n")
+            selector = "access/" + name
+            diagnostic = [{"path": selector, "message": "Cannot open selected workspace entry"}] if python_incomplete else []
+            restrictions = [deny_read, deny_synchronize] if os.name == "nt" else [deny_read]
+            for restrict in restrictions:
+                with restrict(path):
+                    batch_result = call("batch_search", queries=queries, paths=[selector])
+                    scope_result = call(paths=[selector])
+                    for result in (batch_result, scope_result):
+                        assert result["incomplete"] == python_incomplete and result["diagnostics"] == diagnostic, result
+                    assert [item["incomplete"] for item in batch_result["items"]] == [python_incomplete, False], batch_result
+                    assert not scope_result["matches"] and batch_result["stats"]["filesVisited"] == 0
+                    if python_incomplete:
+                        filtered = call("batch_search", queries=queries, paths=[selector], exclude=["**/locked.py"])
+                        assert not filtered["incomplete"] and not filtered["diagnostics"], filtered
 
 
 def check_wire(executable, root):
@@ -241,6 +350,10 @@ def check_wire(executable, root):
         other = send("tools/call", heavy)
         busy, _ = receive()
         assert busy["id"] == other and busy["error"]["code"] == -32001
+        invalid = send("tools/call", params([query("bad")], include=["../invalid"]))
+        rejected, _ = receive()
+        assert rejected["id"] == invalid and rejected["result"]["isError"]
+        assert "Invalid workspace glob" in rejected["result"]["content"][0]["text"]
         send("notifications/cancelled", {"requestId": active}, notify=True)
         end = time.monotonic() + 5
         while time.monotonic() < end:
@@ -293,4 +406,7 @@ if __name__ == "__main__":
             check_search(executable, root)
             check_order(executable, root)
             check_item_limits(executable, root)
+            check_retention(executable, root)
+            check_unreadable_selectors(executable, root)
             check_wire(executable, root)
+            check_wire_boundary(executable, root)

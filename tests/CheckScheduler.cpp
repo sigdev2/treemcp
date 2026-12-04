@@ -1,4 +1,9 @@
 #include "Scheduler.hpp"
+#include "SearchProfile.hpp"
+#include <stdexcept>
+#ifdef TREEMCP_SEARCH_PROFILE
+#include <QTemporaryDir>
+#endif
 
 #include <QSemaphore>
 
@@ -206,12 +211,77 @@ bool checkInlineCapacity()
     return ran && workerStarted && !overlapped && !ranWhileOccupied;
 }
 
+bool checkExceptions()
+{
+    treemcp::Scheduler scheduler(1);
+    treemcp::FileJobs failed;
+    treemcp::FileJobs other;
+    treemcp::FileJobs inlined;
+    const std::atomic_bool cancelled = false;
+    const treemcp::SearchStop stop { cancelled, Clock::time_point::max() };
+    QSemaphore started;
+    QSemaphore release;
+    QSemaphore next;
+    scheduler.submit(1, [] { throw std::bad_alloc(); });
+    auto resource = std::make_shared<int>(1);
+    std::weak_ptr<int> capture = resource;
+#ifdef TREEMCP_SEARCH_PROFILE
+    QTemporaryDir directory;
+    if (!directory.isValid() || !qputenv("TREEMCP_SEARCH_PROFILE_DIR", directory.path().toUtf8())) {
+        return false;
+    }
+    const treemcp::SearchProfile::Request profile(1, QStringLiteral("check"));
+#endif
+    scheduler.submitFile(failed, stop, [&, owned = std::move(resource)] {
+        static_cast<void>(owned);
+        started.release();
+        release.acquire();
+        throw std::runtime_error("file failed");
+    });
+    const bool entered = started.tryAcquire(1, 1000);
+    bool submitted = false;
+    std::jthread submitter([&] { submitted = scheduler.submitFile(other, stop, [&] { next.release(); }); });
+    release.release();
+    scheduler.joinFiles(failed);
+    submitter.join();
+    scheduler.joinFiles(other);
+    const auto caught = [&](const treemcp::FileJobs& owner) {
+        try {
+            scheduler.rethrowFileError(owner);
+        } catch (const std::runtime_error& error) {
+            return QByteArray(error.what()) == "file failed";
+        }
+        return false;
+    };
+    if (!entered || !submitted || !next.tryAcquire() || !capture.expired() || !failed.stopSignal() || !caught(failed)) {
+        return false;
+    }
+    try {
+        scheduler.tryRunFileInline(inlined, stop, [] { throw std::runtime_error("file failed"); });
+        return false;
+    } catch (const std::runtime_error&) {
+        scheduler.joinFiles(inlined);
+    }
+    scheduler.submit(2, [&] {
+        treemcp::SearchProfile::count(treemcp::SearchProfile::Phase::Query);
+        next.release();
+    });
+    if (!next.tryAcquire(1, 1000) || !caught(inlined)) {
+        return false;
+    }
+#ifdef TREEMCP_SEARCH_PROFILE
+    return profile.phases[static_cast<size_t>(treemcp::SearchProfile::Phase::Query)].calls == 0;
+#else
+    return true;
+#endif
+}
+
 } // namespace
 
 int main()
 {
     return checkFairness() && checkCapacity() && checkCancelledChildren() && checkOwnerIsolation() &&
-            checkReservation() && checkInlineCapacity()
+            checkReservation() && checkInlineCapacity() && checkExceptions()
         ? 0
         : 1;
 }

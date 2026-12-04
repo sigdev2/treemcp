@@ -37,8 +37,14 @@ Responses are measured over persistent stdio sessions. CLI startup uses a
 separate `--version` series. The JSON contains the raw samples, median, range,
 wire bytes and files per second for workloads with a known completed file
 count. With `--resources`, it also contains the process peak working set on
-Windows or peak resident set on Linux and samples open handles or descriptors
-about every 10 ms. Memory peaks cover a process's lifetime, including warmup.
+Windows or peak resident set on Linux, resident bytes before and after each
+exchange, and handle or descriptor samples about every 10 ms. Memory peaks
+cover a process's lifetime, including warmup. `--case long.free` sends a ping
+after draining the batch reply. Run `--case long.paused --profiles <directory>`
+with profiled binaries to send the ping after the writer takes the large batch
+reply. The client waits for the server to handle the ping before it resumes
+reading. It verifies that the batch is still outstanding during ping handling
+and that the complete batch line precedes the ping line.
 
 ## Profile a test build
 
@@ -51,9 +57,14 @@ series because phase timers add work to each file and match.
 | --- | --- |
 | Reads, parse attempts, query compiles/executions, `committed` | Reads or parses above files committed in discovery order measure speculation. |
 | `list`, `listVisitor`, query time | Subtract visitor time from listing time for enumeration alone. Scan time includes waits and query time includes match collection. |
-| `serialize`, `wireSerialize` | Sum search encodings and final envelope time. Match by PID and request ID. Wire bytes include LF. |
+| `serialize`, `wireSerialize` | Sum the time spent encoding result content and calculating search budgets with the time spent encoding the final line. The intervals are disjoint. Match by PID and request ID. Wire bytes include LF. |
+| `compileNative`, `compilePostprocess` | Compare time in Tree-sitter with time spent processing compiled patterns and predicates. |
+| `batchCopy`, `batchInsert`, `batchEvict` | Count copied matches, retained-set insertions and evictions. |
+| `readyBytes`, `outputQueuedBytes` | Track completed wire buffers awaiting publication and bytes owned by the writer, including the record being written. |
+| `replyReady`, `outputWriteStarted` | Identify when the worker has a prepared reply and when the writer takes ownership of a line. |
+| `pingInput`, `pingReceived`, `wireSerialize` | Match by request ID. `pingInput` records when the native read returns the chunk that completes the frame. `pingReceived` records entry into frame handling. Client send and receive times measure the full exchange. `preparedInWorker` identifies replies serialized before publication. |
 | `busy`, `collectLock` | Divide busy time by workers × wall time for worker utilization, including borrowed slots. Lock counts and wait time show collection contention. |
-| `cancel`, `finished`, `released` | Join timestamps to sample process/request IDs for cancellation-to-cleanup latency. Queued cancellation emits `released`. |
+| `cancel`, `finished`, `released` | Match by process and request ID for cancellation-to-cleanup latency. `released` marks the return of request admission after cleanup. |
 
 Use one `--batch-buffer` per `--binary` to compare group sizes 1–64 in a
 profiled build. A value of one merges each match under the lock.

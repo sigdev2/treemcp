@@ -7,6 +7,7 @@
 
 #include <condition_variable>
 #include <deque>
+#include <exception>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -21,10 +22,13 @@ public:
     FileJobs(const FileJobs&) = delete;
     FileJobs& operator=(const FileJobs&) = delete;
 
+    const std::atomic_bool& stopSignal() const { return cancelled; }
+
 private:
     friend class Scheduler;
     size_t outstanding = 0;
-    bool cancelled = false;
+    std::atomic_bool cancelled = false;
+    std::exception_ptr failure;
 };
 
 /** Session-owned pool. Coordinators feed file jobs from outside the pool. */
@@ -40,13 +44,15 @@ public:
         return capacity;
     }
     bool submitFile(FileJobs& owner, const SearchStop& stop, Job job, bool waitForCapacity = true);
-    bool tryRunFileInline(FileJobs& owner, const SearchStop& stop, const Job& job);
+    bool tryRunFileInline(FileJobs& owner, const SearchStop& stop, Job job);
     void cancelFiles(FileJobs& owner);
     void joinFiles(const FileJobs& owner);
+    void rethrowFileError(const FileJobs& owner);
     void reserveWorkerForSingles(bool reserve);
     void shutdown();
 
 private:
+    void cancelFilesLocked(FileJobs& owner);
     void run();
     std::mutex mutex;
     std::condition_variable ready;

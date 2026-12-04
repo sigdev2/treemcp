@@ -5,7 +5,13 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSemaphore>
 #include <QTemporaryDir>
+#include <cerrno>
+#include <cstdio>
+#include <dirent.h>
+#include <future>
+#include <stdexcept>
 #include <tree_sitter/api.h>
 #include <unistd.h>
 
@@ -22,6 +28,12 @@ using Clock = std::chrono::steady_clock;
 Clock::time_point delayCleanupUntil {};
 bool failParse = false;
 std::atomic_bool* cancelOnTreeRelease = nullptr;
+enum class Failure { None, Scanner, Worker };
+Failure injectFailure = Failure::None;
+thread_local int syntheticEntry = -1;
+thread_local char firstByte = 0;
+QSemaphore firstParked;
+QSemaphore firstRelease;
 
 } // namespace
 
@@ -31,17 +43,45 @@ extern "C" TSTree* __real_ts_parser_parse_with_options(TSParser*, const TSTree*,
 extern "C" TSTree* __wrap_ts_parser_parse_with_options(TSParser*, const TSTree*, TSInput, TSParseOptions);
 extern "C" void __real_ts_tree_delete(TSTree* tree);
 extern "C" void __wrap_ts_tree_delete(TSTree* tree);
+extern "C" dirent* __real_readdir(DIR* directory);
+extern "C" dirent* __wrap_readdir(DIR* directory);
+
+extern "C" dirent* __wrap_readdir(DIR* directory)
+{
+    if (syntheticEntry < 0) {
+        return __real_readdir(directory);
+    }
+    static thread_local dirent entry {};
+    if (syntheticEntry == 1 && injectFailure == Failure::Scanner) {
+        if (!firstParked.tryAcquire(1, 3000)) {
+            throw std::runtime_error("test scanner did not observe the first read");
+        }
+        throw std::runtime_error("test scan failure");
+    }
+    if (syntheticEntry == 2) {
+        errno = 0;
+        return nullptr;
+    }
+    entry.d_type = DT_REG;
+    std::snprintf(entry.d_name, sizeof(entry.d_name), "%c.py", 'a' + syntheticEntry++);
+    return &entry;
+}
 
 extern "C" ssize_t __wrap_read(int fd, void* buffer, size_t size)
 {
-    if (lseek(fd, 0, SEEK_CUR) == 0) {
+    const bool start = lseek(fd, 0, SEEK_CUR) == 0;
+    if (start) {
         if (hasSource || ownedTree) {
             ownershipError = true;
         }
         hasSource = true;
         ++reads;
     }
-    return __real_read(fd, buffer, size);
+    const auto bytes = __real_read(fd, buffer, size);
+    if (start && bytes > 0) {
+        firstByte = *static_cast<const char*>(buffer);
+    }
+    return bytes;
 }
 
 extern "C" TSTree*
@@ -52,6 +92,15 @@ extern "C" TSTree*
     }
     hasSource = false;
     ++builds;
+    if (injectFailure != Failure::None && firstByte == 'a') {
+        firstParked.release();
+        firstRelease.acquire();
+    } else if (injectFailure == Failure::Worker && firstByte == 'b') {
+        if (!firstParked.tryAcquire(1, 3000)) {
+            throw std::runtime_error("test worker did not observe the first read");
+        }
+        throw std::runtime_error("test file failure");
+    }
     if (failParse) {
         return nullptr;
     }
@@ -86,7 +135,7 @@ int main()
     QTemporaryDir directory;
     for (const auto& name : { "a.py", "b.py", "c.cpp" }) {
         QFile file(directory.filePath(QString::fromLatin1(name)));
-        if (!file.open(QIODevice::WriteOnly) || file.write("x") != 1) {
+        if (!file.open(QIODevice::WriteOnly) || file.write(name, 1) != 1) {
             return 1;
         }
     }
@@ -107,7 +156,7 @@ int main()
             .call(
                 1,
                 { { "name", "batch_search" }, { "arguments", args } },
-                [&](const QString& name, const QJsonObject& admitted) {
+                [&](const QString& name, const QJsonObject& admitted, const treemcp::PreparedGlobs& globs) {
                     treemcp::FileJobs files;
                     return treemcp::Tools::execute(
                         1,
@@ -116,7 +165,8 @@ int main()
                         workspace,
                         { cancelled, deadline },
                         scheduler,
-                        &files);
+                        &files,
+                        globs);
                 })
             ->value("result")
             .toObject();
@@ -194,5 +244,44 @@ int main()
         return 1;
     }
     qInfo("Cancellation during batch child cleanup released every live tree before return");
+    cancelled = false;
+    cancelOnTreeRelease = nullptr;
+    for (const auto failure : { Failure::Scanner, Failure::Worker }) {
+        treemcp::Scheduler pool(failure == Failure::Scanner ? 1 : 2);
+        treemcp::FileJobs files;
+        injectFailure = failure;
+        auto operation = std::async(std::launch::async, [&] {
+            syntheticEntry = 0;
+            return catalog.call(1, {{ "name", "batch_search" }, { "arguments", args }},
+                [&](const QString& name, const QJsonObject& admitted, const treemcp::PreparedGlobs& globs) {
+                    return treemcp::Tools::execute(1, name, admitted, workspace,
+                        { cancelled, Clock::time_point::max() }, pool, &files, globs);
+                });
+        });
+        const auto until = Clock::now() + std::chrono::seconds(2);
+        while (!files.stopSignal() && Clock::now() < until) {
+            std::this_thread::yield();
+        }
+        const bool joining = files.stopSignal() &&
+            operation.wait_for(std::chrono::seconds::zero()) != std::future_status::ready;
+        firstRelease.release();
+        bool caught = false;
+        try {
+            operation.get();
+        } catch (const std::runtime_error& error) {
+            caught = QByteArray(error.what()) == (failure == Failure::Scanner ? "test scan failure" : "test file failure");
+        }
+        injectFailure = Failure::None;
+        if (!joining || !caught || liveTrees != 0 || ownershipError) {
+            return 1;
+        }
+        treemcp::FileJobs other;
+        bool ran = false;
+        pool.submitFile(other, { cancelled, Clock::time_point::max() }, [&] { ran = true; });
+        pool.joinFiles(other);
+        if (!ran) {
+            return 1;
+        }
+    }
     return 0;
 }

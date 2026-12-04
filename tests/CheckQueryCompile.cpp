@@ -1,0 +1,211 @@
+#include "LanguageRegistry.hpp"
+#include "Matches.hpp"
+
+#include <QSemaphore>
+
+#include <cstdio>
+#include <future>
+
+namespace {
+
+using namespace treemcp;
+using Clock = std::chrono::steady_clock;
+
+bool compiled(const QueryCompilation& result)
+{
+    const auto* status = std::get_if<QueryStatus>(&result);
+    return status && *status == QueryStatus::Compiled;
+}
+
+#ifdef TREEMCP_WRAP_QUERY
+QSemaphore nativeStarted;
+QSemaphore nativeRelease;
+bool blockNative = false;
+int nativeCalls = 0;
+int predicateReads = 0;
+int quantifierReads = 0;
+int literalReads = 0;
+std::atomic_bool* cancelDuringLiterals = nullptr;
+#endif
+
+bool compareQuantifiers(const TSLanguage* language, const SearchStop& stop)
+{
+    for (const auto& source : {
+             QStringLiteral("(identifier) @a\n(integer) @b"),
+             QStringLiteral("(identifier) @same\n(integer) @same"),
+             QStringLiteral("(list (identifier)+ @many)\n(integer) @n"),
+             QStringLiteral("(integer) @n\n(list (identifier)* @many)"),
+             QStringLiteral("[(identifier) @a (integer) @a]"),
+             QStringLiteral("[(list (identifier)+ @a) (integer) @a]"),
+             QStringLiteral("(list (identifier)? @maybe)"),
+             QStringLiteral("(list (identifier) @same (identifier) @same)"),
+             QStringLiteral("(identifier) @same @same"),
+             QStringLiteral("((identifier) @a (#eq? @a \"sample\"))"),
+         }) {
+        CompiledQuery query;
+        if (!compiled(query.compile(language, source, stop))) {
+            std::fprintf(stderr, "Cannot compile fixture: %s\n", qPrintable(source));
+            return false;
+        }
+        bool repeated = false;
+        for (uint32_t pattern = 0; pattern < ts_query_pattern_count(query.query.get()); ++pattern) {
+            for (uint32_t id = 0; id < ts_query_capture_count(query.query.get()); ++id) {
+                const auto q = ts_query_capture_quantifier_for_id(query.query.get(), pattern, id);
+                repeated |= q == TSQuantifierZeroOrMore || q == TSQuantifierOneOrMore;
+            }
+        }
+        if (query.hasRepeatedCapture != repeated) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool captureLimit(const TSLanguage* language, const SearchStop& stop)
+{
+    CompiledQuery query;
+    if (!compiled(query.compile(language, "(identifier) @short\n(list (integer)+ @repeat)", stop))) {
+        return false;
+    }
+    QByteArray source = "value\n";
+    for (int i = 0; i < 10921; ++i) {
+        source.append("1\n");
+    }
+    for (uint32_t count : { 21845U, 21846U }) {
+        const auto tree = parseTree(source, language, stop);
+        if (!tree) {
+            return false;
+        }
+        const auto root = ts_tree_root_node(tree.get());
+        if (ts_node_descendant_count(root) != count) {
+            return false;
+        }
+        int hits = 0;
+        bool incomplete = false;
+        const auto error = visitMatches(root, source, query, [&](const TSQueryMatch&, bool) {
+            ++hits;
+            return true;
+        }, incomplete, stop);
+        if (count == 21845 ? (hits != 1 || !error.isEmpty() || incomplete) : (hits != 0 || error.isEmpty())) {
+            return false;
+        }
+        source.append("# one more node\n");
+    }
+    return true;
+}
+
+#ifdef TREEMCP_WRAP_QUERY
+bool interruptedCompilation(const TSLanguage* language)
+{
+    std::atomic_bool cancelled = false;
+    const SearchStop stop { cancelled, Clock::time_point::max() };
+    CompiledQuery query;
+    const int before = nativeCalls;
+    const auto stopped = [](const QueryCompilation& result) {
+        const auto* status = std::get_if<QueryStatus>(&result);
+        return status && *status == QueryStatus::Interrupted;
+    };
+    if (!stopped(query.compile(language, "(identifier)", { cancelled, Clock::now() })) || nativeCalls != before) {
+        return false;
+    }
+    blockNative = true;
+    const int beforePostprocess = predicateReads;
+    auto result = std::async(std::launch::async, [&] { return query.compile(language, "(identifier)", stop); });
+    const bool entered = nativeStarted.tryAcquire(1, 2000);
+    cancelled = true;
+    nativeRelease.release();
+    if (!stopped(result.get()) || !entered || predicateReads != beforePostprocess || query.query) {
+        return false;
+    }
+    blockNative = false;
+    cancelled = false;
+    literalReads = 0;
+    cancelDuringLiterals = &cancelled;
+    const auto large = "((identifier) @x (#any-of? @x" + QStringLiteral(" \"yes\"").repeated(512) + "))";
+    const auto postprocess = query.compile(language, large, stop);
+    cancelDuringLiterals = nullptr;
+    if (!stopped(postprocess) || literalReads < 20 || literalReads > 20 + 64) {
+        return false;
+    }
+    cancelled = false;
+    const int beforeQuantifiers = quantifierReads;
+    QString differentNames;
+    for (int i = 0; i < 1000; ++i) {
+        differentNames += QStringLiteral("(identifier) @name%1\n").arg(i);
+    }
+    return compiled(query.compile(language, differentNames, stop)) && quantifierReads == beforeQuantifiers &&
+        ts_query_pattern_count(query.query.get()) == 1000;
+}
+#endif
+
+} // namespace
+
+#ifdef TREEMCP_WRAP_QUERY
+extern "C" {
+TSQuery* __real_ts_query_new(const TSLanguage*, const char*, uint32_t, uint32_t*, TSQueryError*);
+TSQuery* __wrap_ts_query_new(const TSLanguage*, const char*, uint32_t, uint32_t*, TSQueryError*);
+const TSQueryPredicateStep* __real_ts_query_predicates_for_pattern(const TSQuery*, uint32_t, uint32_t*);
+const TSQueryPredicateStep* __wrap_ts_query_predicates_for_pattern(const TSQuery*, uint32_t, uint32_t*);
+TSQuantifier __real_ts_query_capture_quantifier_for_id(const TSQuery*, uint32_t, uint32_t);
+TSQuantifier __wrap_ts_query_capture_quantifier_for_id(const TSQuery*, uint32_t, uint32_t);
+const char* __real_ts_query_string_value_for_id(const TSQuery*, uint32_t, uint32_t*);
+const char* __wrap_ts_query_string_value_for_id(const TSQuery*, uint32_t, uint32_t*);
+}
+
+TSQuery* __wrap_ts_query_new(
+    const TSLanguage* language, const char* source, uint32_t length, uint32_t* offset, TSQueryError* error)
+{
+    ++nativeCalls;
+    if (blockNative) {
+        nativeStarted.release();
+        nativeRelease.acquire();
+    }
+    return __real_ts_query_new(language, source, length, offset, error);
+}
+
+const TSQueryPredicateStep* __wrap_ts_query_predicates_for_pattern(const TSQuery* query, uint32_t pattern, uint32_t* n)
+{
+    ++predicateReads;
+    return __real_ts_query_predicates_for_pattern(query, pattern, n);
+}
+
+TSQuantifier __wrap_ts_query_capture_quantifier_for_id(const TSQuery* query, uint32_t pattern, uint32_t id)
+{
+    ++quantifierReads;
+    return __real_ts_query_capture_quantifier_for_id(query, pattern, id);
+}
+
+const char* __wrap_ts_query_string_value_for_id(const TSQuery* query, uint32_t id, uint32_t* n)
+{
+    if (cancelDuringLiterals && ++literalReads == 20) {
+        cancelDuringLiterals->store(true);
+    }
+    return __real_ts_query_string_value_for_id(query, id, n);
+}
+#endif
+
+int main()
+{
+    const auto* language = LanguageRegistry::getLanguage("python")->language;
+    const std::atomic_bool cancelled = false;
+    const SearchStop stop { cancelled, Clock::time_point::max() };
+    if (!compareQuantifiers(language, stop) || !captureLimit(language, stop)) {
+        std::fputs("Quantifier or tree size boundary check failed\n", stderr);
+        return 1;
+    }
+    CompiledQuery query;
+    const auto text = QString::fromUtf8("; \xc3\xa9\n((identifier) @one (#eq? @missing \"x\"))");
+    const auto result = query.compile(language, text, stop);
+    const auto* error = std::get_if<QueryDiagnostic>(&result);
+    if (!error || error->byteOffset != text.toUtf8().indexOf("missing")) {
+        std::fputs("Invalid UTF-8 byte offset in unknown capture diagnostic\n", stderr);
+        return 1;
+    }
+#ifdef TREEMCP_WRAP_QUERY
+    if (!interruptedCompilation(language)) {
+        std::fputs("Compilation interruption check failed\n", stderr);
+        return 1;
+    }
+#endif
+    return 0;
+}

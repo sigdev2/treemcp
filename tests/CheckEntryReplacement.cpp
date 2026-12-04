@@ -29,7 +29,24 @@ int main()
     if (!listed || !replaced || !std::holds_alternative<QString>(treemcp::readWorkspaceFile(workspace, name, {}))) {
         return 1;
     }
+    if (!QDir().rmdir(path) || !QFile::rename(temp.filePath("saved.txt"), path)) {
+        return 1;
+    }
+    QFile replacement(temp.filePath("replacement.txt"));
+    if (!replacement.open(QIODevice::WriteOnly) || replacement.write("changed") != 7) {
+        return 1;
+    }
+    replacement.close();
+    replaced = false;
+    const auto opened = workspace.root->child(name, [&](treemcp::NodeKind kind) {
+        replaced = kind == treemcp::NodeKind::File && QFile::rename(path, temp.filePath("saved.txt")) &&
+            replacement.rename(path);
+        return replaced;
+    });
+    if (!replaced || opened.kind() != treemcp::NodeKind::Error) {
+        return 1;
+    }
     std::puts(
-        "A listed regular file was replaced during enumeration; its opened directory handle was rejected as source");
+        "Rejected a changed entry type after enumeration and a changed file identity after direct inspection");
     return 0;
 }

@@ -69,19 +69,47 @@ def check_serialization(executable):
         ]
         sizes = {}
         env = dict(os.environ, TREEMCP_SEARCH_PROFILE_DIR=str(root))
-        with wire_session(executable, root, env=env) as (send, receive, _):
+        children = []
+        with wire_session(executable, root, env=env, process=children.append) as connection:
+            send, receive, _ = connection
             for request in requests:
                 ident = send("tools/call", request)
                 reply, sizes[ident] = receive()
                 assert reply["id"] == ident and "structuredContent" in reply["result"]
+            (root / "dense.py").write_text("alpha\n" * 2000, encoding="utf-8")
+            dense = {"name": "batch_search", "arguments": {"paths": ["dense.py"], "maxTotalMatches": 1,
+                     "queries": [{**spec, "id": "dense"}]}}
+            dense_id = send("tools/call", dense)
+            reply, _ = receive()
+            item, = reply["result"]["structuredContent"]["items"]
+            assert reply["id"] == dense_id and item["truncated"] and len(item["matches"]) == 1
+            profile = root / f"{children[0].pid}.jsonl"
+            (root / "wide.py").write_text(("'a" + "x" * 900 + "'\n") * 200, encoding="utf-8")
+            wide = {"name": "batch_search", "arguments": {"paths": ["wide.py"], "queries": [
+                {"language": "python", "id": "wide", "query": "(string) @text", "maxMatches": 200}]}}
+            free, free_sample = exchange(connection, "free", [wide], profile=profile)
+            paused, paused_sample = exchange(connection, "paused", [wide], profile=profile)
+            assert free == paused and paused_sample["wireBytes"] > 65536
+            for sample in (free_sample, paused_sample):
+                assert sample["pingInputNs"] <= sample["pingReceivedNs"] <= sample["wireSerializeNs"]
+                assert sample["batchReceivedClientNs"] < sample["pingReceivedClientNs"]
+            assert paused_sample["batchReadyNs"] <= paused_sample["outputWriteStartedNs"] <= paused_sample["pingInputNs"]
+            assert paused_sample["pingReceivedNs"] <= paused_sample["batchWriteFinishedNs"]
+            assert free_sample["batchReceivedClientNs"] <= free_sample["pingSentClientNs"]
         events = [json.loads(line) for f in root.glob("*.jsonl") for line in f.read_text().splitlines()]
-        # Single encodes the entry, text content and size check. Batch encodes the empty
+        # Single encodes the entry and text content. Batch encodes the empty
         # envelope twice, the entry and its quoted text once each, then the final text content.
-        for ident, expected_calls in zip(sizes, (3, 5)):
-            finished, = [r for r in events if r["id"] == ident and r["event"] == "finished"]
-            wire, = [r for r in events if r["id"] == ident and r["event"] == "wireSerialize"]
+        for ident, expected_calls in zip(sizes, (2, 5)):
+            finished, = [r for r in events if r.get("id") == ident and r["event"] == "finished"]
+            wire, = [r for r in events if r.get("id") == ident and r["event"] == "wireSerialize"]
             assert finished["phases"]["serialize"]["calls"] == expected_calls, finished
-            assert wire["bytes"] == sizes[ident] and wire["ns"] >= 0, wire
+            assert wire["bytes"] == sizes[ident] and wire["ns"] >= 0 and wire["preparedInWorker"], wire
+        phases, = [r["phases"] for r in events if r.get("id") == dense_id and r["event"] == "finished"]
+        assert [phases[name]["calls"] for name in ("batchCopy", "batchInsert", "batchEvict")] == [2000, 1, 0]
+        assert phases["compileNative"]["calls"] == phases["compilePostprocess"]["calls"] == 1
+        for event in ("readyBytes", "outputQueuedBytes"):
+            observed = [r["bytes"] for r in events if r["event"] == event]
+            assert max(observed) > 0 and observed[-1] == 0, (event, observed)
 
 
 if __name__ == "__main__":

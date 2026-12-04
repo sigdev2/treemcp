@@ -8,8 +8,8 @@
       "repository": "https://github.com/tree-sitter/tree-sitter",
       "license": "MIT",
       "localChanges": {
-        "lib/src/query.c": "Reject capture overflow, match wildcard roots directly, retain all negated fields, require the full MISSING keyword and release capture data on invalid fields.",
-        "lib/include/tree_sitter/api.h": "Append TSQueryErrorCaptureLimit for this diagnostic."
+        "lib/src/query.c": "Reject capture overflow, match wildcard roots directly, retain all negated fields, require the full MISSING keyword, release capture data on invalid fields, and track repeated captures while computing quantifiers.",
+        "lib/include/tree_sitter/api.h": "Expose TSQueryErrorCaptureLimit and ts_query_has_repeated_capture."
       },
       "vendoredDirectories": [
         "lib/src",

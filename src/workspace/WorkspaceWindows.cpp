@@ -76,6 +76,21 @@ NTSTATUS openRelative(
         0);
 }
 
+bool diskInfo(HANDLE handle, BY_HANDLE_FILE_INFORMATION& info)
+{
+    return GetFileType(handle) == FILE_TYPE_DISK && GetFileInformationByHandle(handle, &info);
+}
+
+NodeKind entryKind(DWORD attributes, bool ruleFile)
+{
+    if ((attributes & (FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        ((attributes & FILE_ATTRIBUTE_HIDDEN) && !ruleFile))
+    {
+        return NodeKind::Excluded;
+    }
+    return attributes & FILE_ATTRIBUTE_DIRECTORY ? NodeKind::Directory : NodeKind::File;
+}
+
 } // namespace
 
 WorkspaceNode::~WorkspaceNode()
@@ -115,12 +130,44 @@ WorkspaceNode WorkspaceNode::openRoot(const QString& path)
 
 WorkspaceNode WorkspaceNode::child(const QString& component) const
 {
+    return child(component, {});
+}
+
+WorkspaceNode WorkspaceNode::child(const QString& component, const ChildFilter& accept) const
+{
     if (nodeKind != NodeKind::Directory || !validComponent(component)) {
         return WorkspaceNode(NodeKind::Error);
     }
     HANDLE handle = nullptr;
     const HANDLE directory = reinterpret_cast<HANDLE>(native);
     const bool ruleFile = component == ".gitignore" || component == ".ignore";
+    HANDLE metadata = nullptr;
+    const auto closeMetadata = qScopeGuard([&] {
+        if (metadata) {
+            CloseHandle(metadata);
+        }
+    });
+    BY_HANDLE_FILE_INFORMATION observed {};
+    NodeKind kind = NodeKind::Unknown;
+    if (accept) {
+        const auto status =
+            openRelative(directory, component, 0, metadata, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+        if (status < 0) {
+            const ULONG error = RtlNtStatusToDosError(status);
+            return WorkspaceNode(error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? NodeKind::Missing
+                                                                                                : NodeKind::Unknown);
+        }
+        if (!diskInfo(metadata, observed)) {
+            return WorkspaceNode(NodeKind::Error);
+        }
+        if (const auto failure = nameError(directory, metadata, component)) {
+            return WorkspaceNode(*failure);
+        }
+        kind = entryKind(observed.dwFileAttributes, ruleFile);
+        if (kind == NodeKind::Excluded || !accept(kind)) {
+            return WorkspaceNode(NodeKind::Excluded);
+        }
+    }
     NTSTATUS status = openRelative(directory, component, 0, handle);
     if (status < 0 && RtlNtStatusToDosError(status) == ERROR_ACCESS_DENIED) {
         status = openRelative(directory, component, FILE_DIRECTORY_FILE, handle, FILE_SHARE_READ, FILE_TRAVERSE);
@@ -143,7 +190,7 @@ WorkspaceNode WorkspaceNode::child(const QString& component) const
         return WorkspaceNode(NodeKind::Error);
     }
     BY_HANDLE_FILE_INFORMATION info {};
-    if (GetFileType(handle) != FILE_TYPE_DISK || !GetFileInformationByHandle(handle, &info)) {
+    if (!diskInfo(handle, info)) {
         CloseHandle(handle);
         return WorkspaceNode(NodeKind::Error);
     }
@@ -151,15 +198,19 @@ WorkspaceNode WorkspaceNode::child(const QString& component) const
         CloseHandle(handle);
         return WorkspaceNode(*failure);
     }
-    if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_REPARSE_POINT)) ||
-        ((info.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) && !ruleFile))
+    const auto openedKind = entryKind(info.dwFileAttributes, ruleFile);
+    if (accept && (kind != openedKind || info.dwVolumeSerialNumber != observed.dwVolumeSerialNumber ||
+                   info.nFileIndexHigh != observed.nFileIndexHigh || info.nFileIndexLow != observed.nFileIndexLow))
+    {
+        CloseHandle(handle);
+        return WorkspaceNode(NodeKind::Error);
+    }
+    if (openedKind == NodeKind::Excluded)
     {
         CloseHandle(handle);
         return WorkspaceNode(NodeKind::Excluded);
     }
-    return WorkspaceNode(
-        info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? NodeKind::Directory : NodeKind::File,
-        reinterpret_cast<qintptr>(handle));
+    return WorkspaceNode(openedKind, reinterpret_cast<qintptr>(handle));
 }
 
 bool WorkspaceNode::list(const EntryVisitor& visit) const
@@ -186,12 +237,7 @@ bool WorkspaceNode::list(const EntryVisitor& visit) const
             const auto* entry = static_cast<const FILE_ID_BOTH_DIR_INFO*>(address);
             const auto length = static_cast<qsizetype>(entry->FileNameLength / sizeof(WCHAR));
             const QString name = QStringView(entry->FileName, length).toString();
-            const auto attributes = entry->FileAttributes;
-            const NodeKind kind = (attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE))
-                ? NodeKind::Excluded
-                : (attributes & FILE_ATTRIBUTE_DIRECTORY) ? NodeKind::Directory
-                                                          : NodeKind::File;
-            if (!visit(name, kind)) {
+            if (!visit(name, entryKind(entry->FileAttributes, false))) {
                 return true;
             }
             if (!entry->NextEntryOffset) {

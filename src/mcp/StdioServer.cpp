@@ -3,9 +3,10 @@
 #include "Framer.hpp"
 #include "SearchProfile.hpp"
 #include "Session.hpp"
+#include "StartThread.hpp"
 
+#include <QAbstractEventDispatcher>
 #include <QCoreApplication>
-#include <QJsonDocument>
 #include <QTimer>
 
 #include <array>
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <deque>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 #ifdef Q_OS_WIN
@@ -37,7 +39,7 @@ class IoThread {
 public:
     void start(std::function<void()> run)
     {
-        thread = std::thread([&, run = std::move(run)] {
+        thread = startThread([&, run = std::move(run)] {
 #ifdef Q_OS_WIN
             handle.store(OpenThread(THREAD_TERMINATE, FALSE, GetCurrentThreadId()));
             if (!handle.load()) {
@@ -56,6 +58,9 @@ public:
     void interrupt()
     {
         stopped.store(true);
+        if (!joinable()) {
+            return;
+        }
 #ifdef Q_OS_WIN
         if (const auto target = handle.load()) {
             CancelSynchronousIo(target);
@@ -64,6 +69,8 @@ public:
         pthread_kill(thread.native_handle(), SIGUSR1);
 #endif
     }
+
+    bool joinable() const { return thread.joinable(); }
 
     void join()
     {
@@ -78,7 +85,7 @@ public:
     std::atomic_bool stopped = false;
 
 private:
-    std::thread thread;
+    std::jthread thread;
 #ifdef Q_OS_WIN
     std::atomic<HANDLE> handle = nullptr;
 #endif
@@ -128,11 +135,14 @@ qsizetype writeChunk(QByteArrayView bytes, const IoThread& writer)
 
 class Output {
 public:
-    explicit Output(const std::function<void()>& onFailure)
+    explicit Output(const std::function<void()>& onFailure, const Hooks& testHooks) : hooks(testHooks)
     {
         writer.start([this, onFailure] {
             std::unique_lock lock(mutex);
             for (;;) {
+                if (!closing && lines.empty() && hooks.onWriterWaiting) {
+                    hooks.onWriterWaiting();
+                }
                 changed.wait(lock, [&] { return closing || !lines.empty(); });
                 if (lines.empty()) {
                     break;
@@ -140,6 +150,14 @@ public:
                 const auto line = std::move(lines.front());
                 lines.pop_front();
                 QByteArrayView remaining(line);
+#ifdef TREEMCP_SEARCH_PROFILE
+                SearchProfile::bufferBytes("outputWriteStarted", remaining.size());
+#endif
+                if (hooks.beforeWrite) {
+                    lock.unlock();
+                    hooks.beforeWrite();
+                    lock.lock();
+                }
                 while (!remaining.empty()) {
                     lock.unlock();
                     const auto count = writeChunk(remaining, writer);
@@ -158,29 +176,37 @@ public:
                     }
                 }
                 pendingBytes -= line.size();
+#ifdef TREEMCP_SEARCH_PROFILE
+                SearchProfile::bufferBytes("outputQueuedBytes", pendingBytes);
+#endif
             }
             done = true;
             changed.notify_all();
         });
     }
 
-    bool publish(const QJsonObject& reply)
+    ~Output()
     {
-#ifdef TREEMCP_SEARCH_PROFILE
-        const auto started = SearchProfile::Clock::now();
-#endif
-        auto line = QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n';
-#ifdef TREEMCP_SEARCH_PROFILE
-        const auto duration = SearchProfile::Clock::now() - started;
-        SearchProfile::wireSerialized(reply.value("id"), duration, line.size());
-#endif
+        if (writer.joinable()) {
+            finish();
+        }
+    }
+
+    bool publish(QByteArray line)
+    {
+        if (hooks.beforeEnqueue) {
+            hooks.beforeEnqueue(line);
+        }
         std::lock_guard lock(mutex);
         // Includes the record currently being written.
         if (failed || pendingBytes + line.size() > 16 * 1024 * 1024) {
             return false;
         }
-        pendingBytes += line.size();
         lines.push_back(std::move(line));
+        pendingBytes += lines.back().size();
+#ifdef TREEMCP_SEARCH_PROFILE
+        SearchProfile::bufferBytes("outputQueuedBytes", pendingBytes);
+#endif
         changed.notify_one();
         return true;
     }
@@ -199,10 +225,16 @@ public:
         }
         lock.unlock();
         writer.join();
+        lines.clear();
+        pendingBytes = 0;
+#ifdef TREEMCP_SEARCH_PROFILE
+        SearchProfile::bufferBytes("outputQueuedBytes", pendingBytes);
+#endif
         return !failed;
     }
 
 private:
+    const Hooks& hooks;
     IoThread writer;
     std::mutex mutex;
     std::condition_variable changed;
@@ -216,7 +248,8 @@ private:
 
 } // namespace
 
-int run(QCoreApplication& application, const Workspace& workspace, int workers, int maxBatchQueries)
+int run(
+    QCoreApplication& application, const Workspace& workspace, int workers, int maxBatchQueries, const Hooks& hooks) try
 {
 #ifndef Q_OS_WIN
     std::signal(SIGPIPE, SIG_IGN);
@@ -230,27 +263,51 @@ int run(QCoreApplication& application, const Workspace& workspace, int workers, 
     IoThread reader;
     QTimer interruptReader;
     interruptReader.setInterval(20);
-    QObject::connect(&interruptReader, &QTimer::timeout, &application, [&] { reader.interrupt(); });
+    QObject::connect(&interruptReader, &QTimer::timeout, &interruptReader, [&] { reader.interrupt(); });
     const auto fail = [&] {
+        if (interruptReader.isActive()) {
+            return;
+        }
         reader.interrupt();
         interruptReader.start();
+        if (hooks.onTransportFailure) {
+            hooks.onTransportFailure();
+        }
     };
-    Output output([&] { QMetaObject::invokeMethod(&interruptReader, fail, Qt::QueuedConnection); });
-    const auto publish = [&](const QJsonObject& reply) {
-        if (!output.publish(reply)) {
+    std::atomic_bool writerFailed = false;
+    auto* dispatcher = application.eventDispatcher();
+    QObject::connect(dispatcher, &QAbstractEventDispatcher::aboutToBlock, &interruptReader, [&] {
+        if (writerFailed.exchange(false)) {
+            fail();
+        }
+    });
+    Output output([&] {
+        writerFailed.store(true);
+        dispatcher->wakeUp();
+    }, hooks);
+    const auto publish = [&](QByteArray line) {
+        if (!reader.stopped.load() && !output.publish(std::move(line))) {
             fail();
         }
     };
-    Session session(workspace, workers, publish, maxBatchQueries);
+    Session session(workspace, workers, publish, maxBatchQueries, fail, hooks.beforeCompletionPost);
     Framer framer;
+    [[maybe_unused]] SearchProfile::Clock::time_point inputArrived;
     const Framer::Receiver receive = [&](QByteArrayView frame) {
-        if (const auto reply = session.handle(frame)) {
-            publish(*reply);
+        try {
+            if (const auto reply = session.handle(frame, inputArrived)) {
+                publish(Tools::wireLine(*reply));
+            }
+        } catch (const std::bad_alloc&) {
+            fail();
         }
         return !reader.stopped.load();
     };
 
     // The blocking input handoff bounds the queue to one chunk. Only the writer waits for stdout.
+    if (hooks.beforeReaderStart) {
+        hooks.beforeReaderStart();
+    }
     reader.start([&] {
         Buffer buffer;
         bool ok = true;
@@ -261,10 +318,15 @@ int run(QCoreApplication& application, const Workspace& workspace, int workers, 
                 ok = false;
                 break;
             }
+            const auto received = SearchProfile::Clock::now();
             QMetaObject::invokeMethod(
                 &application,
                 [&] {
+                    inputArrived = received;
                     if (count == 0) {
+                        if (hooks.onEof) {
+                            hooks.onEof();
+                        }
                         session.shutdown();
                         ok = framer.finish(receive);
                     } else {
@@ -288,6 +350,9 @@ int run(QCoreApplication& application, const Workspace& workspace, int workers, 
         return 1;
     }
     return 0;
+} catch (const std::system_error& error) {
+    std::fprintf(stderr, "Cannot start MCP stdio: %s\n", error.what());
+    return 1;
 }
 
 } // namespace treemcp::StdioServer

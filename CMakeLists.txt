@@ -37,6 +37,7 @@ add_library(treemcp_core STATIC
     src/mcp/Framer.cpp
     src/mcp/JsonRpc.cpp
     src/scheduler/Scheduler.cpp
+    src/scheduler/StartThread.cpp
     src/mcp/Session.cpp
     src/mcp/StdioServer.cpp
     src/mcp/Tools.cpp

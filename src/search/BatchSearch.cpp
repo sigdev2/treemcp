@@ -10,6 +10,7 @@
 #include "SearchProfile.hpp"
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <QVarLengthArray>
 
 #include <algorithm>
@@ -130,20 +131,27 @@ struct Batch {
     // Called under mutex. The global prefix always gives earlier items first claim on the budget.
     void collect(Item& item, SearchMatch match)
     {
-        item.best.insert(std::move(match));
-        ++retained;
         Item* overflow = nullptr;
-        if (item.best.size() > static_cast<size_t>(item.limit)) {
+        if (item.best.size() == static_cast<size_t>(item.limit)) {
             overflow = &item;
-        } else if (retained > static_cast<size_t>(maxMatches)) {
+        } else if (retained == static_cast<size_t>(maxMatches)) {
             overflow = &*std::find_if(items.rbegin(), items.rend(), [](const Item& candidate) {
                 return !candidate.best.empty();
             });
         }
+        if (overflow && (overflow < &item ||
+                         (overflow == &item && !MatchOrder {}(match, *item.best.rbegin())))) {
+            item.truncated = true;
+            return;
+        }
+        SearchProfile::count(SearchProfile::Phase::BatchInsert);
+        item.best.insert(std::move(match));
         if (overflow) {
+            SearchProfile::count(SearchProfile::Phase::BatchEvict);
             overflow->best.erase(std::prev(overflow->best.end()));
             overflow->truncated = true;
-            --retained;
+        } else {
+            ++retained;
         }
     }
 
@@ -206,6 +214,7 @@ struct Batch {
                     item->compiled,
                     [&](const TSQueryMatch& match, bool) {
                         const SearchProfile::Timer collectTime(SearchProfile::Phase::Collect);
+                        SearchProfile::count(SearchProfile::Phase::BatchCopy);
                         auto entry = copyMatch(match, item->compiled.query.get(), source, path, pathBytes);
                         const auto bytes = bufferMatches == 1 ? 0 : matchBytes(entry);
                         const bool direct = bufferMatches == 1 || bytes > BUFFER_BYTES;
@@ -368,7 +377,7 @@ QStringList strings(const QJsonValue& value)
 
 } // namespace
 
-QString validateBatch(const QJsonObject& arguments)
+QString validateBatch(const QJsonObject& arguments, PreparedGlobs& globs)
 {
     const auto queries = arguments.value("queries").toArray();
     qsizetype bytes = 0;
@@ -391,11 +400,11 @@ QString validateBatch(const QJsonObject& arguments)
             return QStringLiteral("Expected a relative workspace path");
         }
     }
-    for (const auto& pattern : strings(arguments.value("include")) + strings(arguments.value("exclude"))) {
-        if (!WorkspaceGlob::compile(pattern)) {
-            return QStringLiteral("Invalid workspace glob");
-        }
+    auto prepared = PreparedGlobs::compile(strings(arguments.value("include")), strings(arguments.value("exclude")));
+    if (!prepared) {
+        return QStringLiteral("Invalid workspace glob");
     }
+    globs = std::move(*prepared);
     return {};
 }
 
@@ -405,14 +414,13 @@ SingleFile::Result batchSearch(
     const Workspace& workspace,
     const SearchStop& stop,
     Scheduler& scheduler,
-    FileJobs& files)
+    FileJobs& files,
+    const PreparedGlobs& globs)
 {
     const auto queries = arguments.value("queries").toArray();
-    Batch batch(static_cast<size_t>(queries.size()), arguments.value("maxTotalMatches").toInt(), stop);
-    FileScope scope { strings(arguments.value("paths")),
-                      strings(arguments.value("include")),
-                      strings(arguments.value("exclude")),
-                      {} };
+    const SearchStop fileStop { stop.cancelled, stop.deadline, &files.stopSignal() };
+    Batch batch(static_cast<size_t>(queries.size()), arguments.value("maxTotalMatches").toInt(), fileStop);
+    FileScope scope { strings(arguments.value("paths")), {}, {}, {} };
     for (qsizetype i = 0; i < queries.size(); ++i) {
         const auto object = queries.at(i).toObject();
         auto& item = batch.items[static_cast<size_t>(i)];
@@ -422,9 +430,10 @@ SingleFile::Result batchSearch(
         if (!grammar) {
             item.error.insert("message", QStringLiteral("Unknown language"));
         } else if (!batch.stop.requested()) {
-            if (const auto error = item.compiled.compile(grammar->language, object.value("query").toString())) {
+            const auto compilation = item.compiled.compile(grammar->language, object.value("query").toString(), stop);
+            if (const auto* error = std::get_if<QueryDiagnostic>(&compilation)) {
                 item.error = { { "byteOffset", error->byteOffset }, { "message", clipped(error->message) } };
-            } else {
+            } else if (std::get<QueryStatus>(compilation) == QueryStatus::Compiled) {
                 batch.groups[grammar].push_back(&item);
                 scope.extensions.append(grammar->extensions);
             }
@@ -433,18 +442,23 @@ SingleFile::Result batchSearch(
     }
     scope.extensions.removeDuplicates();
     const ScanOptions limits { arguments.value("maxFiles").toInt(),
-                               [&]() { return scope.extensions.isEmpty() || stop.requested(); },
-                               &batch.visited };
+                               [&]() { return scope.extensions.isEmpty() || fileStop.requested(); },
+                               &batch.visited,
+                               &globs };
+    auto cleanup = qScopeGuard([&] {
+        scheduler.cancelFiles(files);
+        scheduler.joinFiles(files);
+    });
     const auto error = scanWorkspace(
         workspace,
         scope,
         [&](const QString& path, SelectedFile selected) {
             auto file = std::make_shared<SelectedFile>(std::move(selected));
-            return scheduler.submitFile(files, stop, [&batch, &stop, path, file = std::move(file)] {
-                if (stop.requested()) {
+            return scheduler.submitFile(files, fileStop, [&batch, &fileStop, path, file = std::move(file)] {
+                if (fileStop.requested()) {
                     return;
                 }
-                const auto read = file->read([&] { return stop.requested(); });
+                const auto read = file->read([&] { return fileStop.requested(); });
                 if (const auto* problem = std::get_if<QString>(&read)) {
                     batch.scanFailure(path, *problem, ScanFailure::File);
                     return;
@@ -466,6 +480,8 @@ SingleFile::Result batchSearch(
         scheduler.cancelFiles(files);
     }
     scheduler.joinFiles(files);
+    cleanup.dismiss();
+    scheduler.rethrowFileError(files);
     if (stop.cancelled.load()) {
         return QStringLiteral("Batch cancelled");
     }
