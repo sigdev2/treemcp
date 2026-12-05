@@ -150,7 +150,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         FILES ${catalog_files})
     target_link_libraries(check-traversal PRIVATE treemcp_core)
     target_link_options(check-traversal PRIVATE
-        "LINKER:--wrap=readdir" "LINKER:--wrap=fstat" "LINKER:--wrap=fstatat"
+        "LINKER:--wrap=readdir" "LINKER:--wrap=fstat" "LINKER:--wrap=fstatat" "LINKER:--wrap=fstatfs"
         "LINKER:--wrap=openat" "LINKER:--wrap=__openat_2" "LINKER:--wrap=_ZNK23QRegularExpressionMatch7isValidEv")
     treemcp_set_warnings(check-traversal)
     add_test(NAME workspace.traversal-limits COMMAND check-traversal)

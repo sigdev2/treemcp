@@ -29,6 +29,43 @@ constexpr int DIRECTORY_FLAGS = O_SEARCH | O_DIRECTORY;
 constexpr int DIRECTORY_FLAGS = O_RDONLY | O_DIRECTORY;
 #endif
 
+int openRegular(int parent, const QByteArray& name, [[maybe_unused]] const struct stat& expected)
+{
+#ifdef Q_OS_LINUX
+    const int pinned = openat(parent, name.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (pinned < 0) {
+        return -1;
+    }
+    const auto releaseFile = qScopeGuard([pinned] { close(pinned); });
+    struct stat info {};
+    if (fstat(pinned, &info) < 0 || !S_ISREG(info.st_mode) || info.st_dev != expected.st_dev ||
+        info.st_ino != expected.st_ino)
+    {
+        errno = ESTALE;
+        return -1;
+    }
+    // Only a kernel fd link may upgrade the pinned object to a readable descriptor.
+    const int proc = open("/proc/self/fd", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (proc < 0) {
+        errno = EIO;
+        return -1;
+    }
+    const auto releaseProc = qScopeGuard([proc] { close(proc); });
+    struct statfs fs {};
+    if (fstatfs(proc, &fs) < 0 || fs.f_type != PROC_SUPER_MAGIC) {
+        errno = EIO;
+        return -1;
+    }
+    const int fd = openat(proc, QByteArray::number(pinned).constData(), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0 && errno == ENOENT) {
+        errno = EIO; // An unavailable procfs link does not mean the workspace name was absent.
+    }
+    return fd;
+#else
+    return openat(parent, name.constData(), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW | O_CLOEXEC);
+#endif
+}
+
 bool exactLookup([[maybe_unused]] int directory, [[maybe_unused]] const QByteArray& name)
 {
 #ifdef Q_OS_LINUX
@@ -82,26 +119,38 @@ WorkspaceNode WorkspaceNode::child(const QString& component) const
     return child(component, {});
 }
 
-WorkspaceNode WorkspaceNode::exactChild(const QString& component, const std::function<bool()>& stop) const
+void WorkspaceNode::exactChildren(std::span<ExactChildLookup> children, const std::function<bool()>& stop) const
 {
-    auto direct = child(component, [](NodeKind) { return true; });
-    if (direct.kind() != NodeKind::Unknown) {
-        return direct;
+    size_t unresolved = 0;
+    for (auto& lookup : children) {
+        lookup.result.emplace(child(lookup.name, [](NodeKind) { return true; }));
+        unresolved += lookup.result->kind() == NodeKind::Unknown;
+    }
+    if (!unresolved) {
+        return;
     }
     int entries = 0;
     SearchProfile::count(SearchProfile::Phase::ExactLookupFallbacks);
-    bool found = false;
     bool interrupted = false;
     const bool listed = list([&](const QString& name, NodeKind) {
         SearchProfile::count(SearchProfile::Phase::ExactLookupEntries);
         interrupted = ++entries > MAX_DIRECTORY_ENTRIES || (stop && stop());
-        found = name == component;
-        return !found && !interrupted;
+        if (interrupted) {
+            return false;
+        }
+        for (auto& lookup : children) {
+            if (lookup.result->kind() == NodeKind::Unknown && lookup.name == name) {
+                lookup.result.emplace(child(name));
+                --unresolved;
+            }
+        }
+        return unresolved != 0;
     });
-    if (!listed || interrupted) {
-        return WorkspaceNode(NodeKind::Error);
+    for (auto& lookup : children) {
+        if (lookup.result->kind() == NodeKind::Unknown) {
+            lookup.result.emplace(WorkspaceNode(listed && !interrupted ? NodeKind::Missing : NodeKind::Error));
+        }
     }
-    return found ? child(component) : WorkspaceNode(NodeKind::Missing);
 }
 
 WorkspaceNode WorkspaceNode::child(const QString& component, const ChildFilter& accept) const
@@ -124,8 +173,9 @@ WorkspaceNode WorkspaceNode::child(const QString& component, const ChildFilter& 
     if (accept && !accept(directory ? NodeKind::Directory : NodeKind::File)) {
         return WorkspaceNode(NodeKind::Excluded);
     }
-    const int access = directory ? DIRECTORY_FLAGS : O_RDONLY | O_NONBLOCK | O_NOCTTY;
-    const int fd = openat(static_cast<int>(native), name.constData(), access | O_NOFOLLOW | O_CLOEXEC);
+    const int parent = static_cast<int>(native);
+    const int fd = directory ? openat(parent, name.constData(), DIRECTORY_FLAGS | O_NOFOLLOW | O_CLOEXEC)
+                             : openRegular(parent, name, entry);
     if (fd < 0) {
         return WorkspaceNode(errno == ENOENT ? NodeKind::Missing : NodeKind::Error);
     }
@@ -174,7 +224,9 @@ bool WorkspaceNode::list(const EntryVisitor& visit) const
             : type == DT_REG                 ? NodeKind::File
             : type == DT_UNKNOWN             ? NodeKind::Unknown
                                              : NodeKind::Excluded;
-        if (!visit(decoder.hasError() ? QString() : decoded, kind)) {
+        // Even an undecodable dot-prefixed name is outside the visible search scope.
+        const bool hiddenInvalid = decoder.hasError() && name.startsWith('.');
+        if (!visit(decoder.hasError() ? QString() : decoded, hiddenInvalid ? NodeKind::Excluded : kind)) {
             return true;
         }
     }

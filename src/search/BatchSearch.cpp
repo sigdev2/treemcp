@@ -143,6 +143,18 @@ struct Batch {
         return nullptr;
     }
 
+    using Prefix = std::tuple<Item*, QByteArray, std::pair<uint32_t, uint32_t>, uint16_t>;
+
+    // Called under mutex. Other workers can only tighten a full item's or batch's boundary.
+    std::optional<Prefix> cutoffFor(Item& item)
+    {
+        if (Item* overflow = overflowItem(item)) {
+            const auto& last = *overflow->best.rbegin();
+            return Prefix { overflow, last.pathBytes, firstRange(last), last.pattern };
+        }
+        return std::nullopt;
+    }
+
     void collect(Item& item, SearchMatch match)
     {
         Item* overflow = overflowItem(item);
@@ -192,23 +204,24 @@ struct Batch {
                 }
                 continue;
             }
+            std::optional<Prefix> cutoff;
             {
                 std::lock_guard lock(mutex);
                 ++builds;
+                cutoff = cutoffFor(*queries.front());
                 if (!countedFile) {
                     ++parsed;
                     countedFile = true;
                 }
             }
-            for (auto* item : queries) {
+            for (size_t i = 0; i < queries.size(); ++i) {
+                auto* item = queries[i];
                 if (stop.requested()) {
                     return;
                 }
                 const TSNode root = ts_tree_root_node(tree.get());
                 bool incomplete = false;
                 bool skipped = false;
-                using Prefix = std::tuple<Item*, QByteArray, std::pair<uint32_t, uint32_t>, uint16_t>;
-                std::optional<Prefix> cutoff;
                 qsizetype bufferedBytes = 0;
                 const auto flush = [&] {
                     for (auto& entry : buffered) {
@@ -249,11 +262,7 @@ struct Batch {
                             if (direct) {
                                 collect(*item, std::move(entry));
                             }
-                            // Other workers can only tighten a full item's or batch's boundary.
-                            if (Item* overflow = overflowItem(*item)) {
-                                const auto& last = *overflow->best.rbegin();
-                                cutoff.emplace(overflow, last.pathBytes, firstRange(last), last.pattern);
-                            }
+                            cutoff = cutoffFor(*item);
                         }
                         if (!direct) {
                             buffered.push_back(std::move(entry));
@@ -276,6 +285,9 @@ struct Batch {
                 item->incomplete |= incomplete || !error.isEmpty();
                 if (!error.isEmpty()) {
                     diagnostic(path, error);
+                }
+                if (i + 1 < queries.size()) {
+                    cutoff = cutoffFor(*queries[i + 1]);
                 }
             }
         }

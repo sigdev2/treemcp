@@ -51,6 +51,10 @@ The same component rules apply on POSIX and Windows. Recursive searches skip
 names ending in a dot or space, names longer than 255 UTF-16 units, and names
 containing control characters U+0000–U+001F or any of `\ / : " * ? < > |`.
 Reserved device names such as `NUL.py` are skipped even with an extension.
+When a recursive scan encounters a visible file or directory with an unsupported
+name (including invalid UTF-8 on POSIX), it reports the parent directory once
+and marks the search incomplete. Other eligible entries are still searched.
+On Linux, reading workspace files requires the system procfs at `/proc/self/fd`.
 
 | Input | Files searched |
 | --- | --- |
@@ -147,7 +151,7 @@ file/grammar parses and `queryExecutions` counts item/file searches.
 | Resource | Limit |
 | --- | --- |
 | Workspace input | 8 MiB per file, 64 path components, 4,096 UTF-8 bytes per selector. Up to 64 selectors and 64 patterns per filter list, 512 UTF-8 bytes per pattern. |
-| Workspace scan | 10,000 candidate files, 100,000 directory entries across the main traversal, up to 16 diagnostics. On POSIX each fallback listing to verify the spelling of an ignore file or to reopen a changed file has its own 100,000-entry limit. |
+| Workspace scan | 10,000 candidate files, 100,000 directory entries across the main traversal, up to 16 diagnostics. On POSIX a fallback listing to verify ignore filenames or reopen a changed file has its own 100,000-entry limit. The two ignore filenames share a single listing per directory. |
 | Ignore rules | 64 KiB per file, 512 UTF-8 bytes per pattern, 256 active rules including ancestors |
 | Inline source and query | 512 KiB source, 65,536 UTF-8 bytes per query, at least one pattern. The current bracket depth plus the number of field prefixes accumulated in the outer pattern must stay at or below 128. Split wide patterns if they reach this limit. |
 | Tree output | `maxDepth` defaults to 8 (0–64), `maxNodes` to 256 (1–2,048) |

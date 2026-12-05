@@ -4,6 +4,7 @@
 #include "Tools.hpp"
 #include "WorkspaceFilter.hpp"
 
+#include <algorithm>
 #include <QJsonArray>
 #include <QScopeGuard>
 
@@ -64,7 +65,9 @@ void Session::shutdown()
         }
     }
     for (auto it = active.cbegin(); it != active.cend(); ++it) {
-        scheduler.remove(it.key());
+        if (!it.value()->finalizingDeadline) {
+            scheduler.remove(it.key());
+        }
         if (it.value()->coordinator) {
             scheduler.cancelFiles(it.value()->files);
         }
@@ -128,6 +131,7 @@ void Session::complete(const QJsonValue& id)
         wire = std::move(work->wire);
         batchData = std::move(work->batchData);
         failed = work->failed;
+        work->notificationFailed = false;
 #ifdef TREEMCP_SEARCH_PROFILE
         readyBytes -= wire.size();
         SearchProfile::bufferBytes("readyBytes", readyBytes);
@@ -136,6 +140,32 @@ void Session::complete(const QJsonValue& id)
     if (work->coordinator && work->coordinator->joinable()) {
         work->coordinator->join();
         scheduler.reserveWorkerForSingles(false);
+    }
+    const bool expired =
+        Clock::now() >= work->deadline && !batchData.value("deadlineExceeded").toBool() && !work->finalizingDeadline;
+    if (expired && !closed && !work->cancelled.load() && !failed && batchData.contains("items")) {
+        // Keep the batch admission slot until publication. Drop the old line before
+        // a worker serializes the retained matches with their final flags.
+        wire.clear();
+        work->finalizingDeadline = true;
+        try {
+            scheduler.submit(id, [this, id, work, data = std::move(batchData)]() mutable {
+                try {
+                    QByteArray line;
+                    if (!work->cancelled.load()) {
+                        line = Tools::wireLine(Tools::batchDeadlineReply(id, std::move(data)), true);
+                    }
+                    storeReply(*work, std::move(line));
+                } catch (...) {
+                    std::lock_guard lock(completionMutex);
+                    work->failed = true;
+                }
+                postCompletion(id, work);
+            });
+            return;
+        } catch (const std::bad_alloc&) {
+            failed = true;
+        }
     }
     forget(id);
 #ifdef TREEMCP_SEARCH_PROFILE
@@ -150,7 +180,7 @@ void Session::complete(const QJsonValue& id)
     }
     try {
         if (!wire.isEmpty()) {
-            if (Clock::now() >= work->deadline && !batchData.value("deadlineExceeded").toBool()) {
+            if (expired) {
                 wire = Tools::wireLine(Tools::batchDeadlineReply(id, std::move(batchData)));
             }
             publish(std::move(wire));
@@ -240,9 +270,11 @@ std::optional<QJsonObject> Session::schedule(
     // Charge retained input, recursive scope and batch fan-out before capturing the request.
     const int cost = 1 + static_cast<int>(frameBytes / 65536) + (args.contains("paths") ? 3 : 0) +
         static_cast<int>(args.value("queries").toArray().size());
-    if (closed || active.size() >= maxRequests || cost + admittedCost > 4 * maxRequests ||
-        (batch && batchCoordinator.joinable()))
-    {
+    // A batch can still be preparing its expired reply after its coordinator has joined.
+    const bool batchBusy = batch && std::any_of(active.cbegin(), active.cend(), [&](const auto& request) {
+                               return request->coordinator == &batchCoordinator;
+                           });
+    if (closed || active.size() >= maxRequests || cost + admittedCost > 4 * maxRequests || batchBusy) {
         return JsonRpc::error(id, -32001, QStringLiteral("Search scheduler at capacity"));
     }
     auto work = std::make_shared<Work>();
@@ -287,14 +319,7 @@ std::optional<QJsonObject> Session::schedule(
                 &wire);
             auto batchData =
                 batch ? reply.value("result").toObject().value("structuredContent").toObject() : QJsonObject {};
-            std::lock_guard lock(completionMutex);
-            work->wire = std::move(wire);
-            work->batchData = std::move(batchData);
-            work->finished = true;
-#ifdef TREEMCP_SEARCH_PROFILE
-            readyBytes += work->wire.size();
-            SearchProfile::bufferBytes("readyBytes", readyBytes);
-#endif
+            storeReply(*work, std::move(wire), std::move(batchData));
         } catch (...) {
             std::lock_guard lock(completionMutex);
             work->failed = true;
@@ -303,21 +328,7 @@ std::optional<QJsonObject> Session::schedule(
 #ifdef TREEMCP_SEARCH_PROFILE
         SearchProfile::event(id, "replyReady", Clock::now());
 #endif
-        try {
-            if (beforePost) {
-                beforePost(id);
-            }
-            if (QMetaObject::invokeMethod(
-                    this,
-                    [this, id] { complete(id); },
-                    Qt::QueuedConnection))
-            {
-                return;
-            }
-        } catch (const std::bad_alloc&) {
-        }
-        std::lock_guard lock(completionMutex);
-        work->notificationFailed = true;
+        postCompletion(id, work);
     };
     if (batch) {
         work->coordinator = &batchCoordinator;
@@ -361,6 +372,37 @@ std::optional<QJsonObject> Session::schedule(
     return std::nullopt;
 }
 
+void Session::storeReply(Work& work, QByteArray wire, QJsonObject batchData)
+{
+    std::lock_guard lock(completionMutex);
+    work.wire = std::move(wire);
+    work.batchData = std::move(batchData);
+    work.finished = true;
+#ifdef TREEMCP_SEARCH_PROFILE
+    readyBytes += work.wire.size();
+    SearchProfile::bufferBytes("readyBytes", readyBytes);
+#endif
+}
+
+void Session::postCompletion(const QJsonValue& id, const std::shared_ptr<Work>& work)
+{
+    try {
+        if (beforePost) {
+            beforePost(id);
+        }
+        if (QMetaObject::invokeMethod(
+                this,
+                [this, id] { complete(id); },
+                Qt::QueuedConnection))
+        {
+            return;
+        }
+    } catch (const std::bad_alloc&) {
+    }
+    std::lock_guard lock(completionMutex);
+    work->notificationFailed = true;
+}
+
 std::optional<QJsonObject> Session::handle(QByteArrayView frame, Clock::time_point inputArrived)
 {
     const auto received = inputArrived == Clock::time_point {} ? Clock::now() : inputArrived;
@@ -380,8 +422,27 @@ std::optional<QJsonObject> Session::handle(QByteArrayView frame, Clock::time_poi
         return dispatch(*request, received, frame.size());
     }
     if (const auto* reply = std::get_if<QJsonObject>(&decoded)) {
+        if (auto failure = reserveId(reply->value("id"))) {
+            return failure;
+        }
         return *reply;
     }
+    return std::nullopt;
+}
+
+std::optional<QJsonObject> Session::reserveId(const QJsonValue& id)
+{
+    if (id.isUndefined()) {
+        return std::nullopt;
+    }
+    if (usedIds.contains(id)) {
+        return JsonRpc::error(id, -32600, QStringLiteral("Request ID already used in this session"));
+    }
+    if (usedIds.size() >= MAX_SESSION_REQUESTS) {
+        return JsonRpc::error(id, -32001, QStringLiteral("Session request limit reached. Start a new session."));
+    }
+    // A string value extracted from a JSON object can share the entire request container.
+    usedIds.insert(id.isString() ? QJsonValue(id.toString()) : id);
     return std::nullopt;
 }
 
@@ -401,14 +462,9 @@ std::optional<QJsonObject>
         }
         return std::nullopt;
     }
-    if (usedIds.contains(id)) {
-        return JsonRpc::error(id, -32600, QStringLiteral("Request ID already used in this session"));
+    if (auto failure = reserveId(id)) {
+        return failure;
     }
-    if (usedIds.size() >= MAX_SESSION_REQUESTS) {
-        return JsonRpc::error(id, -32001, QStringLiteral("Session request limit reached. Start a new session."));
-    }
-    // A string value extracted from a JSON object can share the entire request container.
-    usedIds.insert(id.isString() ? QJsonValue(id.toString()) : id);
     if (!validParams) {
         return JsonRpc::error(id, -32602, QStringLiteral("Expected an object for params and optional _meta"));
     }

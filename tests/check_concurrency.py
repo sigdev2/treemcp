@@ -182,19 +182,21 @@ def check_output_backpressure(executable, root):
 
 
 def check_session_limit(executable, root):
-    def ping(request_id):
-        return json.dumps(dict(jsonrpc="2.0", method="ping", id=request_id)) + "\n"
+    def frame(request_id, method="ping"):
+        return json.dumps(dict(jsonrpc="2.0", method=method, id=request_id)) + "\n"
 
     # Exercise the exact admission boundary in one pipe exchange.
     count = 16384
-    frames = "".join(ping(i) for i in range(count)) + ping(count) + ping(0)
+    frames = frame(0, 123) + "".join(frame(i) for i in range(1, count))
+    frames += frame(count) + frame(count + 1, 123) + frame(0)
     child = subprocess.run([executable, "--workspace-root", root], input=frames, capture_output=True,
                            encoding="utf-8", timeout=15, check=True)
     records = child.stdout.splitlines()
-    assert len(records) == count + 2 and not child.stderr
-    for i, record in enumerate(records[:count]):
+    assert len(records) == count + 3 and not child.stderr
+    for i, record in enumerate(records[1:count], 1):
         assert json.loads(record) == {"jsonrpc": "2.0", "id": i, "result": {}}, record
-    for record, expected_id, code in [(records[-2], count, -32001), (records[-1], 0, -32600)]:
+    for record, expected_id, code in [(records[0], 0, -32600), (records[-3], count, -32001),
+                                      (records[-2], count + 1, -32001), (records[-1], 0, -32600)]:
         reply = json.loads(record)
         assert reply["id"] == expected_id and reply["error"]["code"] == code, reply
 

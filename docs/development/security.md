@@ -5,8 +5,14 @@ relative names and the standalone root selector `.`. The directory walk streams
 entries through open handles and applies scoped ignore and filter rules before
 reading source. [Workspace inputs, filters and active limits](../user/tools.md#workspace-files)
 
-POSIX opens each child with `openat` and `O_NOFOLLOW`, checks its device, inode
-and type against a no-follow metadata lookup, and uses nonblocking opens.
+POSIX resolves each workspace component relative to its parent and verifies
+its type, device and inode. On Linux, the server first pins a candidate file
+with `O_PATH | O_NOFOLLOW`. After verifying that it is the expected regular
+file, it opens that descriptor for reading through the system procfs at
+`/proc/self/fd`. File reads therefore require this procfs directory in Linux
+containers as well. On other POSIX platforms the nonblocking data open precedes
+the final identity check. There, restrict who can place device nodes in
+mutable workspace directories or use a filesystem mounted with `nodev`.
 Windows opens a single component relative to the parent handle with
 `NtCreateFile` and `FILE_OPEN_REPARSE_POINT`. It checks disk type, attributes
 and the normalized final handle name. Child handles deny concurrent write and

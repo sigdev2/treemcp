@@ -51,6 +51,7 @@ private:
         FileJobs files;
         std::thread* coordinator = nullptr;
         bool deadlineSignalled = false;
+        bool finalizingDeadline = false;
         // Completion state is guarded by completionMutex until workers join.
         QByteArray wire;
         QJsonObject batchData;
@@ -60,6 +61,7 @@ private:
     };
     std::optional<QJsonObject>
         dispatch(const JsonRpc::Request& request, Clock::time_point received, qsizetype frameBytes);
+    std::optional<QJsonObject> reserveId(const QJsonValue& id);
     std::optional<QJsonObject> schedule(
         const QJsonValue& id,
         const QString& name,
@@ -69,6 +71,8 @@ private:
         qsizetype frameBytes);
     void cancel(const QJsonValue& id);
     void complete(const QJsonValue& id);
+    void storeReply(Work& work, QByteArray wire, QJsonObject batchData = {});
+    void postCompletion(const QJsonValue& id, const std::shared_ptr<Work>& work);
     void publishInternalError(const QJsonValue& id);
     void expire();
     void forget(const QJsonValue& id);

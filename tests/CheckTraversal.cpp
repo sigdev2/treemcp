@@ -8,6 +8,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <linux/magic.h>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -16,6 +17,7 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 
 namespace {
 
@@ -29,13 +31,23 @@ bool countLookups = false;
 QHash<QByteArray, int> lookups;
 int unknownFailures = 0;
 int fileOpens = 0;
+int dataOpensByName = 0;
+bool forceListing = false;
+bool rejectProc = false;
+int directoryOpens = 0;
 bool globMatchFailure = false;
 QList<std::pair<QByteArray, unsigned char>> entries;
 
-void observeOpen(const char* name)
+void observeOpen(const char* name, int flags)
 {
+    if (forceListing && std::strcmp(name, ".") == 0) {
+        ++directoryOpens;
+    }
     if (countLookups && (std::strcmp(name, "ignored.txt") == 0 || std::strcmp(name, "marker.py") == 0)) {
         ++fileOpens;
+        if (!(flags & O_PATH)) {
+            ++dataOpensByName;
+        }
     }
 }
 
@@ -49,6 +61,18 @@ extern "C" bool __wrap__ZNK23QRegularExpressionMatch7isValidEv(const QRegularExp
 }
 
 extern "C" int __real_fstat(int fd, struct stat* info);
+extern "C" int __real_fstatfs(int fd, struct statfs* fs);
+extern "C" int __wrap_fstatfs(int fd, struct statfs* fs);
+extern "C" int __wrap_fstatfs(int fd, struct statfs* fs)
+{
+    const int result = __real_fstatfs(fd, fs);
+    if (result == 0 && rejectProc && fs->f_type == PROC_SUPER_MAGIC) {
+        fs->f_type = TMPFS_MAGIC;
+    } else if (result == 0 && forceListing && fs->f_type != PROC_SUPER_MAGIC) {
+        fs->f_type = OVERLAYFS_SUPER_MAGIC;
+    }
+    return result;
+}
 extern "C" int __wrap_fstat(int fd, struct stat* info);
 extern "C" int __real_fstatat(int fd, const char* name, struct stat* info, int flags);
 extern "C" int __wrap_fstatat(int fd, const char* name, struct stat* info, int flags);
@@ -57,7 +81,7 @@ extern "C" int __wrap_openat(int fd, const char* name, int flags, ...);
 
 extern "C" int __wrap_openat(int fd, const char* name, int flags, ...)
 {
-    observeOpen(name);
+    observeOpen(name, flags);
     if ((flags & O_CREAT) != 0 || (flags & O_TMPFILE) == O_TMPFILE) {
         va_list arguments;
         va_start(arguments, flags);
@@ -75,7 +99,7 @@ extern "C" int __wrap___openat_2(int fd, const char* name, int flags);
 
 extern "C" int __wrap___openat_2(int fd, const char* name, int flags)
 {
-    observeOpen(name);
+    observeOpen(name, flags);
     return __real___openat_2(fd, name, flags);
 }
 #endif
@@ -227,7 +251,9 @@ int main(int argc, char** argv)
     countLookups = true;
     markerPosition = 100001;
     if (!selection({ "dir/marker.py" }, 10) || listed != 0 || files != QStringList { "dir/marker.py" } ||
-        !diagnostics.isEmpty() || lookups.value("dir") != 1 || lookups.value("marker.py") != 1 || fileOpens != 1) {
+        !diagnostics.isEmpty() || lookups.value("dir") != 1 || lookups.value("marker.py") != 1 || fileOpens != 1 ||
+        dataOpensByName != 0)
+    {
         return 1;
     }
     if (!selection({ "ignored.txt" }, 10) || listed != 0 || !files.isEmpty() || !diagnostics.isEmpty() ||
@@ -295,6 +321,31 @@ int main(int argc, char** argv)
                                                            : (files.size() != 1 || !diagnostics.isEmpty()))) {
             return 1;
         }
+    }
+    // Force exact-spelling fallback even on an ext4 test host. Both rule
+    // files must be resolved from one listing, in either directory order.
+    for (const auto* name : { ".gitignore", ".ignore" }) {
+        QFile rule(directory.filePath(QString::fromLatin1(name)));
+        if (!rule.open(QIODevice::WriteOnly)) {
+            return 1;
+        }
+    }
+    forceListing = true;
+    entries = { { ".ignore", DT_REG }, { ".gitignore", DT_REG } };
+    listed = 0;
+    treemcp::ExactChildLookup rules[] { { QStringLiteral(".gitignore") }, { QStringLiteral(".ignore") } };
+    workspace.root->exactChildren(rules, {});
+    if (rules[0].result->kind() != treemcp::NodeKind::File || rules[1].result->kind() != treemcp::NodeKind::File ||
+        listed != 2 || directoryOpens != 1)
+    {
+        return 1;
+    }
+    rejectProc = true;
+    if (workspace.root->child(QStringLiteral("marker.py")).kind() != treemcp::NodeKind::Error ||
+        !selection({ "marker.py" }, 10) || !files.isEmpty() ||
+        diagnostics != QStringList { ".: Cannot open regular .gitignore" })
+    {
+        return 1;
     }
     return 0;
 }

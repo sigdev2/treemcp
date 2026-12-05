@@ -82,6 +82,9 @@ def check_limits(executable, root):
             assert call(path="nested/ok.py").get("isError")
         write(root, "nested/.ignore", b"#" * 65536)
         check_scope(call, ["."], files)
+        write(root, "nested/hidden.py", "found")
+        write(root, "nested/.ignore", "[\n" * 256 + "hidden.py\n" + "!\n/\ntrailing\\\n")
+        check_scope(call, ["."], files)
 
 
 if __name__ == "__main__":

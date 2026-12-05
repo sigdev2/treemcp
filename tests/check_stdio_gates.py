@@ -269,6 +269,35 @@ def check_publication(driver, root):
                 success(request)
 
 
+def check_late_batch(driver, root):
+    write(root, "late/many.py", ("'" + "x" * 900 + "'\n") * 120)
+    batch = params([query("first", "(string) @s", maxMatches=120), query("second")],
+                   paths=["late"], deadlineMs=500, maxResponseBytes=1048576)
+    for action in ("publish", "cancel", "eof"):
+        with probe(driver, root, "late-batch", 1) as ((send, receive, request), gate, process):
+            ident = send("tools/call", batch)
+            await_path(gate / "entered")
+            time.sleep(0.55)
+            (gate / "release").touch()
+            await_path(gate / "other-entered")
+            # The worker holds the expired line. Control frames still reach the session.
+            assert request("ping", {}) == {}
+            next_id = send("tools/call", batch)
+            busy, _ = receive()
+            assert busy["id"] == next_id and busy["error"]["code"] == -32001, busy
+            if action == "cancel":
+                cancel(send, ident)
+                assert request("ping", {}) == {}
+            elif action == "eof":
+                process.stdin.close()
+                await_path(gate / "eof")
+            (gate / "other-release").touch()
+            if action != "cancel":
+                result, size = result_for(receive, ident)
+                marked = partial(result)
+                assert len(marked["items"][0]["matches"]) == 120 and 131072 < size <= 1048576
+
+
 def check_filters(driver, executable, root):
     globs = dict(include=["src/**/*.py"] + [f"dir{i}/**/never.py" for i in range(63)],
                  exclude=[f"**/skip{i}.py" for i in range(64)])
@@ -314,4 +343,5 @@ if __name__ == "__main__":
         check_output_boundary(driver, root)
         check_waiting_writer(driver, root)
         check_publication(driver, root)
+        check_late_batch(driver, root)
         check_filters(driver, executable, root)

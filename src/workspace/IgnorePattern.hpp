@@ -12,6 +12,10 @@ namespace treemcp {
 class IgnorePattern {
 public:
     explicit IgnorePattern(QByteArrayView pattern);
+    bool isValid() const
+    {
+        return valid;
+    }
     bool
         matches(QByteArrayView relativePath, QByteArrayView basename, bool directory, const std::function<bool()>& stop)
             const;

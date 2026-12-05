@@ -60,7 +60,10 @@ frame. Check through queueing, traversal, reads, parsing, matching and
 publication. Native I/O and bounded query compilation can delay observation.
 When finalizing a batch, check between matches against the later of the request
 deadline and 5 ms after finalization started. A batch that crosses the request
-deadline during this step reports its retained prefix as incomplete.
+deadline during this step reports its retained prefix as incomplete. If the
+deadline passes after the reply is ready, the session gives the retained batch
+to a worker to encode the updated flags. The main thread can still accept a
+cancellation until it publishes the updated reply.
 Cancellation can interrupt that step. Each coordinator cancels and joins its
 own children before returning.
 

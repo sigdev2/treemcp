@@ -206,8 +206,23 @@ def check_scope_boundaries(executable, root):
                 write(root, "portable/" + path, "skip")
                 assert call(path="portable/" + path)["isError"]
             write(root, "portable/ok.py", "keep")
-            portable = call(paths=["portable"])
-            assert not portable["incomplete"] and captures(portable) == [("portable/ok.py", "keep")]
+            item = dict(id="py", language="python", query="(identifier) @name")
+
+            def check_names(directory, partial):
+                single = call(paths=[directory])
+                batch = call("batch_search", paths=[directory], queries=[item])
+                for data in (single, batch):
+                    assert data["incomplete"] == partial, data
+                    assert [d["path"] for d in data["diagnostics"]] == ([directory] if partial else []), data
+                for data in (single, batch["items"][0]):
+                    assert data["incomplete"] == partial and captures(data) == [(directory + "/ok.py", "keep")], data
+
+            check_names("portable", True)
+            write(root, "bytes/ok.py", "keep")
+            for raw, partial in ((b".hidden\xff.py", False), (b"bad\xff.py", True)):
+                with open(os.path.join(os.fsencode(root / "bytes"), raw), "wb") as stream:
+                    stream.write(b"skip")
+                check_names("bytes", partial)
         c_item = dict(id="c", language="c", query="(identifier) @name")
         cpp_item = dict(c_item, id="cpp", language="cpp")
         c, cpp = call("batch_search", paths=["by_type"], queries=[c_item, cpp_item])["items"]
@@ -267,7 +282,7 @@ def check_filters(call, root, outside):
                  "src/sub/local.py", "src/skip_this.py", "src/skip_keep.py", ".hidden.py", ".git/hidden.py",
                  "src/vendor/filtered.py", "wrong.cpp", "test.py"):
         write(root, name, "identifier\n")
-    for name, data in (("nul.py", b"a\x00b"), ("invalid.py", b"\xff"), ("binary.py", b"\x01")):
+    for name, data in (("with-nul.py", b"a\x00b"), ("invalid.py", b"\xff"), ("binary.py", b"\x01")):
         write(root, name, data)
     write(outside, "outside.py", "secret\n")
     junction_or_link(outside, root / "link")
@@ -289,7 +304,7 @@ def check_filters(call, root, outside):
         assert call(path="fifo.py").get("isError")
         print("POSIX: FIFO and Unix socket rejected")
     assert call(path="link/outside.py").get("isError")
-    for path in ("src/reinclude/bad.py", "blocked/inside.py", ".hidden.py", "src/local.py", "nul.py"):
+    for path in ("src/reinclude/bad.py", "blocked/inside.py", ".hidden.py", "src/local.py", "with-nul.py"):
         assert call(path=path).get("isError"), path
     expected = ["src/reinclude/ok.py", "src/skip_keep.py", "src/sub/local.py", "test.py"]
     scope = {"paths": [".", "src", "src/skip_keep.py"], "include": ["**/*.p[y]"], "exclude": ["**/vendor/"]}

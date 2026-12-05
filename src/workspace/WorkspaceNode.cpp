@@ -12,6 +12,13 @@ WorkspaceNode::WorkspaceNode(WorkspaceNode&& other) noexcept :
 {
 }
 
+WorkspaceNode WorkspaceNode::exactChild(const QString& component, const std::function<bool()>& stop) const
+{
+    ExactChildLookup lookup { component };
+    exactChildren({ &lookup, 1 }, stop);
+    return std::move(*lookup.result);
+}
+
 bool validComponent(const QString& component)
 {
     if (component.isEmpty() || component.size() > 255 || component.endsWith('.') || component.endsWith(' ') ||

@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <optional>
+#include <span>
 
 namespace treemcp {
 
@@ -29,6 +30,8 @@ struct FileStamp {
     bool operator==(const FileStamp&) const = default;
 };
 
+struct ExactChildLookup;
+
 /** Owns one native handle. Child lookup always starts from the opened directory. */
 class WorkspaceNode {
 public:
@@ -41,6 +44,7 @@ public:
     WorkspaceNode child(const QString& component, const ChildFilter& accept) const;
     // For rule files and changed-read retries, the caller has no current directory entry.
     WorkspaceNode exactChild(const QString& component, const std::function<bool()>& stop) const;
+    void exactChildren(std::span<ExactChildLookup> children, const std::function<bool()>& stop) const;
     // Entry kinds are hints for filtering. Always validate opened handles before use.
     using EntryVisitor = std::function<bool(const QString& name, NodeKind kind)>;
     bool list(const EntryVisitor& visit) const;
@@ -70,6 +74,11 @@ private:
     NodeKind nodeKind;
     qintptr native;
     qint64 initialBytes;
+};
+
+struct ExactChildLookup {
+    QString name;
+    std::optional<WorkspaceNode> result = std::nullopt;
 };
 
 bool validComponent(const QString& component);

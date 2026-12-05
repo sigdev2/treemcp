@@ -34,6 +34,9 @@ def linux_trace(directory, sizes):
                 assert not ("PROT_WRITE" in line and "MAP_SHARED" in line and "MAP_ANONYMOUS" not in line), line
             elif call == "fcntl":
                 assert re.search(r", F_(GETFD|SETFD|GETFL|DUPFD_CLOEXEC)\b", line), line
+            elif call == "ioctl":
+                # Exact-name lookup reads the workspace directory's casefold flag.
+                assert re.match(r"ioctl\(\d+<[^>]+/workspace>, FS_IOC_GETFLAGS, ", line), line
             elif call == "read":
                 if re.match(r"read\(\d+<[^>]+/acceptance_fixture\.py>", line) and line.endswith(" = 13"):
                     reads += 1

@@ -152,6 +152,18 @@ int main(int argc, char** argv)
     mode = qgetenv("TREEMCP_TEST_GATE");
     directory = qEnvironmentVariable("TREEMCP_TEST_GATE_DIR");
     treemcp::StdioServer::Hooks hooks;
+    if (mode == "late-batch") {
+        hooks.beforeCompletionPost = [](const QJsonValue& id) {
+            if (id == 2) {
+                if (!entered.exchange(true)) {
+                    gate();
+                } else {
+                    gate(QStringLiteral("other-entered"), QStringLiteral("other-release"));
+                }
+            }
+        };
+        hooks.onEof = [] { signal(QStringLiteral("eof")); };
+    }
     int attempts = 0;
     int writes = 0;
     QSemaphore writerWaiting;

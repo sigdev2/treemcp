@@ -44,6 +44,7 @@ private:
     QString readFile(
         const WorkspaceNode& directory,
         const QString& name,
+        const WorkspaceNode& file,
         qsizetype baseOffset,
         const std::function<bool()>& stop);
 };

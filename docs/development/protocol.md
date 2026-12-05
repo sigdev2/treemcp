@@ -32,7 +32,8 @@ and [stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/b
 
 Malformed UTF-8 or JSON, blank records and an unfinished record at EOF produce
 `-32700`. Invalid envelopes, batch arrays and reused IDs produce `-32600`.
-TreeMCP echoes an identifiable request ID, including on an invalid envelope.
+TreeMCP echoes an identifiable ID on an invalid envelope and counts it toward
+the session limit. A subsequent request using that ID is rejected.
 Malformed JSON and an ambiguous top-level ID (such as duplicate `id` members)
 produce an error with the field omitted. The pinned MCP schema makes the error
 ID optional and types a present ID as a string or integer. Generic JSON-RPC

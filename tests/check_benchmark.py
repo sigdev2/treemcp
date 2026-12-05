@@ -83,6 +83,13 @@ def check_serialization(executable):
             reply, _ = receive()
             item, = reply["result"]["structuredContent"]["items"]
             assert reply["id"] == dense_id and item["truncated"] and len(item["matches"]) == 1
+            sparse = {"paths": ["one.py"], "maxTotalMatches": 1,
+                      "queries": [{**spec, "id": str(i)} for i in range(16)]}
+            sparse_id = send("tools/call", {"name": "batch_search", "arguments": sparse})
+            reply, _ = receive()
+            items = reply["result"]["structuredContent"]["items"]
+            assert reply["id"] == sparse_id and [len(i["matches"]) for i in items] == [1] + [0] * 15
+            assert [i["truncated"] for i in items] == [False] + [True] * 15
             profile = root / f"{children[0].pid}.jsonl"
             (root / "wide.py").write_text(("'a" + "x" * 900 + "'\n") * 200, encoding="utf-8")
             wide = {"name": "batch_search", "arguments": {"paths": ["wide.py"], "queries": [
@@ -109,6 +116,8 @@ def check_serialization(executable):
         assert 1 <= phases["batchCopy"]["calls"] <= 65, phases
         assert [phases[name]["calls"] for name in ("batchInsert", "batchEvict")] == [1, 0]
         assert phases["compileNative"]["calls"] == phases["compilePostprocess"]["calls"] == 1
+        sparse_phases, = [r["phases"] for r in events if r.get("id") == sparse_id and r["event"] == "finished"]
+        assert sparse_phases["batchCopy"]["calls"] == 1, sparse_phases
         for event in ("readyBytes", "outputQueuedBytes"):
             observed = [r["bytes"] for r in events if r["event"] == event]
             assert max(observed) > 0 and observed[-1] == 0, (event, observed)

@@ -80,11 +80,16 @@ std::optional<bool> WorkspaceGlob::matches(const QStringList& parts, bool direct
 
 QString IgnoreRules::extend(const WorkspaceNode& directory, qsizetype baseOffset, const std::function<bool()>& stop)
 {
-    for (const auto& name : { QStringLiteral(".gitignore"), QStringLiteral(".ignore") }) {
+    ExactChildLookup files[] { { QStringLiteral(".gitignore") }, { QStringLiteral(".ignore") } };
+    if (stop && stop()) {
+        return {};
+    }
+    directory.exactChildren(files, stop);
+    for (const auto& file : files) {
         if (stop && stop()) {
             break;
         }
-        const QString error = readFile(directory, name, baseOffset, stop);
+        const QString error = readFile(directory, file.name, *file.result, baseOffset, stop);
         if (!error.isEmpty()) {
             return error;
         }
@@ -95,10 +100,10 @@ QString IgnoreRules::extend(const WorkspaceNode& directory, qsizetype baseOffset
 QString IgnoreRules::readFile(
     const WorkspaceNode& directory,
     const QString& name,
+    const WorkspaceNode& file,
     qsizetype baseOffset,
     const std::function<bool()>& stop)
 {
-    const auto file = directory.exactChild(name, stop);
     if (file.kind() == NodeKind::Missing) {
         return {};
     }
@@ -144,14 +149,18 @@ QString IgnoreRules::readFile(
         if (line.size() > 512) {
             return QStringLiteral("%1 pattern exceeds 512 bytes").arg(name);
         }
-        if (rules.size() >= 256) {
-            return QStringLiteral("Active ignore rule limit exceeded in %1").arg(name);
-        }
         const bool exclude = !line.startsWith('!');
         if (!exclude) {
             line = line.sliced(1);
         }
-        rules.append({ IgnorePattern(line), baseOffset, exclude });
+        IgnorePattern pattern(line);
+        if (!pattern.isValid()) {
+            continue;
+        }
+        if (rules.size() >= 256) {
+            return QStringLiteral("Active ignore rule limit exceeded in %1").arg(name);
+        }
+        rules.append({ std::move(pattern), baseOffset, exclude });
     }
     return {};
 }

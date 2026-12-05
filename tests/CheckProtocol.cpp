@@ -96,6 +96,19 @@ void checkRecovery(QProcess& server)
     expectError(server, noId, -32600);
     server.write("{\"jsonrpc\":\"2.0\",\"id\":73,\"method\":\"ping\",\"params\":{\"k\":1,\"k\":2}}\n");
     expectError(server, 73, -32600);
+    server.write(message(73, "ping"));
+    expectError(server, 73, -32600);
+    server.write("{\"jsonrpc\":\"2.0\",\"id\":\"bad-method\",\"method\":123}\n");
+    expectError(server, "bad-method", -32600);
+    server.write(message("bad-method", "ping"));
+    expectError(server, "bad-method", -32600);
+    server.write("{\"jsonrpc\":\"2.0\",\"id\":74,\"id\":75,\"method\":123}\n");
+    expectError(server, noId, -32600);
+    for (const int id : { 74, 75 }) {
+        server.write(message(id, "ping"));
+        const auto pong = readReply(server);
+        require(pong.value("id") == id && pong.value("result").isObject(), "Ambiguous ID entered session history");
+    }
     server.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"id\":2,\"method\":\"ping\"}\n");
     expectError(server, noId, -32600);
     server.write(message(noId, "notifications/cancelled", QJsonObject { { "requestId", 5 } }));

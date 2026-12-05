@@ -102,6 +102,7 @@ private:
             // Resolve an ambiguous direct lookup using the same bounded traversal as sibling selectors.
         }
         QSet<QString> found;
+        bool reportedName = false;
         SearchProfile::Timer list(SearchProfile::Phase::List);
         const bool listed = directory->list([&](const QString& name, NodeKind kind) {
             const SearchProfile::Timer visitor(SearchProfile::Phase::ListVisitor);
@@ -125,6 +126,10 @@ private:
             const bool visible = !name.startsWith('.');
             if (visible && !validComponent(name)) {
                 SearchProfile::count(SearchProfile::Phase::InvalidNames);
+                if (!reportedName && kind != NodeKind::Excluded) {
+                    report(directoryPath, QStringLiteral("Skipped entries with unsupported names"), ScanFailure::Scope);
+                    reportedName = true;
+                }
             } else if (visible) {
                 static const Selection ALL { {}, true };
                 const Selection& child = selection.all ? ALL : explicitChild->second;

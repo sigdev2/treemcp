@@ -102,6 +102,7 @@ IgnorePattern::IgnorePattern(QByteArrayView pattern)
     if (pattern.startsWith('/')) {
         pattern = pattern.sliced(1);
     }
+    valid = !pattern.empty();
     for (qsizetype pos = 0; pos < pattern.size();) {
         const auto start = pos;
         char ch = pattern[pos++];
