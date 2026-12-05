@@ -65,6 +65,15 @@ int main(int argc, char** argv)
         return 1;
     }
     session.handle(R"({"jsonrpc":"2.0","method":"notifications/initialized"})");
+    const auto delayed = session.handle(
+        R"({"jsonrpc":"2.0","id":"delayed","method":"tools/call","params":{"name":"syntax_tree","arguments":{"language":"python","source":"x","deadlineMs":1000}}})",
+        std::chrono::steady_clock::now() - std::chrono::seconds(2));
+    if (!delayed ||
+        delayed->value("result").toObject().value("content").toArray().first().toObject().value("text") !=
+            "Request deadline exceeded")
+    {
+        return 1;
+    }
     QEventLoop loop;
     BeforePublication gate(session, loop);
     session.installEventFilter(&gate);

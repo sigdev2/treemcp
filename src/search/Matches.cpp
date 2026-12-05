@@ -90,6 +90,15 @@ SearchMatch copyMatch(
     return entry;
 }
 
+qsizetype SearchMatch::captureNameBytes() const
+{
+    qsizetype bytes = 0;
+    for (const auto& capture : captures) {
+        bytes += capture.name.size();
+    }
+    return bytes;
+}
+
 bool SearchMatch::clipped() const
 {
     return capturesTruncated || std::any_of(captures.begin(), captures.end(), [](const MatchCapture& capture) {

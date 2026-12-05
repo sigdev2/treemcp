@@ -1,3 +1,4 @@
+#include "SearchProfile.hpp"
 #include "WorkspaceNode.hpp"
 
 #include <cerrno>
@@ -88,9 +89,11 @@ WorkspaceNode WorkspaceNode::exactChild(const QString& component, const std::fun
         return direct;
     }
     int entries = 0;
+    SearchProfile::count(SearchProfile::Phase::ExactLookupFallbacks);
     bool found = false;
     bool interrupted = false;
     const bool listed = list([&](const QString& name, NodeKind) {
+        SearchProfile::count(SearchProfile::Phase::ExactLookupEntries);
         interrupted = ++entries > MAX_DIRECTORY_ENTRIES || (stop && stop());
         found = name == component;
         return !found && !interrupted;

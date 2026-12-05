@@ -12,7 +12,7 @@ namespace treemcp {
 class WorkspaceGlob {
 public:
     static std::optional<WorkspaceGlob> compile(QString pattern);
-    bool matches(const QStringList& parts, bool directory) const;
+    std::optional<bool> matches(const QStringList& parts, bool directory) const;
 
 private:
     // An empty expression represents a whole ** component.
@@ -25,7 +25,7 @@ struct PreparedGlobs {
     QList<WorkspaceGlob> include;
     QList<WorkspaceGlob> exclude;
 
-    static std::optional<PreparedGlobs> compile(const QStringList& include, const QStringList& exclude);
+    QString prepare(const QStringList& filePatterns, const QStringList& exclusions);
 };
 
 class IgnoreRules {

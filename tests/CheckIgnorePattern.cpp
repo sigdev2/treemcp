@@ -40,5 +40,19 @@ int main()
         qCritical() << "Expected matching to stop between wildcard steps";
         return 1;
     }
+    checks = 0;
+    const treemcp::IgnorePattern impossible("*z*a*b*c");
+    if (impossible.matches(
+            "abc",
+            "abc",
+            false,
+            [&] {
+                ++checks;
+                return false;
+            }) ||
+        checks != 2)
+    {
+        return 1;
+    }
     return 0;
 }

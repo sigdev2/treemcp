@@ -10,7 +10,8 @@ and type against a no-follow metadata lookup, and uses nonblocking opens.
 Windows opens a single component relative to the parent handle with
 `NtCreateFile` and `FILE_OPEN_REPARSE_POINT`. It checks disk type, attributes
 and the normalized final handle name. Child handles deny concurrent write and
-delete sharing during inspection. On both platforms the reader compares the
+delete sharing during inspection. The file worker releases the source handle
+as soon as reading finishes and parses the in-memory snapshot. On both platforms the reader compares the
 opened file's identity, size, modification and change times before and after
 the bounded read and retries a detected change at most once.
 

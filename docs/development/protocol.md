@@ -26,6 +26,7 @@ and [stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/b
 | --- | --- |
 | 1 MiB before LF | Accept LF or CRLF. Discard an oversized record through its delimiter and resume with the next record. The optional CR counts toward the limit. |
 | 64 levels below the root, 1,024 members per object | Reject deeper values, wider objects and duplicate member names. |
+| 65,536 JSON values per input record, including object keys | Reject larger structures after parsing and before conversion to Qt JSON. The same limit applies to CLI argument objects. |
 | Request ID | Accept signed 64-bit integer literals and strings up to 1,024 UTF-8 bytes. Numeric and string IDs are distinct. |
 | 16,384 admitted request IDs per process | At capacity, new requests receive `-32001`. Start a new session to continue. |
 

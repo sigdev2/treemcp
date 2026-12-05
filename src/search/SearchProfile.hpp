@@ -40,6 +40,10 @@ enum class Phase {
     BatchCopy,
     BatchInsert,
     BatchEvict,
+    DirectoryEntries,
+    ExactLookupEntries,
+    ExactLookupFallbacks,
+    InvalidNames,
     Count
 };
 

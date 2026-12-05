@@ -29,6 +29,7 @@ struct SearchMatch {
     std::vector<MatchCapture> captures;
 
     QJsonObject json() const;
+    qsizetype captureNameBytes() const;
     bool clipped() const;
 };
 

@@ -253,6 +253,16 @@ def check_retention(executable, root):
 
     paths = ["retention"]
     with session(executable, root, "--workers", "1") as call:
+        long_name = "n" * 24000
+        repeated = "(module (expression_statement (identifier) @" + long_name + ")+)"
+        write(root, "names.py", "x\n" * 16)
+        single = call(path="names.py", query=repeated)
+        bounded = batch(call, [query("names", repeated)], paths=["names.py"], maxResponseBytes=131072)
+        for item in (single, bounded["items"][0]):
+            assert item["truncated"] and not item["incomplete"] and item["matches"] == [], item
+        large = batch(call, [query("names", repeated)], paths=["names.py"])
+        match, = complete(large)[0]["matches"]
+        assert [capture["name"] for capture in match["captures"]] == [long_name] * 16
         complete_matches = [sorted(call(paths=paths, query=spec["query"])["matches"], key=order) for spec in specs]
         unbounded = batch(call, specs, paths=paths)
         assert [item["matches"] for item in unbounded["items"]] == complete_matches

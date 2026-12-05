@@ -13,6 +13,8 @@ namespace {
 
 constexpr int MAX_DEPTH = 64;
 constexpr size_t MAX_OBJECT_MEMBERS = 1024;
+// yyjson counts object keys as values. Check before constructing the second, Qt representation.
+constexpr size_t MAX_JSON_VALUES = 65536;
 constexpr size_t MAX_ID_BYTES = 1024;
 
 using Document = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>;
@@ -121,8 +123,11 @@ Decoded decode(QByteArrayView frame)
     }
 
     yyjson_val* root = yyjson_doc_get_root(document.get());
-    const QJsonObject object = convert(root, 0).toObject();
     yyjson_val* rawId = yyjson_obj_get(root, "id");
+    if (yyjson_doc_get_val_count(document.get()) > MAX_JSON_VALUES) {
+        return error(errorId(root, rawId), -32600, QStringLiteral("JSON value limit exceeded"));
+    }
+    const QJsonObject object = convert(root, 0).toObject();
     const QJsonValue id = object.value("id");
     if (object.value("jsonrpc") != QStringLiteral("2.0") || (rawId != nullptr && !validId(rawId))) {
         return error(errorId(root, rawId), -32600, QStringLiteral("Invalid request"));
@@ -150,7 +155,9 @@ Decoded decode(QByteArrayView frame)
 std::optional<QJsonObject> decodeObject(QByteArrayView input)
 {
     const auto document = readJson(input);
-    if (!document || !yyjson_is_obj(yyjson_doc_get_root(document.get()))) {
+    if (!document || yyjson_doc_get_val_count(document.get()) > MAX_JSON_VALUES ||
+        !yyjson_is_obj(yyjson_doc_get_root(document.get())))
+    {
         return std::nullopt;
     }
     const QJsonValue value = convert(yyjson_doc_get_root(document.get()), 0);

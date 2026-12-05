@@ -10,6 +10,42 @@ import tempfile
 from check_workspace import captures, wire_session, write
 
 
+def check_input_schema(spec, *, array_item=False):
+    """Keep shipped input descriptors within the subset enforced by validateArguments."""
+    kind = spec["type"]
+    keys = set(spec) - {"type", "description"}
+    if kind == "object":
+        assert keys <= {"properties", "required", "additionalProperties", "oneOf", "dependentRequired"}, spec
+        assert spec["additionalProperties"] is False
+        properties = spec["properties"]
+        assert set(spec.get("required", [])) <= properties.keys()
+        assert "oneOf" not in spec or spec["oneOf"]
+        for option in spec.get("oneOf", []):
+            assert set(option) == {"required"} and option["required"] and set(option["required"]) <= properties.keys()
+        for key, needed in spec.get("dependentRequired", {}).items():
+            assert key in properties and set(needed) <= properties.keys()
+        for field in properties.values():
+            assert field["type"] in {"array", "string", "integer"}
+            check_input_schema(field)
+    elif kind == "array":
+        assert keys <= {"minItems", "maxItems", "items"} and 0 <= spec.get("minItems", 0) <= spec["maxItems"]
+        assert all(type(spec[key]) is int for key in keys - {"items"})
+        assert spec["items"]["type"] in {"object", "string"}
+        check_input_schema(spec["items"], array_item=True)
+    elif kind == "integer":
+        assert keys <= {"minimum", "maximum", "default"}
+        assert 0 <= spec["minimum"] <= spec.get("default", spec["minimum"]) <= spec["maximum"] <= 2**31 - 1
+        assert all(type(spec[key]) is int for key in keys)
+    elif kind == "string" and "enum" in spec:
+        assert not array_item and keys <= {"enum", "default"} and isinstance(spec["enum"], list) and spec["enum"]
+        assert all(isinstance(v, str) for v in spec["enum"])
+        assert spec.get("default", spec["enum"][0]) in spec["enum"]
+    else:
+        assert kind == "string" and keys == {"minLength", "maxLength", "x-maxUtf8Bytes"}
+        assert all(type(spec[key]) is int for key in keys)
+        assert spec["minLength"] in (0, 1) and spec["maxLength"] == spec["x-maxUtf8Bytes"] >= spec["minLength"]
+
+
 def check(executable, root, workers):
     example = "src/café.py"
     write(root, example, "def café():\n    return 1\n\nclass Worker:\n    pass\n")
@@ -39,6 +75,9 @@ def check(executable, root, workers):
         {"id": "classes", **language, "query": "(class_definition name: (identifier) @name)"},
     ]}
     with wire_session(executable, root, *options) as (_, _, request):
+        for tool in request("tools/list", {})["tools"]:
+            check_input_schema(tool["inputSchema"])
+
         def mcp(name, **args):
             return request("tools/call", {"name": name, "arguments": args})["structuredContent"]
 

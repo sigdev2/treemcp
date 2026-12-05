@@ -140,6 +140,11 @@ Result parseSource(
             }
             const SearchProfile::Timer collect(SearchProfile::Phase::Collect);
             const SearchMatch entry = copyMatch(match, compiled.query.get(), source, path, {});
+            if (entry.captureNameBytes() > results.remaining) {
+                results.full = results.truncated = true;
+                results.incomplete |= cursorIncomplete;
+                return false;
+            }
             auto json = entry.json();
             const qsizetype bytes = SearchProfile::compactJson(QJsonDocument(json)).size() + 1;
             return results.append({ std::move(json), bytes, entry.clipped(), cursorIncomplete }, maxMatches);
@@ -193,11 +198,11 @@ Result searchScope(
         }
     };
     const auto searchFile =
-        [&](const QString& path, const SelectedFile& file, SearchResults& into, const SearchStop& observer) {
+        [&](const QString& path, SelectedFile file, SearchResults& into, const SearchStop& observer) {
             if (observer.requested()) {
                 return QString {};
             }
-            const auto read = file.read([&] { return observer.requested(); });
+            const auto read = std::move(file).read([&] { return observer.requested(); });
             if (const auto* problem = std::get_if<QString>(&read)) {
                 return *problem;
             }
@@ -210,9 +215,9 @@ Result searchScope(
             }
             return QString {};
         };
-    const auto searchInOrder = [&](const QString& path, const SelectedFile& file) {
+    const auto searchInOrder = [&](const QString& path, SelectedFile file) {
         SearchProfile::count(SearchProfile::Phase::Committed);
-        const auto diagnostic = searchFile(path, file, results, stop);
+        const auto diagnostic = searchFile(path, std::move(file), results, stop);
         if (!diagnostic.isEmpty()) {
             report(path, diagnostic, ScanFailure::File);
         }
@@ -281,15 +286,14 @@ Result searchScope(
                 constexpr qint64 SMALL_FILE_BYTES = 1024;
                 const auto size = file.node.openedSize();
                 if (pending.empty() && size >= 0 && size < SMALL_FILE_BYTES &&
-                    scheduler.tryRunFileInline(*files, fileStop, [&] { searchInOrder(path, file); }))
+                    scheduler.tryRunFileInline(*files, fileStop, [&] { searchInOrder(path, std::move(file)); }))
                 {
                     return !stopped();
                 }
                 using Task = std::packaged_task<FileResult()>;
                 auto task = std::make_shared<Task>([&, path, file = std::move(file)]() mutable {
-                    const auto selected = std::move(file);
                     FileResult result { path, {}, {} };
-                    result.diagnostic = searchFile(path, selected, result.results, fileStop);
+                    result.diagnostic = searchFile(path, std::move(file), result.results, fileStop);
                     return result;
                 });
                 auto next = task->get_future();

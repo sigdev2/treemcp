@@ -58,7 +58,9 @@ Charge the entire reply, including escaped text content, envelope and newline.
 **Cancellation and shutdown.** The deadline starts at receipt of the full
 frame. Check through queueing, traversal, reads, parsing, matching and
 publication. Native I/O and bounded query compilation can delay observation.
-A batch that expires with collected hits gets up to 5 ms to finalize a prefix.
+When finalizing a batch, check between matches against the later of the request
+deadline and 5 ms after finalization started. A batch that crosses the request
+deadline during this step reports its retained prefix as incomplete.
 Cancellation can interrupt that step. Each coordinator cancels and joins its
 own children before returning.
 

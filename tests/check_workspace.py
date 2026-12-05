@@ -185,7 +185,7 @@ def check_freshness(call, root):
 
 
 def check_scope_boundaries(executable, root):
-    suffixes = {"cpp": ["cpp", "cc", "cxx", "hpp", "hh", "hxx", "h"], "python": ["py", "pyi"]}
+    suffixes = {"cpp": ["cpp", "cc", "cxx", "C", "hpp", "hh", "hxx", "h"], "python": ["py", "pyi"]}
     for suffix in [*suffixes["cpp"], *suffixes["python"], "txt"]:
         write(root, f"by_type/sample.{suffix}", "value")
     write(root, "by_type/uppercase.PY", "uppercase")
@@ -200,12 +200,34 @@ def check_scope_boundaries(executable, root):
             path="top.py", language="python", query="(identifier) @name")))
         assert captures(reply["structuredContent"]) == [("top.py", "value")], reply
     with session(executable, root) as call:
+        write(root, "by_type/lower.c", "value")
+        if os.name == "posix":
+            for path in ("NUL.py", "a:b.py", "module /item.py"):
+                write(root, "portable/" + path, "skip")
+                assert call(path="portable/" + path)["isError"]
+            write(root, "portable/ok.py", "keep")
+            portable = call(paths=["portable"])
+            assert not portable["incomplete"] and captures(portable) == [("portable/ok.py", "keep")]
+        c_item = dict(id="c", language="c", query="(identifier) @name")
+        cpp_item = dict(c_item, id="cpp", language="cpp")
+        c, cpp = call("batch_search", paths=["by_type"], queries=[c_item, cpp_item])["items"]
+        assert captures(c) == [("by_type/lower.c", "value"), ("by_type/sample.h", "value")]
+        assert captures(cpp) == captures(call(language="cpp", paths=["by_type"]))
         for lang, extensions in suffixes.items():
             expected = sorted((f"by_type/sample.{suffix}", "value") for suffix in extensions)
             assert captures(call(language=lang, paths=["by_type"])) == expected
         assert captures(call(path="by_type/sample.txt")) == [("by_type/sample.txt", "value")]
         for glob, paths in [("/top.py", ["top.py"]), ("sub/**", ["sub/nested/top.py", "sub/top.py"])]:
             assert captures(call(paths=["top.py", "sub"], include=[glob])) == [(p, "value") for p in paths]
+        for name, args in [("structural_search", {}), ("batch_search", {"queries": [dict(c_item, language="python")]})]:
+            for patterns in (["sub/"], ["**/sub/"], ["*.py", "sub/"]):
+                error = call(name, paths=["sub"], include=patterns, **args)
+                assert error["isError"] and "src/**" in error["content"][0]["text"], error
+            for filters, files in [({"include": ["sub/**"]}, ["sub/nested/top.py", "sub/top.py"]),
+                                   ({"exclude": ["sub/"]}, ["top.py"])]:
+                result = call(name, paths=["sub", "top.py"], **filters, **args)
+                item = result["items"][0] if name == "batch_search" else result
+                assert not item["incomplete"] and [p for p, _ in captures(item)] == files, result
         for name in ["é.py", "😀.py", "ab.py", "a.py", "d.py"]:
             write(root, "unicode/" + name, "value")
         for glob, names in [("?.py", ["a.py", "d.py", "é.py", "😀.py"]),

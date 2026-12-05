@@ -5,11 +5,20 @@
 
 #include "SearchStop.hpp"
 
+#include <algorithm>
+
 namespace treemcp {
 
 class Scheduler;
 class FileJobs;
 struct PreparedGlobs;
+
+constexpr std::chrono::steady_clock::time_point batchOutputDeadline(
+    std::chrono::steady_clock::time_point searchDeadline,
+    std::chrono::steady_clock::time_point started)
+{
+    return std::max(searchDeadline, started + std::chrono::milliseconds(5));
+}
 
 QString validateBatch(const QJsonObject& arguments, PreparedGlobs& globs);
 SingleFile::Result batchSearch(

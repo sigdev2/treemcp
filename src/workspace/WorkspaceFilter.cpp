@@ -39,7 +39,7 @@ std::optional<WorkspaceGlob> WorkspaceGlob::compile(QString pattern)
     return glob;
 }
 
-bool WorkspaceGlob::matches(const QStringList& parts, bool directory) const
+std::optional<bool> WorkspaceGlob::matches(const QStringList& parts, bool directory) const
 {
     if (directoriesOnly && !directory) {
         return false;
@@ -52,10 +52,20 @@ bool WorkspaceGlob::matches(const QStringList& parts, bool directory) const
         if (pattern < components.size() && components.at(pattern).pattern().isEmpty()) {
             star = pattern++;
             consumed = path;
-        } else if (pattern < components.size() && components.at(pattern).match(parts.at(path)).hasMatch()) {
-            ++path;
-            ++pattern;
-        } else if (star >= 0) {
+            continue;
+        }
+        if (pattern < components.size()) {
+            const auto result = components.at(pattern).match(parts.at(path));
+            if (!result.isValid()) {
+                return std::nullopt;
+            }
+            if (result.hasMatch()) {
+                ++path;
+                ++pattern;
+                continue;
+            }
+        }
+        if (star >= 0) {
             pattern = star + 1;
             path = ++consumed;
         } else {

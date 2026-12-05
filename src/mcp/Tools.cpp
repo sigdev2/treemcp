@@ -11,6 +11,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 
+#include <algorithm>
+
 namespace treemcp::Tools {
 namespace {
 
@@ -43,8 +45,13 @@ QString validateArguments(const QJsonObject& schema, QJsonObject& arguments)
         }
     }
     const QJsonObject dependencies = schema.value("dependentRequired").toObject();
+    const auto hasRequired = [&](const QJsonArray& keys) {
+        return std::all_of(keys.begin(), keys.end(), [&](const QJsonValue& key) {
+            return arguments.contains(key.toString());
+        });
+    };
     for (auto it = dependencies.begin(); it != dependencies.end(); ++it) {
-        if (arguments.contains(it.key()) && !arguments.contains(it.value().toArray().first().toString())) {
+        if (arguments.contains(it.key()) && !hasRequired(it.value().toArray())) {
             return QStringLiteral("Workspace filters require paths");
         }
     }
@@ -52,8 +59,7 @@ QString validateArguments(const QJsonObject& schema, QJsonObject& arguments)
     if (!alternatives.isEmpty()) {
         int selected = 0;
         for (const auto option : alternatives) {
-            const QString key = option.toObject().value("required").toArray().first().toString();
-            selected += arguments.contains(key) ? 1 : 0;
+            selected += hasRequired(option.toObject().value("required").toArray()) ? 1 : 0;
         }
         if (selected != 1) {
             return QStringLiteral("Select exactly one source input");
@@ -275,6 +281,9 @@ QJsonObject execute(
 
 std::optional<QJsonObject> Catalog::call(const QJsonValue& id, const QJsonObject& params, const Runner& run) const
 {
+    if (tools.isEmpty()) {
+        return JsonRpc::error(id, -32603, QStringLiteral("Cannot read the embedded tool catalog"));
+    }
     const QJsonValue name = params.value("name");
     const QJsonValue arguments = params.value("arguments");
     if (!name.isString() || (!arguments.isUndefined() && !arguments.isObject()) || params.contains("task")) {

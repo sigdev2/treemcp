@@ -1,5 +1,6 @@
 #include "Framer.hpp"
 #include "JsonRpc.hpp"
+#include "Tools.hpp"
 
 #include <QDebug>
 #include <QJsonDocument>
@@ -73,6 +74,16 @@ bool checkBounds()
     const auto nested = [&](int arrays) {
         return request("7", QByteArray(arrays, '[') + "null" + QByteArray(arrays, ']'));
     };
+    // The root, its four keys, and their four values use nine slots.
+    QByteArray array = '[' + QByteArray("0,").repeated(65536 - 10) + "0]";
+    const auto boundary = request("7", array);
+    array.insert(1, "0,");
+    const auto oversized = request("7", array);
+    if (!std::holds_alternative<Request>(decode(boundary)) || !decodeObject(boundary) || !rejected(oversized, 7) ||
+        decodeObject(oversized))
+    {
+        return false;
+    }
     return rejected(request("7", QJsonDocument(members).toJson(QJsonDocument::Compact)), 7) &&
         std::holds_alternative<Request>(decode(nested(63))) && rejected(nested(64), 7) &&
         rejected(R"({"jsonrpc":"2.0","id":7,"params":{}})", 7) &&
@@ -87,6 +98,14 @@ bool checkBounds()
 int main()
 {
     using namespace treemcp::JsonRpc;
+    // This executable links the core without embedding any tool descriptors.
+    const treemcp::Tools::Catalog catalog;
+    const auto failure = catalog.list(1, {});
+    if (failure.value("error").toObject().value("code") != -32603 ||
+        catalog.call(1, { { "name", "languages" } }, {}) != failure)
+    {
+        return 1;
+    }
     if (!checkFrames() || !checkBounds() || !checkError("true", -32600) || !checkError("[]", -32600) ||
         !checkError(R"({"jsonrpc":"2.0","id":null,"method":"ping"})", -32600) ||
         !checkError(R"({"jsonrpc":"2.0","id":1.25,"method":"ping"})", -32600) ||

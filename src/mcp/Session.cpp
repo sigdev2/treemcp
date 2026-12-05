@@ -361,14 +361,20 @@ std::optional<QJsonObject> Session::schedule(
     return std::nullopt;
 }
 
-std::optional<QJsonObject> Session::handle(QByteArrayView frame, [[maybe_unused]] Clock::time_point inputArrived)
+std::optional<QJsonObject> Session::handle(QByteArrayView frame, Clock::time_point inputArrived)
 {
-    const auto received = Clock::now();
+    const auto received = inputArrived == Clock::time_point {} ? Clock::now() : inputArrived;
+#ifdef TREEMCP_SEARCH_PROFILE
+    const auto handling = Clock::now();
+#endif
     const auto decoded = JsonRpc::decode(frame);
     if (const auto* request = std::get_if<JsonRpc::Request>(&decoded)) {
 #ifdef TREEMCP_SEARCH_PROFILE
         if (request->method == "ping" && inputArrived != Clock::time_point {}) {
             SearchProfile::event(request->id, "pingInput", inputArrived);
+        }
+        if (request->method == "ping") {
+            SearchProfile::event(request->id, "pingReceived", handling);
         }
 #endif
         return dispatch(*request, received, frame.size());
@@ -407,9 +413,6 @@ std::optional<QJsonObject>
         return JsonRpc::error(id, -32602, QStringLiteral("Expected an object for params and optional _meta"));
     }
     if (request.method == "ping") {
-#ifdef TREEMCP_SEARCH_PROFILE
-        SearchProfile::event(id, "pingReceived", received);
-#endif
         return JsonRpc::success(id, {});
     }
     if (request.method == "initialize") {

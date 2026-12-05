@@ -60,6 +60,8 @@ series because phase timers add work to each file and match.
 | `serialize`, `wireSerialize` | Sum the time spent encoding result content and calculating search budgets with the time spent encoding the final line. The intervals are disjoint. Match by PID and request ID. Wire bytes include LF. |
 | `compileNative`, `compilePostprocess` | Compare time in Tree-sitter with time spent processing compiled patterns and predicates. |
 | `batchCopy`, `batchInsert`, `batchEvict` | Count copied matches, retained-set insertions and evictions. |
+| `directoryEntries`, `exactLookupEntries`, `exactLookupFallbacks` | Count main traversal entries, entries examined in POSIX helper listings, and the number of those listings. |
+| `invalidNames` | Count non-hidden entries skipped during traversal because their component names fail portable workspace validation. |
 | `readyBytes`, `outputQueuedBytes` | Track completed wire buffers awaiting publication and bytes owned by the writer, including the record being written. |
 | `replyReady`, `outputWriteStarted` | Identify when the worker has a prepared reply and when the writer takes ownership of a line. |
 | `pingInput`, `pingReceived`, `wireSerialize` | Match by request ID. `pingInput` records when the native read returns the chunk that completes the frame. `pingReceived` records entry into frame handling. Client send and receive times measure the full exchange. `preparedInWorker` identifies replies serialized before publication. |

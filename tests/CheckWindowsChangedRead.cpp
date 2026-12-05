@@ -16,7 +16,7 @@ int main()
     file.close();
     const auto path = file.fileName().toStdWString();
     const auto root = treemcp::WorkspaceNode::openRoot(directory.path());
-    const auto node = root.child(name);
+    auto node = root.child(name);
     constexpr DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     const HANDLE writer = CreateFileW(path.c_str(), FILE_WRITE_DATA, sharing, nullptr, OPEN_EXISTING, 0, nullptr);
     if (writer != INVALID_HANDLE_VALUE) {
@@ -53,6 +53,24 @@ int main()
         ok &= checkpoints == (changes == 0 ? 2 : 4);
     }
     CloseHandle(attributes);
+    treemcp::SelectedFile selected { std::make_shared<treemcp::WorkspaceNode>(
+                                         treemcp::WorkspaceNode::openRoot(directory.path())),
+                                     name,
+                                     std::move(node) };
+    const auto snapshot = std::move(selected).read({});
+    const auto* bytes = std::get_if<QByteArray>(&snapshot);
+    ok &= bytes && *bytes == "abc";
+    const HANDLE afterRead = CreateFileW(path.c_str(), FILE_WRITE_DATA, sharing, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (afterRead == INVALID_HANDLE_VALUE) {
+        return 1;
+    }
+    CloseHandle(afterRead);
+    QFile replacement(directory.filePath("replacement.py"));
+    if (!replacement.open(QIODevice::WriteOnly) || replacement.write("new") != 3) {
+        return 1;
+    }
+    replacement.close();
+    ok &= MoveFileExW(replacement.fileName().toStdWString().c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
     if (ok) {
         std::puts("Windows denied a concurrent data writer; stable, once-changed and twice-changed stamps verified");
     }

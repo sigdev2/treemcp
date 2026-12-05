@@ -1,3 +1,4 @@
+#include "BatchSearch.hpp"
 #include "Scheduler.hpp"
 #include "Tools.hpp"
 #include "Workspace.hpp"
@@ -25,6 +26,12 @@ std::atomic_bool ownershipError = false;
 thread_local bool hasSource = false;
 thread_local const TSTree* ownedTree = nullptr;
 using Clock = std::chrono::steady_clock;
+constexpr auto SEARCH_DEADLINE = Clock::time_point {} + std::chrono::seconds(1);
+constexpr auto BEFORE = SEARCH_DEADLINE - std::chrono::microseconds(1);
+constexpr auto AFTER = SEARCH_DEADLINE + std::chrono::microseconds(1);
+static_assert(treemcp::batchOutputDeadline(SEARCH_DEADLINE, BEFORE) == BEFORE + std::chrono::milliseconds(5));
+static_assert(treemcp::batchOutputDeadline(SEARCH_DEADLINE, AFTER) == AFTER + std::chrono::milliseconds(5));
+static_assert(treemcp::batchOutputDeadline(SEARCH_DEADLINE, Clock::time_point {}) == SEARCH_DEADLINE);
 Clock::time_point delayCleanupUntil {};
 bool failParse = false;
 std::atomic_bool* cancelOnTreeRelease = nullptr;
@@ -246,6 +253,21 @@ int main()
     qInfo("Cancellation during batch child cleanup released every live tree before return");
     cancelled = false;
     cancelOnTreeRelease = nullptr;
+    // Fill every admission slot with jobs belonging to a different request.
+    treemcp::FileJobs occupied;
+    QSemaphore releaseSlots;
+    for (size_t i = 0; i < scheduler.workerCount(); ++i) {
+        scheduler.submitFile(occupied, { cancelled, Clock::time_point::max() }, [&] { releaseSlots.acquire(); });
+    }
+    deadline = Clock::now() + std::chrono::milliseconds(500);
+    const auto blocked = call().value("structuredContent").toObject();
+    releaseSlots.release(static_cast<int>(scheduler.workerCount()));
+    scheduler.joinFiles(occupied);
+    const auto stats = blocked.value("stats").toObject();
+    if (blocked.value("deadlineExceeded") != true || stats.value("filesVisited") != 0 || stats.value("filesRead") != 0)
+    {
+        return 1;
+    }
     for (const auto failure : { Failure::Scanner, Failure::Worker }) {
         treemcp::Scheduler pool(failure == Failure::Scanner ? 1 : 2);
         treemcp::FileJobs files;

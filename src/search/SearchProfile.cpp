@@ -13,12 +13,34 @@ namespace treemcp::SearchProfile {
 namespace {
 
 thread_local Request* current = nullptr;
-constexpr std::array NAMES {
-    "scan",      "list",        "listVisitor", "ignoreRead", "filter",      "open",          "queue",
-    "read",      "parse",       "query",       "collect",    "collectLock", "merge",         "serialize",
-    "compile",   "busy",        "selected",    "committed",  "resultWait",  "compileNative", "compilePostprocess",
-    "batchCopy", "batchInsert", "batchEvict"
-};
+constexpr std::array NAMES { "scan",
+                             "list",
+                             "listVisitor",
+                             "ignoreRead",
+                             "filter",
+                             "open",
+                             "queue",
+                             "read",
+                             "parse",
+                             "query",
+                             "collect",
+                             "collectLock",
+                             "merge",
+                             "serialize",
+                             "compile",
+                             "busy",
+                             "selected",
+                             "committed",
+                             "resultWait",
+                             "compileNative",
+                             "compilePostprocess",
+                             "batchCopy",
+                             "batchInsert",
+                             "batchEvict",
+                             "directoryEntries",
+                             "exactLookupEntries",
+                             "exactLookupFallbacks",
+                             "invalidNames" };
 static_assert(NAMES.size() == static_cast<size_t>(Phase::Count));
 
 QString directory()

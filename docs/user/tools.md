@@ -47,12 +47,16 @@ Other predicates (including `#match?`) and directives are unsupported.
 Use the exact spelling on disk and forward slashes relative to the workspace
 root. Use `.` alone to select the root. Absolute paths, empty components, inner
 `.` or `..`, backslashes, device names and alternate data streams are rejected.
+The same component rules apply on POSIX and Windows. Recursive searches skip
+names ending in a dot or space, names longer than 255 UTF-16 units, and names
+containing control characters U+0000–U+001F or any of `\ / : " * ? < > |`.
+Reserved device names such as `NUL.py` are skipped even with an extension.
 
 | Input | Files searched |
 | --- | --- |
 | `source` | Inline UTF-8 text in the supplied language. |
 | `path` | One regular file, using your explicit grammar regardless of extension. A rejected read is a tool error. |
-| `paths` | Files or directories, recursively. Overlapping paths count once. Extensions come from `languages`. Both `c` and `cpp` select `.h`. Use `javascript` for `.jsx`, `typescript` for `.ts`, `.cts`, `.mts`, or `tsx` for `.tsx`. |
+| `paths` | Files or directories, recursively. Overlapping paths count once. Extensions come from `languages` and are case-sensitive. `cpp` selects `.C`, `c` selects `.c`, and both select `.h`. Use `javascript` for `.jsx`, `typescript` for `.ts`, `.cts`, `.mts`, or `tsx` for `.tsx`. |
 
 **Directories.** Scoped searches skip `docs`, `cmake`, `build`, `CMakeFiles`,
 `dist`, `coverage` and `__pycache__` anywhere in the tree, even when selected
@@ -62,7 +66,9 @@ list. A single-file `path` can still open a file inside these directories.
 **Filters.** With `paths`, `include` selects files and `exclude` skips files
 or directories. Globs are case-sensitive. A bare name matches anywhere, a
 leading or internal slash anchors the pattern at the root, and a trailing slash
-selects directories. Within one component use `*`, `?` or bracket classes.
+selects directories in `exclude`. A trailing slash in `include` is an error.
+Use `src/**` to include files beneath the root's `src` directory.
+Within one component use `*`, `?` or bracket classes.
 A whole `**` spans directory levels, so `src/**/*.py` also finds `src/main.py`.
 
 **Ignore files.** Both `path` and `paths` honor each directory's `.gitignore`
@@ -141,7 +147,7 @@ file/grammar parses and `queryExecutions` counts item/file searches.
 | Resource | Limit |
 | --- | --- |
 | Workspace input | 8 MiB per file, 64 path components, 4,096 UTF-8 bytes per selector. Up to 64 selectors and 64 patterns per filter list, 512 UTF-8 bytes per pattern. |
-| Workspace scan | 10,000 candidate files, 100,000 directory entries, up to 16 diagnostics |
+| Workspace scan | 10,000 candidate files, 100,000 directory entries across the main traversal, up to 16 diagnostics. On POSIX each fallback listing to verify the spelling of an ignore file or to reopen a changed file has its own 100,000-entry limit. |
 | Ignore rules | 64 KiB per file, 512 UTF-8 bytes per pattern, 256 active rules including ancestors |
 | Inline source and query | 512 KiB source, 65,536 UTF-8 bytes per query, at least one pattern. The current bracket depth plus the number of field prefixes accumulated in the outer pattern must stay at or below 128. Split wide patterns if they reach this limit. |
 | Tree output | `maxDepth` defaults to 8 (0–64), `maxNodes` to 256 (1–2,048) |
@@ -150,7 +156,9 @@ file/grammar parses and `queryExecutions` counts item/file searches.
 | Single response | 240 KiB for node or match entries, 1 MiB for the wire reply. Incoming MCP records can contain 1 MiB before the newline. |
 
 All tools except `languages` accept `deadlineMs` (1–300,000 ms, default
-30,000). Queue time counts. An expired single call reports `Request deadline
+30,000). Over stdio, timing starts when the server reads the chunk containing
+the frame's final newline. Transport handoff and scheduler queue time count.
+An expired single call reports `Request deadline
 exceeded`. MCP clients can send `notifications/cancelled` with the original
 ID in `params.requestId`. Cancellation before publication suppresses the reply.
 Deadlines and cancellation are cooperative. Tree-sitter query compilation and

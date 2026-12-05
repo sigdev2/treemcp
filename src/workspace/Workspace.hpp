@@ -41,7 +41,6 @@ struct FileScope {
 struct ScanOptions {
     int maxFiles = 10000;
     std::function<bool()> stop;
-    int* visitedFiles = nullptr;
     const PreparedGlobs* globs = nullptr;
 };
 
@@ -49,7 +48,7 @@ struct SelectedFile {
     std::shared_ptr<const WorkspaceNode> parent;
     QString name;
     WorkspaceNode node;
-    SourceRead read(const std::function<bool()>& stop) const;
+    SourceRead read(const std::function<bool()>& stop) &&;
 };
 
 using FileVisitor = std::function<bool(const QString&, SelectedFile)>;

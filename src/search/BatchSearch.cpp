@@ -334,8 +334,7 @@ struct Batch {
         // A traversal timeout can leave useful hits. Give their bounded prefix a short
         // finalization window. Explicit cancellation still takes effect between entries.
         const auto now = std::chrono::steady_clock::now();
-        const SearchStop outputStop { stop.cancelled,
-                                      now >= stop.deadline ? now + std::chrono::milliseconds(5) : stop.deadline };
+        const SearchStop outputStop { stop.cancelled, batchOutputDeadline(stop.deadline, now) };
         QJsonObject data = metadata();
         // Charge the empty envelope (including LF), then each entry in both structured and escaped text content.
         qsizetype remaining =
@@ -355,7 +354,9 @@ struct Batch {
                     item.truncated = true;
                     break;
                 }
-                if (!full) {
+                // Both wire representations repeat every capture name. Check this lower bound
+                // before expanding the borrowed names into JSON strings.
+                if (!full && 2 * match.captureNameBytes() <= remaining) {
                     const auto entry = match.json();
                     const auto bytes = SearchProfile::compactJson(QJsonDocument(entry));
                     const QJsonArray quoted { QString::fromUtf8(bytes) };
@@ -367,8 +368,8 @@ struct Batch {
                         item.truncated |= match.clipped();
                         continue;
                     }
-                    full = true;
                 }
+                full = true;
                 item.truncated = true;
                 break;
             }
@@ -428,12 +429,7 @@ QString validateBatch(const QJsonObject& arguments, PreparedGlobs& globs)
             return QStringLiteral("Expected a relative workspace path");
         }
     }
-    auto prepared = PreparedGlobs::compile(strings(arguments.value("include")), strings(arguments.value("exclude")));
-    if (!prepared) {
-        return QStringLiteral("Invalid workspace glob");
-    }
-    globs = std::move(*prepared);
-    return {};
+    return globs.prepare(strings(arguments.value("include")), strings(arguments.value("exclude")));
 }
 
 SingleFile::Result batchSearch(
@@ -471,7 +467,6 @@ SingleFile::Result batchSearch(
     scope.extensions.removeDuplicates();
     const ScanOptions limits { arguments.value("maxFiles").toInt(),
                                [&]() { return scope.extensions.isEmpty() || fileStop.requested(); },
-                               &batch.visited,
                                &globs };
     auto cleanup = qScopeGuard([&] {
         scheduler.cancelFiles(files);
@@ -482,23 +477,28 @@ SingleFile::Result batchSearch(
         scope,
         [&](const QString& path, SelectedFile selected) {
             auto file = std::make_shared<SelectedFile>(std::move(selected));
-            return scheduler.submitFile(files, fileStop, [&batch, &fileStop, path, file = std::move(file)] {
-                if (fileStop.requested()) {
-                    return;
-                }
-                const auto read = file->read([&] { return fileStop.requested(); });
-                if (const auto* problem = std::get_if<QString>(&read)) {
-                    batch.scanFailure(path, *problem, ScanFailure::File);
-                    return;
-                }
-                {
-                    std::lock_guard lock(batch.mutex);
-                    ++batch.read;
-                }
-                if (const auto* source = std::get_if<QByteArray>(&read)) {
-                    batch.searchFile(path, *source);
-                }
-            });
+            const bool admitted =
+                scheduler.submitFile(files, fileStop, [&batch, &fileStop, path, file = std::move(file)] {
+                    if (fileStop.requested()) {
+                        return;
+                    }
+                    const auto read = std::move(*file).read([&] { return fileStop.requested(); });
+                    if (const auto* problem = std::get_if<QString>(&read)) {
+                        batch.scanFailure(path, *problem, ScanFailure::File);
+                        return;
+                    }
+                    {
+                        std::lock_guard lock(batch.mutex);
+                        ++batch.read;
+                    }
+                    if (const auto* source = std::get_if<QByteArray>(&read)) {
+                        batch.searchFile(path, *source);
+                    }
+                });
+            if (admitted) {
+                ++batch.visited;
+            }
+            return admitted;
         },
         [&](const QString& path, const QString& message, ScanFailure failure) {
             batch.scanFailure(path, message, failure);

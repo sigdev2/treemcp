@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QHash>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <sys/stat.h>
 
@@ -28,6 +29,7 @@ bool countLookups = false;
 QHash<QByteArray, int> lookups;
 int unknownFailures = 0;
 int fileOpens = 0;
+bool globMatchFailure = false;
 QList<std::pair<QByteArray, unsigned char>> entries;
 
 void observeOpen(const char* name)
@@ -38,6 +40,13 @@ void observeOpen(const char* name)
 }
 
 } // namespace
+
+extern "C" bool __real__ZNK23QRegularExpressionMatch7isValidEv(const QRegularExpressionMatch* match);
+extern "C" bool __wrap__ZNK23QRegularExpressionMatch7isValidEv(const QRegularExpressionMatch* match);
+extern "C" bool __wrap__ZNK23QRegularExpressionMatch7isValidEv(const QRegularExpressionMatch* match)
+{
+    return !globMatchFailure && __real__ZNK23QRegularExpressionMatch7isValidEv(match);
+}
 
 extern "C" int __real_fstat(int fd, struct stat* info);
 extern "C" int __wrap_fstat(int fd, struct stat* info);
@@ -140,6 +149,27 @@ int main(int argc, char** argv)
     }
     marker.close();
     const treemcp::Workspace workspace { treemcp::WorkspaceNode::openRoot(directory.path()), {} };
+    globMatchFailure = true;
+    for (const bool include : { true, false }) {
+        treemcp::FileScope filterScope { { "marker.py" }, {}, {}, { ".py" } };
+        (include ? filterScope.include : filterScope.exclude).append("*.py");
+        QStringList diagnostics;
+        bool visited = false;
+        const auto error = treemcp::scanWorkspace(
+            workspace,
+            filterScope,
+            [&](const QString&, treemcp::SelectedFile) {
+                visited = true;
+                return true;
+            },
+            [&](const QString& path, const QString& message, treemcp::ScanFailure) {
+                diagnostics.append(path + ": " + message);
+            });
+        if (!error.isEmpty() || visited || diagnostics != QStringList { "marker.py: Cannot match workspace glob" }) {
+            return 1;
+        }
+    }
+    globMatchFailure = false;
     if (!QDir(directory.path()).mkdir("dir") || !QFile::copy(marker.fileName(), directory.filePath("dir/marker.py")) ||
         !QFile::copy(marker.fileName(), directory.filePath("z.py")) ||
         !QFile::copy(marker.fileName(), directory.filePath("ignored.txt"))) {
@@ -162,7 +192,7 @@ int main(int argc, char** argv)
                 workspace,
                 scope,
                 [&](const QString& path, treemcp::SelectedFile file) {
-                    const auto data = file.read({});
+                    const auto data = std::move(file).read({});
                     const auto* bytes = std::get_if<QByteArray>(&data);
                     files.append(bytes && *bytes == "present" ? path : QStringLiteral("unexpected content"));
                     return true;

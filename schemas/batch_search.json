@@ -28,6 +28,7 @@
         "items": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096}
       },
       "include": {
+        "description": "File globs. Use src/** to include descendants. A trailing slash is invalid.",
         "type": "array",
         "maxItems": 64,
         "items": {"type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512}

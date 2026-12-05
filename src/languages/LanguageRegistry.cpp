@@ -23,6 +23,7 @@ const QList<LanguageDefinition>& getLanguages()
           { QStringLiteral(".cpp"),
             QStringLiteral(".cc"),
             QStringLiteral(".cxx"),
+            QStringLiteral(".C"),
             QStringLiteral(".hpp"),
             QStringLiteral(".hh"),
             QStringLiteral(".hxx"),

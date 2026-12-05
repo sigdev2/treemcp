@@ -155,7 +155,7 @@ void checkTools(QProcess& server, const QString& schemaPath)
                 std::is_permutation(extensions.begin(), extensions.end(), expected.begin(), expected.end()),
             "Unexpected grammar ID or file extensions");
     };
-    checkLanguage(languages.first().toObject(), "cpp", { ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".h" });
+    checkLanguage(languages.first().toObject(), "cpp", { ".cpp", ".cc", ".cxx", ".C", ".hpp", ".hh", ".hxx", ".h" });
     checkLanguage(languages.at(1).toObject(), "python", { ".py", ".pyi" });
     checkLanguage(languages.at(2).toObject(), "c", { ".c", ".h" });
     checkLanguage(languages.at(3).toObject(), "rust", { ".rs" });

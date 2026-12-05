@@ -13,13 +13,6 @@ struct Selection {
     bool all = false;
 };
 
-bool matches(const QList<WorkspaceGlob>& globs, const QStringList& parts, bool directory)
-{
-    return std::any_of(globs.begin(), globs.end(), [&](const WorkspaceGlob& glob) {
-        return glob.matches(parts, directory);
-    });
-}
-
 class Scan {
 public:
     Scan(
@@ -55,13 +48,13 @@ public:
             current->all = true;
         }
         globs = options.globs;
-        std::optional<PreparedGlobs> local;
+        PreparedGlobs local;
         if (!globs) {
-            local = PreparedGlobs::compile(scope.include, scope.exclude);
-            if (!local) {
-                return QStringLiteral("Invalid workspace glob");
+            const auto error = local.prepare(scope.include, scope.exclude);
+            if (!error.isEmpty()) {
+                return error;
             }
-            globs = &*local;
+            globs = &local;
         }
         if (!options.stop || !options.stop()) {
             walk(workspace.root, {}, selection, {});
@@ -116,6 +109,7 @@ private:
                 stopped = true;
                 return false;
             }
+            SearchProfile::count(SearchProfile::Phase::DirectoryEntries);
             if (++entries > MAX_DIRECTORY_ENTRIES) {
                 report(directoryPath, QStringLiteral("Directory entry limit exceeded"), ScanFailure::Scope);
                 stopped = true;
@@ -128,7 +122,10 @@ private:
             if (explicitChild != selection.children.end()) {
                 found.insert(name);
             }
-            if (!name.startsWith('.') && validComponent(name)) {
+            const bool visible = !name.startsWith('.');
+            if (visible && !validComponent(name)) {
+                SearchProfile::count(SearchProfile::Phase::InvalidNames);
+            } else if (visible) {
                 static const Selection ALL { {}, true };
                 const Selection& child = selection.all ? ALL : explicitChild->second;
                 QStringList parts = prefix;
@@ -164,9 +161,29 @@ private:
         const bool ignoreDirectory = !scope.singleFile && workspace.ignoredDirectories.contains(name);
         const QString path = parts.join('/');
         const QByteArray pathBytes = path.toUtf8();
+        bool globFailed = false;
+        const auto matches = [&](const QList<WorkspaceGlob>& patterns, bool directory, bool onFailure) {
+            for (const auto& glob : patterns) {
+                const auto result = glob.matches(parts, directory);
+                if (!result) {
+                    if (!globFailed) {
+                        report(
+                            path,
+                            QStringLiteral("Cannot match workspace glob"),
+                            kind == NodeKind::File ? ScanFailure::File : ScanFailure::Scope);
+                        globFailed = true;
+                    }
+                    return onFailure;
+                }
+                if (*result) {
+                    return true;
+                }
+            }
+            return false;
+        };
         const auto excluded = [&](bool dir) {
             const SearchProfile::Timer filter(SearchProfile::Phase::Filter);
-            return matches(globs->exclude, parts, dir) || rules.excludes(pathBytes, dir, options.stop);
+            return matches(globs->exclude, dir, true) || rules.excludes(pathBytes, dir, options.stop);
         };
         std::optional<bool> fileExcluded;
         std::optional<bool> directoryExcluded;
@@ -189,7 +206,7 @@ private:
                         scope.extensions.begin(),
                         scope.extensions.end(),
                         [&](const QString& suffix) { return name.endsWith(suffix); })) &&
-                (globs->include.isEmpty() || matches(globs->include, parts, false));
+                (globs->include.isEmpty() || matches(globs->include, false, false));
         };
         const auto shouldOpen = [&] {
             if (name.startsWith('.') || (kind == NodeKind::Directory && ignoreDirectory)) {
@@ -272,9 +289,6 @@ private:
         }
         ++files;
         SearchProfile::count(SearchProfile::Phase::Selected);
-        if (options.visitedFiles) {
-            *options.visitedFiles = files;
-        }
         stopped = !visit(path, { parent, name, std::move(node) });
         return true;
     }
@@ -282,7 +296,7 @@ private:
 
 } // namespace
 
-std::optional<PreparedGlobs> PreparedGlobs::compile(const QStringList& include, const QStringList& exclude)
+QString PreparedGlobs::prepare(const QStringList& filePatterns, const QStringList& exclusions)
 {
     const auto prepare = [](const QStringList& patterns, QList<WorkspaceGlob>& output) {
         for (const auto& pattern : patterns) {
@@ -295,10 +309,16 @@ std::optional<PreparedGlobs> PreparedGlobs::compile(const QStringList& include, 
         return true;
     };
     PreparedGlobs prepared;
-    if (!prepare(include, prepared.include) || !prepare(exclude, prepared.exclude)) {
-        return std::nullopt;
+    for (const auto& pattern : filePatterns) {
+        if (pattern.endsWith('/')) {
+            return QStringLiteral("A directory-only include cannot select files. Use a descendant glob such as src/**");
+        }
     }
-    return prepared;
+    if (!prepare(filePatterns, prepared.include) || !prepare(exclusions, prepared.exclude)) {
+        return QStringLiteral("Invalid workspace glob");
+    }
+    *this = std::move(prepared);
+    return {};
 }
 
 QString scanWorkspace(
@@ -312,10 +332,11 @@ QString scanWorkspace(
     return Scan(workspace, scope, visit, report, options).run();
 }
 
-SourceRead SelectedFile::read(const std::function<bool()>& stop) const
+SourceRead SelectedFile::read(const std::function<bool()>& stop) &&
 {
     const SearchProfile::Timer read(SearchProfile::Phase::Read);
-    return readText(*parent, name, node, MAX_FILE_BYTES, stop);
+    const WorkspaceNode opened = std::move(node);
+    return readText(*parent, name, opened, MAX_FILE_BYTES, stop);
 }
 
 SourceRead readWorkspaceFile(const Workspace& workspace, const QString& path, const std::function<bool()>& stop)
@@ -326,7 +347,7 @@ SourceRead readWorkspaceFile(const Workspace& workspace, const QString& path, co
         workspace,
         scope,
         [&](const QString&, SelectedFile file) {
-            auto read = file.read(stop);
+            auto read = std::move(file).read(stop);
             if (!std::holds_alternative<BinaryFile>(read)) {
                 result = std::move(read);
             }

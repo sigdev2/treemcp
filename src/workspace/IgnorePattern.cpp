@@ -170,12 +170,18 @@ bool IgnorePattern::matches(
             return false;
         }
         switch (token.kind) {
-        case Kind::Byte:
+        case Kind::Byte: {
+            bool reachableAfterByte = false;
             for (qsizetype i = path.size(); i > 0; --i) {
                 row[i] = row[i - 1] && token.bytes.test(static_cast<unsigned char>(path[i - 1]));
+                reachableAfterByte |= row[i] != 0;
+            }
+            if (!reachableAfterByte) {
+                return false;
             }
             row[0] = 0;
             break;
+        }
         case Kind::Star:
         case Kind::AcrossSlashes:
             for (qsizetype i = 0; i < path.size(); ++i) {
