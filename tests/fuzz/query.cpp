@@ -24,7 +24,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     }
     const auto result = compiled.compile(language, QString::fromUtf8(query), stop);
     if (!std::holds_alternative<treemcp::QueryStatus>(result) ||
-        std::get<treemcp::QueryStatus>(result) != treemcp::QueryStatus::Compiled) {
+        std::get<treemcp::QueryStatus>(result) != treemcp::QueryStatus::Compiled)
+    {
         return 0;
     }
     // Match the valid UTF-8 source contract of the inline tool.

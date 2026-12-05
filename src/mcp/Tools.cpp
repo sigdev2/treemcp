@@ -1,6 +1,6 @@
 #include "Tools.hpp"
-#include "WorkspaceFilter.hpp"
 #include "SearchProfile.hpp"
+#include "WorkspaceFilter.hpp"
 
 #include "BatchSearch.hpp"
 #include "JsonRpc.hpp"
@@ -214,7 +214,11 @@ QByteArray wireLine(const QJsonObject& reply, [[maybe_unused]] bool preparedInWo
     auto line = QJsonDocument(reply).toJson(QJsonDocument::Compact);
     line.append('\n');
 #ifdef TREEMCP_SEARCH_PROFILE
-    SearchProfile::wireSerialized(reply.value("id"), SearchProfile::Clock::now() - started, line.size(), preparedInWorker);
+    SearchProfile::wireSerialized(
+        reply.value("id"),
+        SearchProfile::Clock::now() - started,
+        line.size(),
+        preparedInWorker);
 #endif
     return line;
 }
@@ -258,8 +262,10 @@ QJsonObject execute(
         *prepared = wireLine(reply, true);
         const auto limit = batch ? arguments.value("maxResponseBytes").toInt() : MAX_RESPONSE_BYTES;
         if (prepared->size() > limit) {
-            return respond(toolError(id, batch ? QStringLiteral("Response exceeds maxResponseBytes")
-                                               : QStringLiteral("Response exceeds byte limit")));
+            return respond(toolError(
+                id,
+                batch ? QStringLiteral("Response exceeds maxResponseBytes")
+                      : QStringLiteral("Response exceeds byte limit")));
         }
     } else if (!batch && SearchProfile::compactJson(QJsonDocument(reply)).size() + 1 > MAX_RESPONSE_BYTES) {
         return toolError(id, QStringLiteral("Response exceeds byte limit"));

@@ -225,15 +225,18 @@ private:
         }
         SearchProfile::Timer open(SearchProfile::Phase::Open);
         std::optional<SearchProfile::Timer> dataOpen;
-        auto node = direct ? parent->child(name, [&](NodeKind observed) {
-            open.finish();
-            kind = observed;
-            if (!shouldOpen()) {
-                return false;
-            }
-            dataOpen.emplace(SearchProfile::Phase::Open);
-            return true;
-        }) : parent->child(name);
+        auto node = direct ? parent->child(
+                                 name,
+                                 [&](NodeKind observed) {
+                                     open.finish();
+                                     kind = observed;
+                                     if (!shouldOpen()) {
+                                         return false;
+                                     }
+                                     dataOpen.emplace(SearchProfile::Phase::Open);
+                                     return true;
+                                 })
+                           : parent->child(name);
         open.finish();
         dataOpen.reset();
         if (direct && node.kind() == NodeKind::Unknown) {

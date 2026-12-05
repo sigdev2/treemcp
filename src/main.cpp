@@ -72,23 +72,32 @@ int runCall(
 
     const auto received = std::chrono::steady_clock::now();
     const QJsonValue id(1);
-    const auto reply =
-        treemcp::Tools::Catalog(maxBatchQueries)
-            .call(
-                id,
-                { { "name", tool }, { "arguments", *args } },
-                [&](const QString& name, const QJsonObject& validated, const treemcp::PreparedGlobs& globs) -> QJsonObject {
-                    const std::atomic_bool cancelled { false };
-                    const auto timeout = std::chrono::milliseconds(validated.value("deadlineMs").toInt());
-                    const treemcp::SearchStop stop { cancelled, received + timeout };
-                    const bool pool = name == "batch_search" ||
-                        (name == "structural_search" && validated.contains("paths") && workers > 1);
-                    treemcp::Scheduler scheduler(pool ? workers : 0);
-                    treemcp::FileJobs files;
-                    auto result = treemcp::Tools::execute(
-                        id, name, validated, workspace, stop, scheduler, pool ? &files : nullptr, globs);
-                    return stop.requested() ? treemcp::Tools::deadlineReply(id, result) : result;
-                });
+    const auto reply = treemcp::Tools::Catalog(maxBatchQueries)
+                           .call(
+                               id,
+                               { { "name", tool }, { "arguments", *args } },
+                               [&](const QString& name,
+                                   const QJsonObject& validated,
+                                   const treemcp::PreparedGlobs& globs) -> QJsonObject {
+                                   const std::atomic_bool cancelled { false };
+                                   const auto timeout =
+                                       std::chrono::milliseconds(validated.value("deadlineMs").toInt());
+                                   const treemcp::SearchStop stop { cancelled, received + timeout };
+                                   const bool pool = name == "batch_search" ||
+                                       (name == "structural_search" && validated.contains("paths") && workers > 1);
+                                   treemcp::Scheduler scheduler(pool ? workers : 0);
+                                   treemcp::FileJobs files;
+                                   auto result = treemcp::Tools::execute(
+                                       id,
+                                       name,
+                                       validated,
+                                       workspace,
+                                       stop,
+                                       scheduler,
+                                       pool ? &files : nullptr,
+                                       globs);
+                                   return stop.requested() ? treemcp::Tools::deadlineReply(id, result) : result;
+                               });
     if (!reply) {
         diagnostics << "Tool did not return a reply.\n";
         return 1;

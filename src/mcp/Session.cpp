@@ -250,7 +250,15 @@ std::optional<QJsonObject> Session::schedule(
     work->cost = cost;
     if (!publish) {
         try {
-            return Tools::execute(id, name, args, workspace, { work->cancelled, deadline }, scheduler, &work->files, globs);
+            return Tools::execute(
+                id,
+                name,
+                args,
+                workspace,
+                { work->cancelled, deadline },
+                scheduler,
+                &work->files,
+                globs);
         } catch (...) {
             return internalError(id);
         }
@@ -268,10 +276,17 @@ std::optional<QJsonObject> Session::schedule(
         try {
             QByteArray wire;
             auto reply = Tools::execute(
-                id, name, args, workspace, { work->cancelled, work->deadline }, scheduler,
-                work->coordinator ? &work->files : nullptr, globs, &wire);
-            auto batchData = batch ? reply.value("result").toObject().value("structuredContent").toObject()
-                                   : QJsonObject {};
+                id,
+                name,
+                args,
+                workspace,
+                { work->cancelled, work->deadline },
+                scheduler,
+                work->coordinator ? &work->files : nullptr,
+                globs,
+                &wire);
+            auto batchData =
+                batch ? reply.value("result").toObject().value("structuredContent").toObject() : QJsonObject {};
             std::lock_guard lock(completionMutex);
             work->wire = std::move(wire);
             work->batchData = std::move(batchData);
@@ -292,7 +307,11 @@ std::optional<QJsonObject> Session::schedule(
             if (beforePost) {
                 beforePost(id);
             }
-            if (QMetaObject::invokeMethod(this, [this, id] { complete(id); }, Qt::QueuedConnection)) {
+            if (QMetaObject::invokeMethod(
+                    this,
+                    [this, id] { complete(id); },
+                    Qt::QueuedConnection))
+            {
                 return;
             }
         } catch (const std::bad_alloc&) {

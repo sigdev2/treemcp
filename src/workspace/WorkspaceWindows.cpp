@@ -154,8 +154,8 @@ WorkspaceNode WorkspaceNode::child(const QString& component, const ChildFilter& 
             openRelative(directory, component, 0, metadata, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
         if (status < 0) {
             const ULONG error = RtlNtStatusToDosError(status);
-            return WorkspaceNode(error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? NodeKind::Missing
-                                                                                                : NodeKind::Unknown);
+            return WorkspaceNode(
+                error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? NodeKind::Missing : NodeKind::Unknown);
         }
         if (!diskInfo(metadata, observed)) {
             return WorkspaceNode(NodeKind::Error);
@@ -199,14 +199,14 @@ WorkspaceNode WorkspaceNode::child(const QString& component, const ChildFilter& 
         return WorkspaceNode(*failure);
     }
     const auto openedKind = entryKind(info.dwFileAttributes, ruleFile);
-    if (accept && (kind != openedKind || info.dwVolumeSerialNumber != observed.dwVolumeSerialNumber ||
-                   info.nFileIndexHigh != observed.nFileIndexHigh || info.nFileIndexLow != observed.nFileIndexLow))
+    if (accept &&
+        (kind != openedKind || info.dwVolumeSerialNumber != observed.dwVolumeSerialNumber ||
+         info.nFileIndexHigh != observed.nFileIndexHigh || info.nFileIndexLow != observed.nFileIndexLow))
     {
         CloseHandle(handle);
         return WorkspaceNode(NodeKind::Error);
     }
-    if (openedKind == NodeKind::Excluded)
-    {
+    if (openedKind == NodeKind::Excluded) {
         CloseHandle(handle);
         return WorkspaceNode(NodeKind::Excluded);
     }

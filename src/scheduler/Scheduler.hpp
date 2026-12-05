@@ -22,7 +22,10 @@ public:
     FileJobs(const FileJobs&) = delete;
     FileJobs& operator=(const FileJobs&) = delete;
 
-    const std::atomic_bool& stopSignal() const { return cancelled; }
+    const std::atomic_bool& stopSignal() const
+    {
+        return cancelled;
+    }
 
 private:
     friend class Scheduler;

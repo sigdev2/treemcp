@@ -34,8 +34,7 @@ public:
         std::function<void(const QJsonValue&)> beforeCompletionPost = {});
     ~Session() override;
     void shutdown();
-    std::optional<QJsonObject> handle(
-        QByteArrayView frame, std::chrono::steady_clock::time_point inputArrived = {});
+    std::optional<QJsonObject> handle(QByteArrayView frame, std::chrono::steady_clock::time_point inputArrived = {});
 
 private:
     enum class Phase {

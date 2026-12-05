@@ -70,7 +70,10 @@ public:
 #endif
     }
 
-    bool joinable() const { return thread.joinable(); }
+    bool joinable() const
+    {
+        return thread.joinable();
+    }
 
     void join()
     {
@@ -135,7 +138,8 @@ qsizetype writeChunk(QByteArrayView bytes, const IoThread& writer)
 
 class Output {
 public:
-    explicit Output(const std::function<void()>& onFailure, const Hooks& testHooks) : hooks(testHooks)
+    explicit Output(const std::function<void()>& onFailure, const Hooks& testHooks) :
+            hooks(testHooks)
     {
         writer.start([this, onFailure] {
             std::unique_lock lock(mutex);
@@ -248,9 +252,8 @@ private:
 
 } // namespace
 
-int run(
-    QCoreApplication& application, const Workspace& workspace, int workers, int maxBatchQueries, const Hooks& hooks) try
-{
+int run(QCoreApplication& application, const Workspace& workspace, int workers, int maxBatchQueries, const Hooks& hooks)
+try {
 #ifndef Q_OS_WIN
     std::signal(SIGPIPE, SIG_IGN);
     struct sigaction action {};
@@ -281,10 +284,12 @@ int run(
             fail();
         }
     });
-    Output output([&] {
-        writerFailed.store(true);
-        dispatcher->wakeUp();
-    }, hooks);
+    Output output(
+        [&] {
+            writerFailed.store(true);
+            dispatcher->wakeUp();
+        },
+        hooks);
     const auto publish = [&](QByteArray line) {
         if (!reader.stopped.load() && !output.publish(std::move(line))) {
             fail();

@@ -33,7 +33,8 @@ bool exactLookup([[maybe_unused]] int directory, [[maybe_unused]] const QByteArr
 #ifdef Q_OS_LINUX
     struct statfs fs {};
     if (fstatfs(directory, &fs) != 0 ||
-        (fs.f_type != EXT4_SUPER_MAGIC && fs.f_type != TMPFS_MAGIC && fs.f_type != F2FS_SUPER_MAGIC)) {
+        (fs.f_type != EXT4_SUPER_MAGIC && fs.f_type != TMPFS_MAGIC && fs.f_type != F2FS_SUPER_MAGIC))
+    {
         return false;
     }
     const int fd = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);

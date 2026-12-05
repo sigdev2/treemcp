@@ -25,8 +25,12 @@ struct Hooks {
 };
 
 /** @brief Run the main event loop until stdin closes or a transport operation fails. */
-int run(QCoreApplication& application, const Workspace& workspace, int workers, int maxBatchQueries,
-        const Hooks& hooks = {});
+int run(
+    QCoreApplication& application,
+    const Workspace& workspace,
+    int workers,
+    int maxBatchQueries,
+    const Hooks& hooks = {});
 
 } // namespace treemcp::StdioServer
 

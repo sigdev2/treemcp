@@ -139,8 +139,7 @@ struct Batch {
                 return !candidate.best.empty();
             });
         }
-        if (overflow && (overflow < &item ||
-                         (overflow == &item && !MatchOrder {}(match, *item.best.rbegin())))) {
+        if (overflow && (overflow < &item || (overflow == &item && !MatchOrder {}(match, *item.best.rbegin())))) {
             item.truncated = true;
             return;
         }

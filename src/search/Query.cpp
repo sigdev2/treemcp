@@ -199,8 +199,9 @@ QueryCompilation CompiledQuery::compile(const TSLanguage* language, const QStrin
         return QueryStatus::Interrupted;
     }
     SearchProfile::Timer nativeTime(SearchProfile::Phase::CompileNative);
-    Query native(ts_query_new(language, bytes.constData(), static_cast<uint32_t>(bytes.size()), &offset, &error),
-                 ts_query_delete);
+    Query native(
+        ts_query_new(language, bytes.constData(), static_cast<uint32_t>(bytes.size()), &offset, &error),
+        ts_query_delete);
     nativeTime.finish();
     if (stop.requested()) {
         return QueryStatus::Interrupted;

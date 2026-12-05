@@ -25,7 +25,10 @@ struct QueryDiagnostic {
     QString message;
 };
 
-enum class QueryStatus { Compiled, Interrupted };
+enum class QueryStatus {
+    Compiled,
+    Interrupted
+};
 using QueryCompilation = std::variant<QueryStatus, QueryDiagnostic>;
 
 struct Predicate {

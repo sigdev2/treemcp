@@ -256,6 +256,18 @@ jobs:
         with:
           name: package-${{ matrix.preset }}
           path: packages
+      - name: Start Docker and wait for the Windows engine
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          Start-Service -Name docker -ErrorAction Stop
+          for ($attempt = 1; $attempt -le 12; $attempt++) {
+            docker info --format '{{.OSType}}'
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Start-Sleep -Seconds 5
+          }
+          throw 'Docker did not become ready for the Windows package check'
       - name: Run installed tools and skill example in a runtime-only container
         shell: bash
         env:

@@ -13,10 +13,12 @@ namespace treemcp::SearchProfile {
 namespace {
 
 thread_local Request* current = nullptr;
-constexpr std::array NAMES { "scan",    "list",  "listVisitor", "ignoreRead", "filter",      "open",  "queue",
-                             "read",    "parse", "query",       "collect",    "collectLock", "merge", "serialize",
-                             "compile", "busy",  "selected",    "committed",  "resultWait",
-                             "compileNative", "compilePostprocess", "batchCopy", "batchInsert", "batchEvict" };
+constexpr std::array NAMES {
+    "scan",      "list",        "listVisitor", "ignoreRead", "filter",      "open",          "queue",
+    "read",      "parse",       "query",       "collect",    "collectLock", "merge",         "serialize",
+    "compile",   "busy",        "selected",    "committed",  "resultWait",  "compileNative", "compilePostprocess",
+    "batchCopy", "batchInsert", "batchEvict"
+};
 static_assert(NAMES.size() == static_cast<size_t>(Phase::Count));
 
 QString directory()
@@ -56,8 +58,8 @@ Request::Request(const QJsonValue& requestId, const QString& name) :
     }
 }
 
-Request::~Request() try
-{
+Request::~Request()
+try {
     if (current != this) {
         return;
     }
@@ -116,17 +118,19 @@ std::function<void()> fileJob(std::function<void()> job)
     };
 }
 
-void event(const QJsonValue& id, const char* type, Clock::time_point time) noexcept try
-{
+void event(const QJsonValue& id, const char* type, Clock::time_point time) noexcept
+try {
     record(
         { { "id", id }, { "event", QString::fromLatin1(type) }, { "timeNs", nanoseconds(time.time_since_epoch()) } });
-}
-catch (const std::bad_alloc&) {
+} catch (const std::bad_alloc&) {
 }
 
 void wireSerialized(const QJsonValue& id, Clock::duration duration, qsizetype bytes, bool preparedInWorker)
 {
-    record({ { "id", id }, { "event", "wireSerialize" }, { "ns", nanoseconds(duration) }, { "bytes", bytes },
+    record({ { "id", id },
+             { "event", "wireSerialize" },
+             { "ns", nanoseconds(duration) },
+             { "bytes", bytes },
              { "timeNs", nanoseconds(Clock::now().time_since_epoch()) },
              { "preparedInWorker", preparedInWorker } });
 }
@@ -134,7 +138,8 @@ void wireSerialized(const QJsonValue& id, Clock::duration duration, qsizetype by
 void bufferBytes(const char* type, qsizetype bytes) noexcept
 {
     try {
-        record({ { "event", QString::fromLatin1(type) }, { "bytes", bytes },
+        record({ { "event", QString::fromLatin1(type) },
+                 { "bytes", bytes },
                  { "timeNs", nanoseconds(Clock::now().time_since_epoch()) } });
     } catch (const std::bad_alloc&) {
     }
