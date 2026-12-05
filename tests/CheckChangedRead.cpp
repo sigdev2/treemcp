@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <cstdio>
+#include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 #include <unistd.h>
@@ -37,7 +38,8 @@ extern "C" ssize_t __wrap_read(int fd, void* buffer, size_t size)
 
 int main()
 {
-    QTemporaryDir directory;
+    const QDir temp(qEnvironmentVariable("TREEMCP_CASE_INSENSITIVE_TEST_DIR", QDir::tempPath()));
+    QTemporaryDir directory(temp.filePath(QStringLiteral("changed-read-XXXXXX")));
     QFile file(directory.filePath("source.py"));
     if (!directory.isValid() || !file.open(QIODevice::WriteOnly) || file.write("a") != 1 || !file.flush()) {
         return 1;
@@ -86,6 +88,20 @@ int main()
         return 1;
     }
     writer = -1;
+    const auto opened = root.child(name);
+    bool renamed = false;
+    const auto changedCase = treemcp::readText(root, name, opened, 1024, [&] {
+        if (!renamed) {
+            // Change the size after the first stamp and leave only the alternate spelling.
+            renamed = file.write("x") == 1 && file.flush() && file.rename(directory.filePath("parked")) &&
+                file.rename(directory.filePath("Source.py"));
+        }
+        return !renamed;
+    });
+    const auto* retryError = std::get_if<QString>(&changedCase);
+    if (!renamed || !retryError || *retryError != "Workspace file changed during read") {
+        return 1;
+    }
     std::puts("POSIX stable read, append and retry, repeated change, EINTR, I/O error and interruption exercised");
     return 0;
 }

@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -129,16 +130,22 @@ struct Batch {
     }
 
     // Called under mutex. The global prefix always gives earlier items first claim on the budget.
-    void collect(Item& item, SearchMatch match)
+    Item* overflowItem(Item& item)
     {
-        Item* overflow = nullptr;
         if (item.best.size() == static_cast<size_t>(item.limit)) {
-            overflow = &item;
-        } else if (retained == static_cast<size_t>(maxMatches)) {
-            overflow = &*std::find_if(items.rbegin(), items.rend(), [](const Item& candidate) {
+            return &item;
+        }
+        if (retained == static_cast<size_t>(maxMatches)) {
+            return &*std::find_if(items.rbegin(), items.rend(), [](const Item& candidate) {
                 return !candidate.best.empty();
             });
         }
+        return nullptr;
+    }
+
+    void collect(Item& item, SearchMatch match)
+    {
+        Item* overflow = overflowItem(item);
         if (overflow && (overflow < &item || (overflow == &item && !MatchOrder {}(match, *item.best.rbegin())))) {
             item.truncated = true;
             return;
@@ -199,6 +206,9 @@ struct Batch {
                 }
                 const TSNode root = ts_tree_root_node(tree.get());
                 bool incomplete = false;
+                bool skipped = false;
+                using Prefix = std::tuple<Item*, QByteArray, std::pair<uint32_t, uint32_t>, uint16_t>;
+                std::optional<Prefix> cutoff;
                 qsizetype bufferedBytes = 0;
                 const auto flush = [&] {
                     for (auto& entry : buffered) {
@@ -213,6 +223,18 @@ struct Batch {
                     item->compiled,
                     [&](const TSQueryMatch& match, bool) {
                         const SearchProfile::Timer collectTime(SearchProfile::Phase::Collect);
+                        if (cutoff) {
+                            std::pair<uint32_t, uint32_t> range {};
+                            if (match.capture_count) {
+                                const auto node = match.captures[0].node;
+                                range = { ts_node_start_byte(node), ts_node_end_byte(node) };
+                            }
+                            // Equal prefixes still need the full ordered-capture comparison.
+                            if (std::tie(item, pathBytes, range, match.pattern_index) > *cutoff) {
+                                skipped = true;
+                                return true;
+                            }
+                        }
                         SearchProfile::count(SearchProfile::Phase::BatchCopy);
                         auto entry = copyMatch(match, item->compiled.query.get(), source, path, pathBytes);
                         const auto bytes = bufferMatches == 1 ? 0 : matchBytes(entry);
@@ -226,11 +248,17 @@ struct Batch {
                             flush();
                             if (direct) {
                                 collect(*item, std::move(entry));
-                                return true;
+                            }
+                            // Other workers can only tighten a full item's or batch's boundary.
+                            if (Item* overflow = overflowItem(*item)) {
+                                const auto& last = *overflow->best.rbegin();
+                                cutoff.emplace(overflow, last.pathBytes, firstRange(last), last.pattern);
                             }
                         }
-                        buffered.push_back(std::move(entry));
-                        bufferedBytes += bytes;
+                        if (!direct) {
+                            buffered.push_back(std::move(entry));
+                            bufferedBytes += bytes;
+                        }
                         return true;
                     },
                     incomplete,
@@ -243,6 +271,7 @@ struct Batch {
                     flush();
                 }
                 ++executions;
+                item->truncated |= skipped;
                 item->syntaxErrors |= ts_node_has_error(root);
                 item->incomplete |= incomplete || !error.isEmpty();
                 if (!error.isEmpty()) {

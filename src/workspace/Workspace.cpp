@@ -37,7 +37,7 @@ std::optional<SourceRead> readOnce(const WorkspaceNode& file, qsizetype limit, c
     }
     const bool binary = std::any_of(bytes.cbegin(), bytes.cend(), [](char ch) {
         const auto byte = static_cast<unsigned char>(ch);
-        return byte < 32 && ch != '\t' && ch != '\n' && ch != '\r' && ch != '\f';
+        return byte < 32 && (byte < '\t' || byte > '\r');
     });
     if (binary || !bytes.isValidUtf8()) {
         return BinaryFile {};
@@ -57,7 +57,7 @@ SourceRead readText(
     if (auto result = readOnce(opened, limit, stop)) {
         return *result;
     }
-    const auto replacement = parent.child(name);
+    const auto replacement = parent.exactChild(name, stop);
     if (replacement.kind() == NodeKind::File) {
         if (auto result = readOnce(replacement, limit, stop)) {
             return *result;

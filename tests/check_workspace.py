@@ -376,7 +376,13 @@ def check_explicit_access(call, root):
 def check_selector_spelling(executable, root):
     write(root, "Folder/Upper.PY", "wrong_extension\n")
     write(root, "Folder/match.py", "visible\n")
+    write(root, "Folder/.Ignore", "*.py\n")
+    write(root, "Folder/.GITIGNORE", "*.py\n")
     with session(executable, root) as call:
+        assert captures(call(path="Folder/match.py")) == [("Folder/match.py", "visible")]
+        for path in ("Folder/Match.py", "folder/match.py"):
+            assert call(path=path).get("isError"), path
+            assert call("syntax_tree", path=path).get("isError"), path
         query = dict(id="names", language="python", query="(identifier) @name")
         for paths, missing, expected in (
             (["Folder/upper.py"], "Folder/upper.py", []),
@@ -466,6 +472,14 @@ def main():
             check_filters(call, root, outside)
             check_explicit_access(call, root)
             check_unicode_names(call, root)
+            source = "int\vvalue = 1;\n"
+            write(root, "spaces.cpp", source)
+            for selector in (dict(source=source), dict(path="spaces.cpp"), dict(paths=["spaces.cpp"])):
+                result = call(language="cpp", **selector)
+                assert not result["incomplete"] and not result["hasSyntaxErrors"], result
+                match, = result["matches"]
+                capture, = match["captures"]
+                assert (capture["text"], capture["range"]["startByte"]) == ("value", 4), match
             check_directory_swap(call, root, outside)
             if os.name != "nt":
                 root.rename(root.parent / "pinned")

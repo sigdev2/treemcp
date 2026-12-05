@@ -105,7 +105,9 @@ def check_serialization(executable):
             assert finished["phases"]["serialize"]["calls"] == expected_calls, finished
             assert wire["bytes"] == sizes[ident] and wire["ns"] >= 0 and wire["preparedInWorker"], wire
         phases, = [r["phases"] for r in events if r.get("id") == dense_id and r["event"] == "finished"]
-        assert [phases[name]["calls"] for name in ("batchCopy", "batchInsert", "batchEvict")] == [2000, 1, 0]
+        # After the first buffer flush, later byte ranges cannot displace the first hit.
+        assert 1 <= phases["batchCopy"]["calls"] <= 65, phases
+        assert [phases[name]["calls"] for name in ("batchInsert", "batchEvict")] == [1, 0]
         assert phases["compileNative"]["calls"] == phases["compilePostprocess"]["calls"] == 1
         for event in ("readyBytes", "outputQueuedBytes"):
             observed = [r["bytes"] for r in events if r["event"] == event]

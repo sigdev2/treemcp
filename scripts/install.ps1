@@ -42,6 +42,27 @@ function Get-TreeMcpJunction([string]$Path, [string]$Root) {
     throw "Existing $Path belongs to another installation."
 }
 
+function Test-TreeMcpPayload([string]$Expected, [string]$Installed) {
+    $actual = Get-Item -Force -LiteralPath $Installed -ErrorAction SilentlyContinue
+    if ($null -eq $actual -or !$actual.PSIsContainer -or
+        ($actual.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    $entries = @(Get-ChildItem -Force -LiteralPath $Expected)
+    if ($entries.Count -ne @(Get-ChildItem -Force -LiteralPath $Installed).Count) { return $false }
+    foreach ($entry in $entries) {
+        $path = Join-Path $Installed $entry.Name
+        if ($entry.PSIsContainer) {
+            if (!(Test-TreeMcpPayload $entry.FullName $path)) { return $false }
+        } else {
+            $file = Get-Item -Force -LiteralPath $path -ErrorAction SilentlyContinue
+            if ($null -eq $file -or $file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $entry.Length -ne $file.Length -or
+                (Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256).Hash -ne
+                (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash) { return $false }
+        }
+    }
+    return $true
+}
+
 function Install-TreeMcp {
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if ($arch -ne 'AMD64' -or $env:OS -ne 'Windows_NT') { throw 'The TreeMCP Windows release requires x64 Windows.' }
@@ -75,26 +96,25 @@ function Install-TreeMcp {
         $package = $groups[2].Value
         $version = $groups[3].Value
         $target = Join-Path $root $package
-        $marker = '.archive-sha256'
+        $archive = Join-Path $stage "$package.zip"
+        Invoke-WebRequest -UseBasicParsing "$releases/download/v$version/$package.zip" -OutFile $archive
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $digest) {
+            throw 'TreeMCP download failed SHA-256 verification.'
+        }
+        # The .NET extractor also preserves the package's dot-prefixed directories.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($archive, $stage)
+        $unpacked = Join-Path $stage $package
+        [IO.File]::WriteAllText((Join-Path $unpacked '.archive-sha256'), $digest)
         if ([IO.Directory]::Exists($target)) {
-            if ((Get-Content -LiteralPath (Join-Path $target $marker) -Raw).Trim() -ne $digest) {
+            if (!(Test-TreeMcpPayload $unpacked $target)) {
                 throw "Unexpected contents at $target. Move that directory before retrying."
             }
             & (Join-Path $target 'bin\treemcp.exe') --self-check
             if ($LASTEXITCODE -ne 0) { throw 'Installed TreeMCP failed its self-check.' }
         } else {
-            $archive = Join-Path $stage "$package.zip"
-            Invoke-WebRequest -UseBasicParsing "$releases/download/v$version/$package.zip" -OutFile $archive
-            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $digest) {
-                throw 'TreeMCP download failed SHA-256 verification.'
-            }
-            # The .NET extractor also preserves the package's dot-prefixed directories.
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            [IO.Compression.ZipFile]::ExtractToDirectory($archive, $stage)
-            $unpacked = Join-Path $stage $package
             & (Join-Path $unpacked 'bin\treemcp.exe') --self-check
             if ($LASTEXITCODE -ne 0) { throw 'Downloaded TreeMCP failed its self-check.' }
-            [IO.File]::WriteAllText((Join-Path $unpacked $marker), $digest)
             [IO.Directory]::Move($unpacked, $target)
         }
 

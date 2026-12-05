@@ -179,8 +179,13 @@ def check_tree(call, root):
 
 
 def check_query_diagnostics(call):
+    child = " (expression_statement (assignment left: (identifier)))"
+    wide = "(module" + child * 124
+    assert call("query_validate", query=wide + ")")["valid"]
+    wider = wide + child + ")"
     escaped = r'((identifier) @x (#eq? @x "a\"b") '
     cases = [("(identifier", 11, "Invalid query syntax"),
+             (wider, wider.rindex("(identifier)"), "Query nesting and field prefix limit exceeded"),
              ("(identifier (identifier))", 12, "Invalid pattern structure"),
              ('((identifier) @x (#eq? @unset "v"))', 24, "Unknown capture"),
              ("; comment only", 0, "Expected a query pattern"),

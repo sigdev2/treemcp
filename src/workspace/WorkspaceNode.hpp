@@ -39,6 +39,8 @@ public:
     using ChildFilter = std::function<bool(NodeKind)>;
     WorkspaceNode child(const QString& component) const;
     WorkspaceNode child(const QString& component, const ChildFilter& accept) const;
+    // For rule files and changed-read retries, the caller has no current directory entry.
+    WorkspaceNode exactChild(const QString& component, const std::function<bool()>& stop) const;
     // Entry kinds are hints for filtering. Always validate opened handles before use.
     using EntryVisitor = std::function<bool(const QString& name, NodeKind kind)>;
     bool list(const EntryVisitor& visit) const;
@@ -73,6 +75,7 @@ private:
 bool validComponent(const QString& component);
 bool validSelector(const QString& path);
 inline constexpr qsizetype MAX_PATH_BYTES = 4096;
+inline constexpr int MAX_DIRECTORY_ENTRIES = 100000;
 
 } // namespace treemcp
 

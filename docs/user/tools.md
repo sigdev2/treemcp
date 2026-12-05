@@ -70,9 +70,10 @@ then `.ignore`, from the root down, including for tracked files. The last
 matching rule wins. A leading `!` can restore a file while its parent remains
 searchable. Patterns use Git syntax and match UTF-8 bytes case-sensitively.
 An unreadable or invalid ignore file skips its subtree and gives a diagnostic.
-Hidden entries, links, reparse points, special files and binary files are skipped.
+Hidden entries, symbolic links, reparse points, special files and binary files
+are skipped. Regular files with hard links remain eligible.
 During enumeration, an entry observed as an excluded type can be skipped even
-if it is replaced concurrently.
+if it is replaced concurrently. [Workspace boundary](../development/security.md)
 
 ## Read a search result
 
@@ -82,6 +83,10 @@ matches in file discovery order, which can vary by filesystem. Each file's
 matches follow query cursor order. When a scoped single search reaches its match
 or byte limit, its flags reflect the scan through the first match that does not
 fit, including the cursor state at that point.
+
+A pattern without captures returns one entry per match with an empty
+`captures` array. Add a named capture such as `(decorator) @decorator` to
+get the source range and text for navigation.
 
 | Field | How to use it |
 | --- | --- |
@@ -110,7 +115,8 @@ one pass. Give each item a unique ID.
 ```
 
 Items return in input order. Earlier items get first use of shared match and
-response budgets. Each item sorts its matches by UTF-8 path, first capture
+response budgets. Put higher-priority items first or rerun a truncated item
+separately. Each item sorts its matches by UTF-8 path, first capture
 range, pattern index and ordered captures across the files actually searched.
 An invalid grammar or query gives that item an error. Other items can succeed.
 A malformed request or a byte budget too small for the required metadata
@@ -137,7 +143,7 @@ file/grammar parses and `queryExecutions` counts item/file searches.
 | Workspace input | 8 MiB per file, 64 path components, 4,096 UTF-8 bytes per selector. Up to 64 selectors and 64 patterns per filter list, 512 UTF-8 bytes per pattern. |
 | Workspace scan | 10,000 candidate files, 100,000 directory entries, up to 16 diagnostics |
 | Ignore rules | 64 KiB per file, 512 UTF-8 bytes per pattern, 256 active rules including ancestors |
-| Inline source and query | 512 KiB source, 65,536 UTF-8 bytes per query, at least one pattern. Maximum nesting 128 including field prefixes. |
+| Inline source and query | 512 KiB source, 65,536 UTF-8 bytes per query, at least one pattern. The current bracket depth plus the number of field prefixes accumulated in the outer pattern must stay at or below 128. Split wide patterns if they reach this limit. |
 | Tree output | `maxDepth` defaults to 8 (0–64), `maxNodes` to 256 (1–2,048) |
 | Single search | `maxMatches` defaults to 100 (1–1,000). Up to 64 captures per match and 1,024 UTF-8 bytes of text per capture. |
 | Complex queries | Three capture bindings per query step, 256 in-progress matches. A query with a repeated capture accepts trees of up to 21,845 nodes. |

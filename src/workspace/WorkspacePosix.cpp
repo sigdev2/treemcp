@@ -81,6 +81,26 @@ WorkspaceNode WorkspaceNode::child(const QString& component) const
     return child(component, {});
 }
 
+WorkspaceNode WorkspaceNode::exactChild(const QString& component, const std::function<bool()>& stop) const
+{
+    auto direct = child(component, [](NodeKind) { return true; });
+    if (direct.kind() != NodeKind::Unknown) {
+        return direct;
+    }
+    int entries = 0;
+    bool found = false;
+    bool interrupted = false;
+    const bool listed = list([&](const QString& name, NodeKind) {
+        interrupted = ++entries > MAX_DIRECTORY_ENTRIES || (stop && stop());
+        found = name == component;
+        return !found && !interrupted;
+    });
+    if (!listed || interrupted) {
+        return WorkspaceNode(NodeKind::Error);
+    }
+    return found ? child(component) : WorkspaceNode(NodeKind::Missing);
+}
+
 WorkspaceNode WorkspaceNode::child(const QString& component, const ChildFilter& accept) const
 {
     if (nodeKind != NodeKind::Directory || !validComponent(component)) {

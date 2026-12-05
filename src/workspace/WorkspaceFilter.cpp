@@ -88,7 +88,7 @@ QString IgnoreRules::readFile(
     qsizetype baseOffset,
     const std::function<bool()>& stop)
 {
-    const auto file = directory.child(name);
+    const auto file = directory.exactChild(name, stop);
     if (file.kind() == NodeKind::Missing) {
         return {};
     }

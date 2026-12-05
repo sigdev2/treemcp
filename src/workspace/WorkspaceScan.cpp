@@ -95,15 +95,6 @@ private:
             report(directoryPath, error, ScanFailure::Scope);
             return;
         }
-        if (scope.singleFile) {
-            const auto& [name, child] = *selection.children.begin();
-            if (!name.startsWith('.')) {
-                auto parts = prefix;
-                parts.append(name);
-                process(directory, parts, child, rules, std::nullopt);
-            }
-            return;
-        }
         if (!selection.all && selection.children.size() == 1) {
             if (options.stop && options.stop()) {
                 stopped = true;
@@ -125,7 +116,7 @@ private:
                 stopped = true;
                 return false;
             }
-            if (++entries > 100000) {
+            if (++entries > MAX_DIRECTORY_ENTRIES) {
                 report(directoryPath, QStringLiteral("Directory entry limit exceeded"), ScanFailure::Scope);
                 stopped = true;
                 return false;

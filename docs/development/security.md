@@ -14,6 +14,12 @@ delete sharing during inspection. On both platforms the reader compares the
 opened file's identity, size, modification and change times before and after
 the bounded read and retries a detected change at most once.
 
+The boundary applies to names resolved through the workspace handle. A regular
+file can also have a hard link outside the workspace. POSIX traversal can
+cross mount points, and an open directory handle continues to refer to that
+directory if it moves. For untrusted workspace contents, restrict the server
+account's read permissions and expose only the intended data through OS isolation.
+
 The production executable must not invoke shells, git, compilers or other tools;
 open outbound sockets; or write caches, indexes, logs, temporary files or state.
 Diagnostics go to stderr. Build helpers may invoke build tools and write artifacts;

@@ -17,7 +17,7 @@ Use a shallow `syntax_tree` on a representative snippet or file when node names 
 
 Use `structural_search` for one query, with `path` for one file or `paths` for a filtered scope. For several queries over the same files, send one `batch_search` with shared `paths`, an explicit language and a meaningful unique ID for each item. Use workspace-relative paths and a small match budget.
 
-Report paths and captures as syntax evidence. Rows and UTF-8 byte columns start at zero. For example, a capture with `startRow: 1` is on editor line 2.
+Report paths and captures as syntax evidence. Use an explicit capture when the answer needs a location. A match with an empty `captures` array has no source range. Rows and UTF-8 byte columns start at zero. For example, a capture with `startRow: 1` is on editor line 2.
 
 Check each batch item's `error`, `truncated`, `incomplete` and `hasSyntaxErrors`, plus the request diagnostics and deadline. A result limit can omit further hits. An incomplete scan can leave files unexamined. Qualify absence accordingly. Handle query errors, rejected paths and partial results in the current mode. When a path is rejected, report the supplied path and its error, then stop that search. Searching a different path requires a new request.
 

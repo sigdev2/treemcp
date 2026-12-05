@@ -133,6 +133,12 @@ WorkspaceNode WorkspaceNode::child(const QString& component) const
     return child(component, {});
 }
 
+WorkspaceNode WorkspaceNode::exactChild(const QString& component, const std::function<bool()>&) const
+{
+    // child validates the normalized handle name on Windows.
+    return child(component);
+}
+
 WorkspaceNode WorkspaceNode::child(const QString& component, const ChildFilter& accept) const
 {
     if (nodeKind != NodeKind::Directory || !validComponent(component)) {

@@ -12,7 +12,7 @@ COMMON = {
     "workspace.ignore-pattern", "workspace.ignore", "workspace.stdio",
     "batch.correctness", "batch.corpus", "scheduler.publication", "benchmark.mixed",
     "workspace.changed-read", "workspace.read-only", "workspace.entry-replacement", "benchmark.thresholds",
-    "scheduler.thread-start", "scheduler.stdio-gates", "search.query-compile",
+    "scheduler.thread-start", "scheduler.stdio-gates", "search.query-compile", "installer.local-release",
 }
 LINUX = {"batch.shared-work", "search.parallel-order", "workspace.traversal-limits"}
 TSAN = {"scheduler.workers", "scheduler.publication", "scheduler.stdio", "protocol.stdio",

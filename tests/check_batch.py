@@ -226,6 +226,18 @@ def check_item_limits(executable, root):
 
 
 def check_retention(executable, root):
+    # The definition's match can finish after the body fills the buffer. Its
+    # first range ties the function name's identifier, but its pattern sorts first.
+    write(root, "late.py", "def winner():\n" + "    x = y\n" * 100 + "    return x\n")
+    late = query("late", "(function_definition name: (identifier) @fn body: (block (return_statement)))\n"
+                         "(identifier) @name")
+    with session(executable, root) as call:
+        result = batch(call, [late], paths=["late.py"], maxTotalMatches=1)
+        item, = result["items"]
+        hit, = item["matches"]
+        assert item["truncated"] and not item["incomplete"] and hit["patternIndex"] == 0, item
+        assert [(c["name"], c["text"]) for c in hit["captures"]] == [("fn", "winner")]
+
     numbers = "[" + ",".join(map(str, range(65))) + "]\n"
     for name in ("z", "a", "\u00e9"):
         write(root, f"retention/{name}.py", "f(a,b,c,d)\n'" + "x" * 1400 + "'\n" + numbers)

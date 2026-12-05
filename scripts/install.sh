@@ -8,7 +8,9 @@ install_treemcp() {
         return 1
     fi
 
-    local root="${XDG_DATA_HOME:-$HOME/.local/share}/treemcp"
+    local data_home=${XDG_DATA_HOME:-}
+    [[ $data_home == /* ]] || data_home="$HOME/.local/share"
+    local root="$data_home/treemcp"
     local bin="$HOME/.local/bin" releases=https://github.com/sigdev2/treemcp/releases
     local line pattern digest='' package version target
     mkdir -p -- "$root" "$bin"
@@ -40,21 +42,22 @@ install_treemcp() {
     if [[ -z $digest ]]; then echo 'Linux archive missing from release manifest.' >&2; return 1; fi
 
     target="$root/$package"
-    if [[ -d $target ]]; then
-        if [[ ! -f $target/.archive-sha256 || $(< "$target/.archive-sha256") != "$digest" ]]; then
+    curl -fsSL --retry 3 "$releases/download/v$version/$package.tar.gz" -o "$stage/archive"
+    if ! (cd "$stage" && printf '%s  archive\n' "$digest" | sha256sum --check --status); then
+        echo 'TreeMCP download failed SHA-256 verification.' >&2
+        return 1
+    fi
+    tar -xzf "$stage/archive" -C "$stage"
+    printf '%s\n' "$digest" > "$stage/$package/.archive-sha256"
+    if [[ -e $target || -L $target ]]; then
+        if [[ -L $target || ! -d $target ]] ||
+            ! diff --brief --recursive --no-dereference -- "$stage/$package" "$target"; then
             echo "Unexpected contents at $target. Move that directory before retrying." >&2
             return 1
         fi
         "$target/bin/treemcp" --self-check
     else
-        curl -fsSL --retry 3 "$releases/download/v$version/$package.tar.gz" -o "$stage/archive"
-        if ! (cd "$stage" && printf '%s  archive\n' "$digest" | sha256sum --check --status); then
-            echo 'TreeMCP download failed SHA-256 verification.' >&2
-            return 1
-        fi
-        tar -xzf "$stage/archive" -C "$stage"
         "$stage/$package/bin/treemcp" --self-check
-        printf '%s\n' "$digest" > "$stage/$package/.archive-sha256"
         mv -T -- "$stage/$package" "$target"
     fi
 

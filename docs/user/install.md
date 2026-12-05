@@ -23,7 +23,7 @@ Use the stable executable path in your MCP client. Expand it to an absolute path
 | Platform | Executable | Release directories |
 | --- | --- | --- |
 | Windows x64 | `%LOCALAPPDATA%\Programs\TreeMCP\bin\treemcp.exe` | `%LOCALAPPDATA%\Programs\TreeMCP\treemcp-<version>-win64` |
-| Linux x86-64 and WSL | `~/.local/bin/treemcp` | `${XDG_DATA_HOME:-$HOME/.local/share}/treemcp/treemcp-<version>-Linux` |
+| Linux x86-64 and WSL | `~/.local/bin/treemcp` | `~/.local/share/treemcp/treemcp-<version>-Linux` by default |
 
 Windows adds the executable directory to your user `PATH` and the current
 PowerShell session. The Linux command adds `~/.local/bin` to the current shell's
@@ -32,6 +32,13 @@ and the active Bash login profile for future terminals.
 
 Run the same command to update, then restart any running TreeMCP clients to
 use the new version. Earlier release directories are kept for running processes.
+When reusing a release directory, the installer compares its files with a
+freshly downloaded, checksum-verified archive before running the installed
+self-check. If they differ, stop clients using that release and move the
+affected directory aside. If the stable symlink (Linux) or `bin` junction
+(Windows) points there, remove the dangling link before rerunning the installer.
+On Linux, an absolute `XDG_DATA_HOME` replaces `~/.local/share`. An empty
+or relative value uses the default.
 You can remove older versions after restarting your clients. For a previous
 manual installation, point your MCP client at the stable path above. If a
 different command already occupies that path, move it before installing.
