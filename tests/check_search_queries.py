@@ -180,12 +180,15 @@ def check_tree(call, root):
 
 def check_query_diagnostics(call):
     child = " (expression_statement (assignment left: (identifier)))"
-    wide = "(module" + child * 124
-    assert call("query_validate", query=wide + ")")["valid"]
-    wider = wide + child + ")"
+    wide = "(module" + child * 130 + ")"
+    assert call("query_validate", query=wide) == dict(valid=True, patternCount=1)
+    # The outer assignment, its field prefixes and the identifier share one stack.
+    nested = "(assignment " + "left: " * 126
+    assert call("query_validate", query=nested + "(identifier))")["valid"]
+    prefix = "; π\n" + nested + "left: "
     escaped = r'((identifier) @x (#eq? @x "a\"b") '
     cases = [("(identifier", 11, "Invalid query syntax"),
-             (wider, wider.rindex("(identifier)"), "Query nesting and field prefix limit exceeded"),
+             (prefix + "(identifier))", len(prefix.encode()), "Query nesting and field prefix limit exceeded"),
              ("(identifier (identifier))", 12, "Invalid pattern structure"),
              ('((identifier) @x (#eq? @unset "v"))', 24, "Unknown capture"),
              ("; comment only", 0, "Expected a query pattern"),

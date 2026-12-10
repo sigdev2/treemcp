@@ -4,10 +4,44 @@
 #include <cstdio>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QTemporaryDir>
 #include <unistd.h>
 
 namespace {
+
+bool atomicSaveAfterSelection(const QString& directory)
+{
+    const treemcp::Workspace workspace { treemcp::WorkspaceNode::openRoot(directory), {} };
+    const QString name = QStringLiteral("queued.py");
+    const QString path = QDir(directory).filePath(name);
+    const auto save = [&](const QByteArray& bytes) {
+        QSaveFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+    };
+    // Exercise both a replaced file of equal size and a stale size over the byte limit.
+    for (const auto& previous : { QByteArray("old"), QByteArray(treemcp::MAX_FILE_BYTES + 1, 'x') }) {
+        if (!save(previous)) {
+            return false;
+        }
+        treemcp::SelectedFile queued { workspace.root, name, workspace.root->child(name) };
+        if (queued.node.kind() != treemcp::NodeKind::File || !save("new")) {
+            return false;
+        }
+        const auto result = std::move(queued).read({});
+        const auto* bytes = std::get_if<QByteArray>(&result);
+        if (!bytes || *bytes != "new") {
+            return false;
+        }
+    }
+    treemcp::SelectedFile removed { workspace.root, name, workspace.root->child(name) };
+    if (!QFile::remove(path)) {
+        return false;
+    }
+    const auto result = std::move(removed).read({});
+    const auto* error = std::get_if<QString>(&result);
+    return error && *error == "Workspace file changed during read";
+}
 
 int writer = -1;
 int attempts = 0;
@@ -88,6 +122,10 @@ int main()
         return 1;
     }
     writer = -1;
+    if (!atomicSaveAfterSelection(directory.path())) {
+        std::fputs("Queued file did not track atomic replacement or removal\n", stderr);
+        return 1;
+    }
     const auto opened = root.child(name);
     bool renamed = false;
     const auto changedCase = treemcp::readText(root, name, opened, 1024, [&] {

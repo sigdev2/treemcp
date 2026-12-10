@@ -62,6 +62,8 @@ public:
         return initialBytes;
     }
     std::optional<FileStamp> stamp() const;
+    // Observe the selected entry relative to its pinned parent at the end of a read.
+    std::optional<FileStamp> entryStamp(const WorkspaceNode& parent, const QString& name) const;
     qsizetype read(char* buffer, qsizetype size) const;
 
 private:

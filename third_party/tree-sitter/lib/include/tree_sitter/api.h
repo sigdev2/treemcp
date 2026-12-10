@@ -172,6 +172,7 @@ typedef enum TSQueryError {
   TSQueryErrorStructure,
   TSQueryErrorLanguage,
   TSQueryErrorCaptureLimit,
+  TSQueryErrorNestingLimit,
 } TSQueryError;
 
 typedef struct TSQueryCursorState {

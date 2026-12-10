@@ -232,12 +232,10 @@ bool WorkspaceNode::list(const EntryVisitor& visit) const
     }
 }
 
-std::optional<FileStamp> WorkspaceNode::stamp() const
+namespace {
+
+FileStamp fileStamp(const struct stat& info)
 {
-    struct stat info {};
-    if (fstat(static_cast<int>(native), &info) < 0 || !S_ISREG(info.st_mode)) {
-        return std::nullopt;
-    }
 #ifdef Q_OS_MACOS
     const auto modified = info.st_mtimespec;
     const auto changed = info.st_ctimespec;
@@ -247,6 +245,29 @@ std::optional<FileStamp> WorkspaceNode::stamp() const
 #endif
     return FileStamp { info.st_dev,    info.st_ino,      info.st_size,   modified.tv_sec,
                        changed.tv_sec, modified.tv_nsec, changed.tv_nsec };
+}
+
+} // namespace
+
+std::optional<FileStamp> WorkspaceNode::stamp() const
+{
+    struct stat info {};
+    if (fstat(static_cast<int>(native), &info) < 0 || !S_ISREG(info.st_mode)) {
+        return std::nullopt;
+    }
+    return fileStamp(info);
+}
+
+std::optional<FileStamp> WorkspaceNode::entryStamp(const WorkspaceNode& parent, const QString& name) const
+{
+    struct stat info {};
+    if (!validComponent(name) ||
+        fstatat(static_cast<int>(parent.native), name.toUtf8().constData(), &info, AT_SYMLINK_NOFOLLOW) < 0 ||
+        !S_ISREG(info.st_mode))
+    {
+        return std::nullopt;
+    }
+    return fileStamp(info);
 }
 
 qsizetype WorkspaceNode::read(char* buffer, qsizetype size) const

@@ -3,7 +3,6 @@
 
 #include <QByteArray>
 
-#include <algorithm>
 #include <span>
 
 namespace treemcp {
@@ -12,12 +11,9 @@ namespace {
 constexpr int STOP_CHECK_MASK = 63;
 
 // The C API supplies predicate steps without source offsets. Record operator positions
-// outside strings and comments while checking bounds for the recursive query compiler.
+// outside strings and comments.
 QueryCompilation inspectQuery(QStringView source, QList<qsizetype>& operators, const SearchStop& stop)
 {
-    constexpr int MAX_NESTING = 128;
-    int depth = 0;
-    int fieldPrefixes = 0;
     bool afterOpen = false;
     bool quoted = false;
     bool comment = false;
@@ -49,20 +45,6 @@ QueryCompilation inspectQuery(QStringView source, QList<qsizetype>& operators, c
             }
             afterOpen = ch == '(';
             quoted = ch == '"';
-            if (ch == '(' || ch == '[') {
-                ++depth;
-            } else if (ch == ')' || ch == ']') {
-                depth = std::max(0, depth - 1);
-                if (depth == 0) {
-                    fieldPrefixes = 0;
-                }
-            } else if (ch == ':') {
-                ++fieldPrefixes;
-            }
-            if (depth + fieldPrefixes > MAX_NESTING) {
-                return QueryDiagnostic { source.left(i).toUtf8().size(),
-                                         QStringLiteral("Query nesting and field prefix limit exceeded") };
-            }
         }
     }
     return QueryStatus::Compiled;
@@ -86,6 +68,8 @@ QString compileError(TSQueryError error)
         return QStringLiteral("Unknown capture");
     case TSQueryErrorCaptureLimit:
         return QStringLiteral("A query step supports at most three captures");
+    case TSQueryErrorNestingLimit:
+        return QStringLiteral("Query nesting and field prefix limit exceeded");
     case TSQueryErrorStructure:
         return QStringLiteral("Invalid pattern structure");
     case TSQueryErrorLanguage:

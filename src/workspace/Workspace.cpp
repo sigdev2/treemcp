@@ -6,13 +6,21 @@
 namespace treemcp {
 namespace {
 
-std::optional<SourceRead> readOnce(const WorkspaceNode& file, qsizetype limit, const std::function<bool()>& stop)
+std::optional<SourceRead> readOnce(
+    const WorkspaceNode& parent,
+    const QString& name,
+    const WorkspaceNode& file,
+    qsizetype limit,
+    const std::function<bool()>& stop)
 {
     const auto before = file.stamp();
     if (!before || before->size < 0) {
         return QStringLiteral("Cannot inspect workspace file");
     }
     if (before->size > limit) {
+        if (file.entryStamp(parent, name) != before) {
+            return std::nullopt;
+        }
         return QStringLiteral("Workspace file exceeds byte limit");
     }
     QByteArray bytes;
@@ -32,7 +40,7 @@ std::optional<SourceRead> readOnce(const WorkspaceNode& file, qsizetype limit, c
         }
         bytes.append(buffer.data(), count);
     }
-    if (file.stamp() != before || bytes.size() != before->size) {
+    if (file.entryStamp(parent, name) != before || bytes.size() != before->size) {
         return std::nullopt;
     }
     const bool binary = std::any_of(bytes.cbegin(), bytes.cend(), [](char ch) {
@@ -54,12 +62,12 @@ SourceRead readText(
     qsizetype limit,
     const std::function<bool()>& stop)
 {
-    if (auto result = readOnce(opened, limit, stop)) {
+    if (auto result = readOnce(parent, name, opened, limit, stop)) {
         return *result;
     }
     const auto replacement = parent.exactChild(name, stop);
     if (replacement.kind() == NodeKind::File) {
-        if (auto result = readOnce(replacement, limit, stop)) {
+        if (auto result = readOnce(parent, name, replacement, limit, stop)) {
             return *result;
         }
     }

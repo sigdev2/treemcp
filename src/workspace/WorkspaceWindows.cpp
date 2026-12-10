@@ -278,6 +278,12 @@ std::optional<FileStamp> WorkspaceNode::stamp() const
                        0 };
 }
 
+std::optional<FileStamp> WorkspaceNode::entryStamp(const WorkspaceNode&, const QString&) const
+{
+    // The selected handle denies delete sharing until the read completes.
+    return stamp();
+}
+
 qsizetype WorkspaceNode::read(char* buffer, qsizetype size) const
 {
     DWORD count = 0;

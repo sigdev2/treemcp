@@ -23,6 +23,7 @@
 #define MAX_STEP_CAPTURE_COUNT 3
 #define MAX_STATE_PREDECESSOR_COUNT 256
 #define MAX_ANALYSIS_STATE_DEPTH 8
+#define MAX_PATTERN_NESTING 128
 #define MAX_ANALYSIS_ITERATION_COUNT 256
 
 /*
@@ -2209,11 +2210,14 @@ static TSQueryError ts_query__parse_pattern(
   TSQuery *self,
   Stream *stream,
   uint32_t depth,
+  uint32_t nesting,
   bool is_immediate,
   CaptureQuantifiers *capture_quantifiers
 ) {
   if (stream->next == 0) return TSQueryErrorSyntax;
   if (stream->next == ')' || stream->next == ']') return PARENT_DONE;
+  // Field prefixes, groups and alternations recurse even at the same tree depth.
+  if (nesting > MAX_PATTERN_NESTING) return TSQueryErrorNestingLimit;
 
   const uint32_t starting_step_index = self->steps.size;
 
@@ -2242,6 +2246,7 @@ static TSQueryError ts_query__parse_pattern(
         self,
         stream,
         depth,
+        nesting + 1,
         is_immediate,
         &branch_capture_quantifiers
       );
@@ -2309,6 +2314,7 @@ static TSQueryError ts_query__parse_pattern(
           self,
           stream,
           depth,
+          nesting + 1,
           child_is_immediate,
           &child_capture_quantifiers
         );
@@ -2534,6 +2540,7 @@ static TSQueryError ts_query__parse_pattern(
           self,
           stream,
           depth + 1,
+          nesting + 1,
           child_is_immediate,
           &child_capture_quantifiers
         );
@@ -2648,6 +2655,7 @@ static TSQueryError ts_query__parse_pattern(
       self,
       stream,
       depth,
+      nesting + 1,
       is_immediate,
       &field_capture_quantifiers
     );
@@ -2847,7 +2855,7 @@ TSQuery *ts_query_new(
       .is_non_local = false,
     }));
     CaptureQuantifiers capture_quantifiers = capture_quantifiers_new();
-    *error_type = ts_query__parse_pattern(self, &stream, 0, false, &capture_quantifiers);
+    *error_type = ts_query__parse_pattern(self, &stream, 0, 1, false, &capture_quantifiers);
     array_push(&self->steps, query_step__new(0, PATTERN_DONE_MARKER, false));
 
     QueryPattern *pattern = array_back(&self->patterns);

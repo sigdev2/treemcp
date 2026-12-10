@@ -17,9 +17,11 @@ Windows opens a single component relative to the parent handle with
 `NtCreateFile` and `FILE_OPEN_REPARSE_POINT`. It checks disk type, attributes
 and the normalized final handle name. Child handles deny concurrent write and
 delete sharing during inspection. The file worker releases the source handle
-as soon as reading finishes and parses the in-memory snapshot. On both platforms the reader compares the
-opened file's identity, size, modification and change times before and after
-the bounded read and retries a detected change at most once.
+as soon as reading finishes and parses the in-memory snapshot. The reader checks
+the opened file's identity, size, modification and change times. At the end of
+a POSIX read it compares that stamp with the entry in the pinned parent directory,
+without following symlinks. On Windows the reader rechecks the protected handle.
+If the file changed or was replaced, the reader retries once using the exact name.
 
 The boundary applies to names resolved through the workspace handle. A regular
 file can also have a hard link outside the workspace. POSIX traversal can

@@ -90,6 +90,11 @@ bool checkBounds()
         rejected(R"({"jsonrpc":"2.0","id":7,"result":{},"error":{"code":1,"message":"error"}})", 7) &&
         rejected(R"({"jsonrpc":"2.0","id":7,"method":"ping","result":{}})", 7) &&
         std::holds_alternative<std::monostate>(
+               decode(R"({"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error"}})")) &&
+        rejected(
+            R"({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})",
+            QJsonValue::Undefined) &&
+        std::holds_alternative<std::monostate>(
                decode(R"({"jsonrpc":"2.0","id":7,"error":{"code":1,"message":"error"}})"));
 }
 

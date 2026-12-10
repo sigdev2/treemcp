@@ -57,6 +57,15 @@ int main()
                                          treemcp::WorkspaceNode::openRoot(directory.path())),
                                      name,
                                      std::move(node) };
+    QFile replacement(directory.filePath("replacement.py"));
+    if (!replacement.open(QIODevice::WriteOnly) || replacement.write("new") != 3) {
+        return 1;
+    }
+    replacement.close();
+    const auto replacementPath = replacement.fileName().toStdWString();
+    if (MoveFileExW(replacementPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        return 1;
+    }
     const auto snapshot = std::move(selected).read({});
     const auto* bytes = std::get_if<QByteArray>(&snapshot);
     ok &= bytes && *bytes == "abc";
@@ -65,12 +74,7 @@ int main()
         return 1;
     }
     CloseHandle(afterRead);
-    QFile replacement(directory.filePath("replacement.py"));
-    if (!replacement.open(QIODevice::WriteOnly) || replacement.write("new") != 3) {
-        return 1;
-    }
-    replacement.close();
-    ok &= MoveFileExW(replacement.fileName().toStdWString().c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+    ok &= MoveFileExW(replacementPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
     if (ok) {
         std::puts("Windows denied a concurrent data writer; stable, once-changed and twice-changed stamps verified");
     }
