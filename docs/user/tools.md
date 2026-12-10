@@ -5,13 +5,13 @@ arguments to `tools/call` and read `structuredContent`. From the terminal,
 pass the same arguments to `treemcp call TOOL --args -`. Each tool name below
 links to its JSON schema. MCP discovery advertises the active batch limit.
 
-| I want to… | Tool | Arguments |
-| --- | --- | --- |
-| See which languages and extensions I can search | [languages](../../schemas/languages.json) | None |
-| Check a query before searching | [query_validate](../../schemas/query_validate.json) | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset. |
-| Learn the node types in a snippet or file | [syntax_tree](../../schemas/syntax_tree.json) | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
-| Find one syntax pattern | [structural_search](../../schemas/structural_search.json) | `language`, `query`, and one of `source`, `path` or `paths` |
-| Find several patterns in the same files | [batch_search](../../schemas/batch_search.json) | `paths` and a list of queries, each with its own `id`, `language` and `query` |
+| I want to…                                      | Tool                                                      | Arguments                                                                                           |
+| ----------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| See which languages and extensions I can search | [languages](../../schemas/languages.json)                 | None                                                                                                |
+| Check a query before searching                  | [query_validate](../../schemas/query_validate.json)       | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset.                          |
+| Learn the node types in a snippet or file       | [syntax_tree](../../schemas/syntax_tree.json)             | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
+| Find one syntax pattern                         | [structural_search](../../schemas/structural_search.json) | `language`, `query`, and one of `source`, `path` or `paths`                                         |
+| Find several patterns in the same files         | [batch_search](../../schemas/batch_search.json)           | `paths` and a list of queries, each with its own `id`, `language` and `query`                       |
 
 ## Search a project
 
@@ -32,11 +32,11 @@ To keep only functions named `answer`, use
 `((function_definition name: (identifier) @name) (#eq? @name "answer"))`.
 Predicates on a pattern must all pass. Comparisons use the full capture text.
 
-| Predicate | Meaning |
-| --- | --- |
-| `#eq?`, `#not-eq?` with a literal | Every occurrence of the capture must equal or differ from the string, respectively. |
+| Predicate                            | Meaning                                                                                  |
+| ------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `#eq?`, `#not-eq?` with a literal    | Every occurrence of the capture must equal or differ from the string, respectively.      |
 | `#eq?`, `#not-eq?` with two captures | Compare occurrences pairwise in capture order. Both sequences must have the same length. |
-| `#any-of?` | Every occurrence must equal one of the supplied strings. Supply at least one. |
+| `#any-of?`                           | Every occurrence must equal one of the supplied strings. Supply at least one.            |
 
 Reference captures from the same pattern. An absent optional capture has zero
 occurrences. Use `query_validate` for syntax and predicate diagnostics.
@@ -57,13 +57,13 @@ name (including invalid UTF-8 on POSIX), it reports the parent directory once
 and marks the search incomplete. Other eligible entries are still searched.
 On Linux, reading workspace files requires the system procfs at `/proc/self/fd`.
 
-| Input | Files searched |
-| --- | --- |
-| `source` | Inline UTF-8 text in the supplied language. |
-| `path` | One regular file, using your explicit grammar regardless of extension. A rejected read is a tool error. |
-| `paths` | Files or directories, recursively. Overlapping paths count once. Extensions come from `languages` and are case-sensitive. `cpp` selects `.C`, `c` selects `.c`, and both select `.h`. Use `javascript` for `.jsx`, `typescript` for `.ts`, `.cts`, `.mts`, or `tsx` for `.tsx`. |
+| Input    | Files searched                                                                                                                                                                                                                                                                  |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source` | Inline UTF-8 text in the supplied language.                                                                                                                                                                                                                                     |
+| `path`   | One regular file, using your explicit grammar regardless of extension. A rejected read is a tool error.                                                                                                                                                                         |
+| `paths`  | Files or directories, recursively. Overlapping paths count once. Extensions come from `languages` and are case-sensitive. `cpp` selects `.C`, `c` selects `.c`, and both select `.h`. Use `javascript` for `.jsx`, `typescript` for `.ts`, `.cts`, `.mts`, or `tsx` for `.tsx`. |
 
-**Directories.** Scoped searches skip `docs`, `cmake`, `build`, `CMakeFiles`,
+**Directories.** Scoped searches skip `docs`, `cmake`, `build`, `target`, `venv`, `node_modules`, `CMakeFiles`,
 `dist`, `coverage` and `__pycache__` anywhere in the tree, even when selected
 explicitly. At startup, repeat `--ignore-dir NAME` to replace the default
 list. A single-file `path` can still open a file inside these directories.
@@ -102,12 +102,12 @@ A pattern without captures returns one entry per match with an empty
 `captures` array. Add a named capture such as `(decorator) @decorator` to
 get the source range and text for navigation.
 
-| Field | How to use it |
-| --- | --- |
-| `truncated` | A display limit omitted nodes, matches, captures or text. Narrow the scope or adjust the relevant limit. `capturesTruncated` and `textTruncated` locate clipping. Ranges still cover the full capture. |
-| `incomplete` | Some work could not finish. Check diagnostics for file or traversal problems, and simplify a query that exhausts cursor capacity. |
-| `hasSyntaxErrors` | The parser recovered from errors in the source. Inspect the affected locations before relying on them. |
-| `deadlineExceeded` (batch) | Only part of the scope may have been examined. Narrow the scope or increase `deadlineMs`. |
+| Field                      | How to use it                                                                                                                                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `truncated`                | A display limit omitted nodes, matches, captures or text. Narrow the scope or adjust the relevant limit. `capturesTruncated` and `textTruncated` locate clipping. Ranges still cover the full capture. |
+| `incomplete`               | Some work could not finish. Check diagnostics for file or traversal problems, and simplify a query that exhausts cursor capacity.                                                                      |
+| `hasSyntaxErrors`          | The parser recovered from errors in the source. Inspect the affected locations before relying on them.                                                                                                 |
+| `deadlineExceeded` (batch) | Only part of the scope may have been examined. Narrow the scope or increase `deadlineMs`.                                                                                                              |
 
 An empty match list with both `truncated` and `incomplete` false means the search
 finished with no matches. For a batch, check each item's flags and error.
@@ -137,14 +137,14 @@ An invalid grammar or query gives that item an error. Other items can succeed.
 A malformed request or a byte budget too small for the required metadata
 fails the call.
 
-| Batch input | Default | Range |
-| --- | ---: | --- |
-| Queries per call | Maximum 16 | 1 to the configured maximum. Set `--max-batch-queries N` (1–64) at startup or before `call`. All queries together may use 256 KiB. |
-| Item ID | Required | 1–128 UTF-8 bytes |
-| Item `maxMatches` | 100 | 1–200 |
-| `maxTotalMatches` | 200 | 1–200 |
-| `maxFiles` | 10,000 | 1–10,000 |
-| `maxResponseBytes` | 8 MiB | 128 KiB–8 MiB, including the full reply |
+| Batch input        |    Default | Range                                                                                                                              |
+| ------------------ | ---------: | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Queries per call   | Maximum 16 | 1 to the configured maximum. Set `--max-batch-queries N` (1–64) at startup or before `call`. All queries together may use 256 KiB. |
+| Item ID            |   Required | 1–128 UTF-8 bytes                                                                                                                  |
+| Item `maxMatches`  |        100 | 1–200                                                                                                                              |
+| `maxTotalMatches`  |        200 | 1–200                                                                                                                              |
+| `maxFiles`         |     10,000 | 1–10,000                                                                                                                           |
+| `maxResponseBytes` |      8 MiB | 128 KiB–8 MiB, including the full reply                                                                                            |
 
 In `stats`, `filesVisited` counts eligible files admitted for reading,
 `filesRead` includes binary files discarded after reading, and `filesParsed`
@@ -153,16 +153,16 @@ file/grammar parses and `queryExecutions` counts item/file searches.
 
 ## Limits and concurrent calls
 
-| Resource | Limit |
-| --- | --- |
-| Workspace input | 8 MiB per file, 64 path components, 4,096 UTF-8 bytes per selector. Up to 64 selectors and 64 patterns per filter list, 512 UTF-8 bytes per pattern. |
-| Workspace scan | 10,000 candidate files, 100,000 directory entries across the main traversal, up to 16 diagnostics. On POSIX a fallback listing to verify ignore filenames or reopen a changed file has its own 100,000-entry limit. The two ignore filenames share a single listing per directory. |
-| Ignore rules | 64 KiB per file, 512 UTF-8 bytes per pattern, 256 active rules including ancestors |
-| Inline source and query | 512 KiB source, 65,536 UTF-8 bytes per query, at least one pattern. Up to 128 nested pattern levels, including field prefixes, groups and alternations. Sibling patterns reuse the same level. |
-| Tree output | `maxDepth` defaults to 8 (0–64), `maxNodes` to 256 (1–2,048) |
-| Single search | `maxMatches` defaults to 100 (1–1,000). Up to 64 captures per match and 1,024 UTF-8 bytes of text per capture. |
-| Complex queries | Three capture bindings per query step, 256 in-progress matches. A query with a repeated capture accepts trees of up to 21,845 nodes. |
-| Single response | 240 KiB for node or match entries, 1 MiB for the wire reply. Incoming MCP records can contain 1 MiB before the newline. |
+| Resource                | Limit                                                                                                                                                                                                                                                                              |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace input         | 8 MiB per file, 64 path components, 4,096 UTF-8 bytes per selector. Up to 64 selectors and 64 patterns per filter list, 512 UTF-8 bytes per pattern.                                                                                                                               |
+| Workspace scan          | 10,000 candidate files, 100,000 directory entries across the main traversal, up to 16 diagnostics. On POSIX a fallback listing to verify ignore filenames or reopen a changed file has its own 100,000-entry limit. The two ignore filenames share a single listing per directory. |
+| Ignore rules            | 64 KiB per file, 512 UTF-8 bytes per pattern, 256 active rules including ancestors                                                                                                                                                                                                 |
+| Inline source and query | 512 KiB source, 65,536 UTF-8 bytes per query, at least one pattern. Up to 128 nested pattern levels, including field prefixes, groups and alternations. Sibling patterns reuse the same level.                                                                                     |
+| Tree output             | `maxDepth` defaults to 8 (0–64), `maxNodes` to 256 (1–2,048)                                                                                                                                                                                                                       |
+| Single search           | `maxMatches` defaults to 100 (1–1,000). Up to 64 captures per match and 1,024 UTF-8 bytes of text per capture.                                                                                                                                                                     |
+| Complex queries         | Three capture bindings per query step, 256 in-progress matches. A query with a repeated capture accepts trees of up to 21,845 nodes.                                                                                                                                               |
+| Single response         | 240 KiB for node or match entries, 1 MiB for the wire reply. Incoming MCP records can contain 1 MiB before the newline.                                                                                                                                                            |
 
 All tools except `languages` accept `deadlineMs` (1–300,000 ms, default
 30,000). Over stdio, timing starts when the server reads the chunk containing

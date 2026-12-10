@@ -162,7 +162,7 @@ int main(int argc, char* argv[])
         QStringLiteral("JSON|-"),
         QStringLiteral("{}"));
     arguments.addOption(toolArgsOption);
-    const QStringList defaultIgnored { "docs", "cmake", "build", "CMakeFiles", "dist", "coverage", "__pycache__" };
+    const QStringList defaultIgnored { "docs", "cmake", "build", "target", "venv", "node_modules", "CMakeFiles", "dist", "coverage", "__pycache__" };
     QCommandLineOption ignoreDirOption(
         QStringLiteral("ignore-dir"),
         QStringLiteral("Skip this exact directory name in recursive searches. Repeatable. Replaces the defaults (%1).")
