@@ -1,0 +1,50 @@
+name: Five-hour search soak
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Check that the dispatch still matches main
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "::error::main has advanced. Start a new run on main."
+            exit 1
+          fi
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install Qt and ICU
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m pip install aqtinstall==3.3.0
+          python -m aqt install-qt linux desktop 6.4.1 gcc_64 -O Qt --archives qtbase icu
+          echo "CMAKE_PREFIX_PATH=$RUNNER_TEMP/Qt/6.4.1/gcc_64" >> "$GITHUB_ENV"
+      - name: Build Linux Release
+        run: |
+          cmake --preset linux-release
+          cmake --build --preset linux-release --target treemcp --parallel 2
+      - name: Run the mixed workload for five hours
+        id: workload
+        timeout-minutes: 310
+        run: |
+          python -B scripts/soak-search.py build/linux-release/treemcp --revision "$GITHUB_SHA" \
+            --seconds 18000 --interval 60 --output build/soak.jsonl
+      - name: Save workload evidence
+        if: always() && steps.workload.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soak-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/soak.jsonl
+          if-no-files-found: error

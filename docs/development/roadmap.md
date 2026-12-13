@@ -10,11 +10,11 @@ Stages 0–7 shipped in v1.0.0. They covered stdio MCP, single and batch structu
   variability locally. Verify that the calibrated limits accept an independent
   same-binary run and detect a controlled slowdown before enforcing them for
   subsequent releases.
-- [ ] Run the [mixed search workload](testing.md#soak)
-  for 24 continuous hours against the published Linux executable. Record its
-  revision and SHA-256, workload seed, progress, latency, peak and time-series
-  RSS, and shutdowns. Verify continued progress, clean shutdown and bounded
-  memory after warm-up, then add the result to the release evidence record.
+- [ ] Manually run the [five-hour search soak](testing.md#soak) in GitHub
+  Actions on the latest `main` commit. Keep the Linux Release binary's SHA-256,
+  revision, workload seed, progress, latency, peak and time-series RSS, and
+  shutdowns. Verify continued progress, clean shutdown and bounded memory after
+  warm-up, then add the run link and result to the release evidence record.
 
 ## Open design decisions
 

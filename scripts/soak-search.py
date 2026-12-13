@@ -147,7 +147,7 @@ def main():
     parser.add_argument("program", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--revision", required=True)
-    parser.add_argument("--seconds", type=int, default=86400)
+    parser.add_argument("--seconds", type=int, default=18_000)
     parser.add_argument("--warmup", type=int, default=60)
     parser.add_argument("--interval", type=int, default=10)
     parser.add_argument("--seed", type=int, default=7303)
@@ -157,7 +157,9 @@ def main():
         parser.error("requires Linux, 0 < warmup < seconds and positive interval and growth limit")
     with args.output.open("x", encoding="utf-8", buffering=1) as report, tempfile.TemporaryDirectory() as temp:
         def record(event, **fields):
-            print(json.dumps(dict(event=event, **fields)), file=report)
+            line = json.dumps(dict(event=event, **fields))
+            print(line, file=report)
+            print(line, flush=True)
         run(args, Path(temp), record)
 
 

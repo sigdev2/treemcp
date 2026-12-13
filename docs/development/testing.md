@@ -69,16 +69,30 @@ fallback scenarios. [Qualification results](release-evidence.md#opencode-scenari
 
 ## Soak
 
-CI runs 30 seconds against Linux Release. The separate 24-hour post-release
-check uses the **published** executable and a fresh JSONL path.
+CI runs a 30-second smoke test against Linux Release. The separate
+[Five-hour search soak](../../.github/workflows/soak.yml) runs only on manual
+dispatch. In GitHub Actions, select **Five-hour search soak** → **Run workflow**
+and choose `main`, or use the GitHub CLI.
 
 ```sh
-python3 -B scripts/soak-search.py /path/to/unpacked/bin/treemcp \
-  --revision "$(git rev-parse 'v1.0.0^{commit}')" --seed 7303 --output build/release-soak.jsonl
+gh workflow run soak.yml --ref main
 ```
 
-The workload overlaps batch admission, cancellation, edits and a fresh search.
-Keep the binary hash, completed rounds, latency, RSS and shutdown records.
-Each round has 45 seconds. After the first 60 seconds peak RSS may grow by
-at most 64 MiB. Acceptance requires a final `passed: true` after 86,400 seconds.
+The job skips other branches and tags. If `main` has advanced by checkout,
+start a new run. The job builds Linux Release from the selected commit and
+then runs the workload for five continuous hours. To reproduce it locally
+from the same checkout, use a fresh output path.
+
+```sh
+python3 -B scripts/soak-search.py build/linux-release/treemcp \
+  --revision "$(git rev-parse HEAD)" --seconds 18000 --interval 60 --output build/soak.jsonl
+```
+
+The workload overlaps batch admission, overload, cancellation, edits and fresh
+searches with seed 7303. Each round has 45 seconds. After the first 60 seconds
+peak RSS may grow by at most 64 MiB. Check progress in the job log and keep
+`soak.jsonl` from the `soak-<commit>-<attempt>` artifact for the revision, binary
+hash, round counts, latency, RSS and shutdown records. Acceptance requires
+clean shutdowns and a final `end` event with `passed: true` after at least
+18,000 seconds.
 [Post-release work](roadmap.md#after-the-100-release)

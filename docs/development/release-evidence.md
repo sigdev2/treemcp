@@ -73,7 +73,8 @@ The local Release executable from the same candidate revision passed all 44
 against the 7.4 reference `dbc6893` on WSL2 ext4. The driver verified 544 timed
 samples against its corpus oracle at 1, 2, 4 and 8 workers. The raw samples and
 binary hashes are retained locally in `build/stage76/final/benchmark.json`.
-The dedicated-runner calibration and 24-hour soak are scheduled after 1.0.0.
+The dedicated-runner calibration and the manual [five-hour search soak](testing.md#soak)
+on `main` remain open [post-release tasks](roadmap.md#after-the-100-release).
 
 ### Published archives
 
