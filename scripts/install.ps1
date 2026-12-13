@@ -63,6 +63,125 @@ function Test-TreeMcpPayload([string]$Expected, [string]$Installed) {
     return $true
 }
 
+function Publish-TreeMcpOpenCodeSkill([string]$Source, [string]$Skills, [bool]$Update, [string]$Version) {
+    $dest = Join-Path $Skills 'structural-search'
+    [void][IO.Directory]::CreateDirectory($Skills)
+    $tmp = Join-Path $Skills ('.structural-search-' + [Guid]::NewGuid())
+    $backup = $null
+    try {
+        Copy-Item -LiteralPath $Source -Destination $tmp -Recurse -Force
+        if ($Update) {
+            $item = Get-Item -Force -LiteralPath $dest
+            if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Skill directory changed at $dest"
+            }
+            $backup = Join-Path $Skills ('.structural-search.backup.' + [Guid]::NewGuid())
+            [IO.Directory]::Move($dest, $backup)
+            Write-Host "Saved previous skill at $backup"
+        }
+        try { [IO.Directory]::Move($tmp, $dest) }
+        catch {
+            if ($backup -and !(Test-Path -LiteralPath $dest)) { [IO.Directory]::Move($backup, $dest) }
+            throw
+        }
+        Write-Host "Installed OpenCode skill for TreeMCP $Version at $dest"
+    } finally {
+        if ([IO.Directory]::Exists($tmp)) { [IO.Directory]::Delete($tmp, $true) }
+    }
+}
+
+function Install-TreeMcpOpenCodeSkill([string]$Package, [string]$Version, [string]$Stage) {
+    $source = Join-Path $Package 'share\doc\treemcp\integrations\opencode-v2\.opencode\skills\structural-search'
+    if (![IO.File]::Exists((Join-Path $source 'SKILL.md')) -or
+        ![IO.File]::Exists((Join-Path $source 'references\cli-call.md'))) { throw 'Incomplete packaged skill.' }
+    $expected = Join-Path $Stage 'skill'
+    Copy-Item -LiteralPath $source -Destination $expected -Recurse -Force
+    [IO.File]::WriteAllText((Join-Path $expected '.treemcp-version'), "$Version`n")
+    $config = $env:XDG_CONFIG_HOME
+    if ($config -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { $config = Join-Path $env:USERPROFILE '.config' }
+    $roots = @(
+        Join-Path $config 'opencode'
+        Join-Path $env:USERPROFILE '.claude'
+        Join-Path $env:USERPROFILE '.agents'
+    )
+    $dir = [IO.DirectoryInfo]$ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
+    while ($dir) {
+        foreach ($name in '.opencode', '.claude', '.agents') {
+            $base = Join-Path $dir.FullName $name
+            if ($roots -notcontains $base) { $roots += $base }
+        }
+        $dir = $dir.Parent
+    }
+
+    $options = @()
+    foreach ($base in $roots) {
+        if (![IO.Directory]::Exists($base)) { continue }
+        $skills = Join-Path $base 'skills'
+        # Only create a missing skills directory for OpenCode itself.
+        if (![IO.Directory]::Exists($skills)) {
+            if ((Split-Path -Leaf $base) -notin 'opencode', '.opencode') { continue }
+            if (Test-Path -LiteralPath $skills) { continue }
+        }
+        $dest = Join-Path $skills 'structural-search'
+        $action = ''
+        $item = Get-Item -Force -LiteralPath $dest -ErrorAction SilentlyContinue
+        if ((Test-Path -LiteralPath "$dest.md") -or
+            ($item -and (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)))) {
+            Write-Host "Keeping existing structural-search skill in $skills"
+            continue
+        }
+        if ($item) {
+            $old = 'unknown'
+            $stamp = Get-Item -Force -LiteralPath (Join-Path $dest '.treemcp-version') -ErrorAction SilentlyContinue
+            if ($stamp -and !$stamp.PSIsContainer -and $stamp.Length -le 64 -and
+                !($stamp.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                $value = [IO.File]::ReadAllText($stamp.FullName).Trim()
+                if ($value -match '^[0-9]+\.[0-9]+\.[0-9]+$') { $old = $value }
+            }
+            if ($old -eq 'unknown') {
+                $skill = Get-Item -Force -LiteralPath (Join-Path $dest 'SKILL.md') -ErrorAction SilentlyContinue
+                if (!$skill -or $skill.PSIsContainer -or ($skill.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                    !(Select-String -LiteralPath $skill.FullName -Pattern 'TreeMCP' -SimpleMatch -Quiet)) {
+                    Write-Host "Keeping existing structural-search skill in $skills"
+                    continue
+                }
+            }
+            if ((Test-TreeMcpPayload $expected $dest) -or
+                ($old -eq 'unknown' -and (Test-TreeMcpPayload $source $dest))) {
+                Write-Host "OpenCode skill matches TreeMCP $Version at $dest"
+                continue
+            }
+            $action = if ($old -eq $Version) { "Repair $Version (files differ)" } else { "Update $old -> $Version" }
+        }
+        $options += [pscustomobject]@{ Path = $skills; Action = $action }
+    }
+    if (!$options.Count) { return }
+    $updates = @($options | Where-Object Action)
+    Write-Host "Install the OpenCode structural-search skill for TreeMCP ${Version}?"
+    Write-Host '  0) Skip (default)'
+    for ($i = 0; $i -lt $options.Count; $i++) {
+        $label = if ($options[$i].Action) { "  [$($options[$i].Action)]" } else { '' }
+        Write-Host "  $($i + 1)) $($options[$i].Path)$label"
+    }
+    if ($updates.Count) { Write-Host 'Updates keep a backup of the previous skill.' }
+    if ($updates.Count -gt 1) { Write-Host '  a) Update all existing TreeMCP skills listed above' }
+    $index = 0
+    while ($true) {
+        try { $choice = Read-Host 'Choose [0]' }
+        catch { return } # PowerShell -NonInteractive
+        if (!$choice -or $choice -eq '0') { return }
+        if ($choice -eq 'a' -and $updates.Count -gt 1) { $selected = $updates; break }
+        if ([int]::TryParse($choice, [ref]$index) -and $index -gt 0 -and $index -le $options.Count) {
+            $selected = $options[$index - 1]
+            break
+        }
+        Write-Host 'Choose a listed option or press Enter to skip.'
+    }
+    foreach ($option in $selected) {
+        Publish-TreeMcpOpenCodeSkill $expected $option.Path ([bool]$option.Action) $Version
+    }
+}
+
 function Install-TreeMcp {
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if ($arch -ne 'AMD64' -or $env:OS -ne 'Windows_NT') { throw 'The TreeMCP Windows release requires x64 Windows.' }
@@ -131,6 +250,8 @@ function Install-TreeMcp {
             if ($active) { [IO.Directory]::Delete($previous) }
         }
         Write-Host "Installed TreeMCP $version at $bin\treemcp.exe"
+        try { Install-TreeMcpOpenCodeSkill $target $version $stage }
+        catch { Write-Warning "Could not install the optional OpenCode skill. $_" }
     } finally {
         try {
             if ([IO.Directory]::Exists($next)) { [IO.Directory]::Delete($next) }

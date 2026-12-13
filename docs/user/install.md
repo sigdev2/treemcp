@@ -16,6 +16,45 @@ Install the latest stable release for your user. Linux v1.0.0 requires x86-64 an
 
 Run `treemcp --version` to check the installation. The installer checks the archive checksum and runs a self-check before switching versions.
 
+## Optional OpenCode skill
+
+Run the installer from your project to include project-specific locations in
+the menu. After installing TreeMCP, choose a directory by number to copy the
+bundled `structural-search` skill and its `references/` files. Press Enter or
+choose `0` to skip installation or updates.
+
+The installer checks [OpenCode's standard skill locations](https://opencode.ai/docs/skills/#discovery).
+
+- For your account, it checks `~/.config/opencode/skills`, `~/.claude/skills`
+  and `~/.agents/skills`. An absolute `XDG_CONFIG_HOME` replaces `~/.config`.
+- In the current directory and each parent, it checks `.opencode/skills`,
+  `.claude/skills` and `.agents/skills`.
+
+If an OpenCode directory exists, selecting it can create its missing `skills`
+subdirectory. The installer only offers existing `skills` directories for
+Claude and Agents. With no available destination or no interactive input,
+installation finishes without copying the skill. You can also
+[install it manually and configure the MCP server](opencode.md).
+
+### Updating the skill
+
+The installer uses the skill from the same verified release as TreeMCP. It
+records that release in `structural-search/.treemcp-version` and compares
+all installed files with the package on each run. A matching copy needs no
+action, even if it predates the version file.
+
+- Choose **Update** by number to replace a different version or an older
+  unversioned copy. **Repair** restores changed or missing files when the
+  recorded version already matches.
+- If several copies need attention, choose `a` to update them all. This
+  leaves empty destinations alone.
+- Each replacement moves the old directory, including local edits, to
+  `.structural-search.backup.<id>` under the same `skills` directory.
+  The installer prints the backup path. Review any edits before reapplying them.
+
+Skipping leaves existing skills unchanged even if TreeMCP itself was updated.
+Run the installer again from the relevant project to bring its skill up to date.
+
 ## Paths and updates
 
 Use the stable executable path in your MCP client. Expand it to an absolute path.
