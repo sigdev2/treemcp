@@ -47,6 +47,7 @@ private:
     struct Work {
         std::atomic_bool cancelled = false;
         Clock::time_point deadline;
+        Clock::time_point checkStarted;
         int cost;
         FileJobs files;
         std::thread* coordinator = nullptr;
@@ -74,7 +75,7 @@ private:
     void cancel(const QJsonValue& id);
     void complete(const QJsonValue& id);
     void storeReply(Work& work, QByteArray wire, QJsonObject batchData = {}, QString staleWorkspaceId = {});
-    QJsonObject finishProjectCheck(const QJsonValue& id, ProjectResolution result, Clock::time_point deadline);
+    QJsonObject finishProjectCheck(const QJsonValue& id, ProjectResolution result, const Work& work);
     void postCompletion(const QJsonValue& id, const std::shared_ptr<Work>& work);
     void publishInternalError(const QJsonValue& id);
     void expire();

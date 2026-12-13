@@ -180,7 +180,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then program="build/windows-installed/bin/treemcp.exe"; fi
           python tests/check_sdk.py "$program" 2>&1 | tee build/ci/sdk.log
           python tests/check_ignore.py "$program" --git 2>&1 | tee build/ci/ignore.log
-      - name: Trace all six tools from startup through shutdown
+      - name: Trace all tools from startup through shutdown
         if: endsWith(matrix.preset, '-release')
         timeout-minutes: 5
         run: |

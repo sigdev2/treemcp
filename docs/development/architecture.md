@@ -52,6 +52,11 @@ The file worker owns its buffer, trees and cursors. It flushes up to 16 matches
 or 64 KiB at a time into ordered per-item sets. Evict the last match of an
 overflowing item, then the last match of the lowest-priority item on global
 overflow. This preserves the same bounded selection at any worker count.
+Each item keeps its ordered prefix through the first match whose cumulative
+capture text alone fills the response budget in the two wire representations.
+Count the remaining matches toward the limits without storing their payloads.
+Keep separate prefixes because a higher-priority item can replace a large
+match with a smaller one, leaving room for later items.
 Charge the entire reply, including escaped text content, envelope and newline.
 [Batch ordering and limits](../user/tools.md#batch-search)
 

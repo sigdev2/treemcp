@@ -116,11 +116,8 @@ std::optional<SourceRead> readOnce(
     if (file.entryStamp(parent, name) != before || bytes.size() != before->size) {
         return std::nullopt;
     }
-    const bool binary = std::any_of(bytes.cbegin(), bytes.cend(), [](char ch) {
-        const auto byte = static_cast<unsigned char>(ch);
-        return byte < 32 && (byte < '\t' || byte > '\r');
-    });
-    if (binary || !bytes.isValidUtf8()) {
+    // Other control bytes can be valid in source literals and ignore-file comments.
+    if (bytes.contains('\0') || !bytes.isValidUtf8()) {
         return BinaryFile {};
     }
     return bytes;

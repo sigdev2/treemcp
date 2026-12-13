@@ -58,10 +58,55 @@ struct Item {
     CompiledQuery compiled;
     QJsonObject error;
     std::multiset<SearchMatch, MatchOrder> best;
+    // Count-only tail entries still consume both match limits until evicted.
+    size_t pruned = 0;
+    qsizetype textBytes = 0;
     int limit = 0;
     bool truncated = false;
     bool incomplete = false;
     bool syntaxErrors = false;
+
+    static qsizetype captureBytes(const SearchMatch& match)
+    {
+        qsizetype bytes = 0;
+        for (const auto& capture : match.captures) {
+            bytes += capture.text.size();
+        }
+        return bytes;
+    }
+
+    void removeLast(qsizetype remaining)
+    {
+        SearchProfile::count(SearchProfile::Phase::BatchEvict);
+        textBytes = remaining;
+        best.erase(std::prev(best.end()));
+    }
+
+    void evict()
+    {
+        if (pruned) {
+            --pruned;
+        } else {
+            removeLast(textBytes - captureBytes(*best.rbegin()));
+        }
+        truncated = true;
+    }
+
+    void trim(int byteLimit)
+    {
+        // Each text occurs twice on the wire. Keep the first match that cannot
+        // fit so finish() stops there, even if the next item has tiny matches.
+        // An earlier insertion cannot make the tail fit in this item. Other
+        // items need their own prefixes since count evictions can free bytes.
+        while (best.size() > 1 && 2 * textBytes >= byteLimit) {
+            const auto remaining = textBytes - captureBytes(*best.rbegin());
+            if (2 * remaining < byteLimit) {
+                break;
+            }
+            removeLast(remaining);
+            ++pruned;
+        }
+    }
 };
 
 bool acceptsFile(const LanguageDefinition& grammar, const QString& path)
@@ -88,6 +133,7 @@ struct Batch {
     // The item vector is sized before compilation and never resized.
     std::map<const LanguageDefinition*, std::vector<Item*>> groups;
     const int maxMatches;
+    const int byteLimit;
     const size_t bufferMatches;
     const SearchStop stop;
     std::mutex mutex;
@@ -100,9 +146,10 @@ struct Batch {
     bool scopeIncomplete = false;
     std::set<std::pair<QString, QString>> diagnostics;
 
-    Batch(size_t count, int limit, SearchStop observer) :
+    Batch(size_t count, int limit, int responseBytes, SearchStop observer) :
             items(count),
             maxMatches(limit),
+            byteLimit(responseBytes),
             bufferMatches(matchBufferSize()),
             stop(observer)
     {
@@ -132,7 +179,7 @@ struct Batch {
     // Called under mutex. The global prefix always gives earlier items first claim on the budget.
     Item* overflowItem(Item& item)
     {
-        if (item.best.size() == static_cast<size_t>(item.limit)) {
+        if (item.best.size() + item.pruned == static_cast<size_t>(item.limit)) {
             return &item;
         }
         if (retained == static_cast<size_t>(maxMatches)) {
@@ -163,14 +210,14 @@ struct Batch {
             return;
         }
         SearchProfile::count(SearchProfile::Phase::BatchInsert);
+        item.textBytes += Item::captureBytes(match);
         item.best.insert(std::move(match));
         if (overflow) {
-            SearchProfile::count(SearchProfile::Phase::BatchEvict);
-            overflow->best.erase(std::prev(overflow->best.end()));
-            overflow->truncated = true;
+            overflow->evict();
         } else {
             ++retained;
         }
+        item.trim(byteLimit);
     }
 
     void diagnostic(const QString& path, const QString& message)
@@ -341,7 +388,7 @@ struct Batch {
                                  { "queryExecutions", executions } } } };
     }
 
-    SingleFile::Result finish(const QJsonValue& id, int byteLimit)
+    SingleFile::Result finish(const QJsonValue& id)
     {
         // A traversal timeout can leave useful hits. Give their bounded prefix a short
         // finalization window. Explicit cancellation still takes effect between entries.
@@ -455,7 +502,11 @@ SingleFile::Result batchSearch(
 {
     const auto queries = arguments.value("queries").toArray();
     const SearchStop fileStop { stop.cancelled, stop.deadline, &files.stopSignal() };
-    Batch batch(static_cast<size_t>(queries.size()), arguments.value("maxTotalMatches").toInt(), fileStop);
+    Batch batch(
+        static_cast<size_t>(queries.size()),
+        arguments.value("maxTotalMatches").toInt(),
+        arguments.value("maxResponseBytes").toInt(),
+        fileStop);
     FileScope scope { strings(arguments.value("paths")), {}, {}, {} };
     for (qsizetype i = 0; i < queries.size(); ++i) {
         const auto object = queries.at(i).toObject();
@@ -528,7 +579,7 @@ SingleFile::Result batchSearch(
     if (!error.isEmpty()) {
         return error;
     }
-    return batch.finish(id, arguments.value("maxResponseBytes").toInt());
+    return batch.finish(id);
 }
 
 } // namespace treemcp

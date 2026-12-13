@@ -117,6 +117,23 @@ TSQuery* __wrap_ts_query_new(
     return __real_ts_query_new(language, source, length, offset, error);
 }
 
+using Job = std::function<void()>;
+void realSubmit(treemcp::Scheduler*, const QJsonValue&, Job)
+    asm("__real__ZN7treemcp9Scheduler6submitERK10QJsonValueSt8functionIFvvEE");
+void wrappedSubmit(treemcp::Scheduler*, const QJsonValue&, Job)
+    asm("__wrap__ZN7treemcp9Scheduler6submitERK10QJsonValueSt8functionIFvvEE");
+
+void wrappedSubmit(treemcp::Scheduler* scheduler, const QJsonValue& id, Job job)
+{
+    if (mode == "project-ready" && id == "before-check") {
+        job = [run = std::move(job)] {
+            gate();
+            run();
+        };
+    }
+    realSubmit(scheduler, id, std::move(job));
+}
+
 qsizetype realRead(const treemcp::WorkspaceNode*, char*, qsizetype) asm("__real__ZNK7treemcp13WorkspaceNode4readEPcx");
 qsizetype wrappedRead(const treemcp::WorkspaceNode*, char*, qsizetype) asm("__wrap__ZNK7treemcp13WorkspaceNode4readEPcx");
 

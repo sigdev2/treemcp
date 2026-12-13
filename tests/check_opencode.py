@@ -235,7 +235,7 @@ def fixture_server(mode, binary, workspace):
                 reply = json.loads(server.stdout.readline())
                 if method == "tools/list" and mode == "old":
                     reply["result"]["tools"] = [tool for tool in reply["result"]["tools"]
-                                                if tool["name"] != "check_workspace"]
+                                                if tool["name"] not in ("check_workspace", "release_workspace")]
                     for tool in reply["result"]["tools"]:
                         schema = tool["inputSchema"]
                         if "workspaceId" in schema["properties"]:
@@ -260,7 +260,7 @@ def fixture_server(mode, binary, workspace):
                                            "content": [{"type": "text", "text": json.dumps(payload)}]}
                     if mode == "capacity":
                         reply["result"] = {"isError": True, "content": [{"type": "text",
-                            "text": "Workspace registry at capacity. Start a new MCP session."}]}
+                            "text": "Workspace registry at capacity. Use release_workspace to free a slot."}]}
                 sys.stdout.buffer.write(json.dumps(reply).encode("utf-8") + b"\n")
                 sys.stdout.buffer.flush()
         finally:

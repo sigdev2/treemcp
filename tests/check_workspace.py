@@ -132,6 +132,10 @@ def project_params(path):
     return {"name": "check_workspace", "arguments": {"projectRoot": str(path)}}
 
 
+def release_params(identifier):
+    return {"name": "release_workspace", "arguments": {"workspaceId": identifier}}
+
+
 def checked_project(request, path):
     result = request("tools/call", project_params(path))
     assert not result.get("isError"), (path, result)
@@ -575,6 +579,31 @@ def check_scope_boundaries(executable, root):
             assert result["diagnostics"] == [dict(path=prefix, message="Workspace path not found")], result
 
 
+def check_text_content(executable, root):
+    source = 's = "a\x1bb"\r\n'
+    write(root, ".gitignore", "# control \x1b\r\nignored.py\r\n")
+    write(root, "ignored.py", "ignored")
+    write(root, "sample.py", source)
+    write(root, "with-nul.py", b"hidden\x00name")
+    write(root, "invalid.py", b"hidden\xffname")
+    with session(executable, root) as call:
+        query = dict(id="names", language="python", query="(identifier) @name")
+        inline = call(source=source)
+        direct = call(path="sample.py")
+        selected = call(paths=["sample.py"])
+        scoped = call(paths=["."])
+        batch = call("batch_search", paths=["."], queries=[query])
+        assert batch["stats"]["filesRead"] == 3 and batch["stats"]["filesParsed"] == 1, batch
+        assert not batch["diagnostics"] and not batch["incomplete"], batch
+        for result in (inline, direct, selected, scoped, batch["items"][0]):
+            assert not result["incomplete"] and not result["truncated"] and not result["hasSyntaxErrors"], result
+            match, = result["matches"]
+            assert match["captures"] == inline["matches"][0]["captures"]
+            assert match["captures"][0]["text"] == "s"
+        for path in ("with-nul.py", "invalid.py", "ignored.py"):
+            assert call(path=path).get("isError"), path
+
+
 def check_filters(call, root, outside):
     write(root, ".gitignore", "# root\n/blocked/\nskip*.py\n!skip_keep.py\n")
     write(root, "src/.gitignore", "/local.py\nreinclude/**\n!reinclude/ok.py\n")
@@ -582,7 +611,7 @@ def check_filters(call, root, outside):
                  "src/sub/local.py", "src/skip_this.py", "src/skip_keep.py", ".hidden.py", ".git/hidden.py",
                  "src/vendor/filtered.py", "wrong.cpp", "test.py"):
         write(root, name, "identifier\n")
-    for name, data in (("with-nul.py", b"a\x00b"), ("invalid.py", b"\xff"), ("binary.py", b"\x01")):
+    for name, data in (("with-nul.py", b"a\x00b"), ("invalid.py", b"\xff")):
         write(root, name, data)
     write(outside, "outside.py", "secret\n")
     junction_or_link(outside, root / "link")
@@ -797,6 +826,7 @@ def main():
             check_windows_volume_root(executable, unc_directory)
     with tempfile.TemporaryDirectory() as temp:
         check_projects(executable, Path(temp))
+        check_text_content(executable, Path(temp) / "text")
         check_selector_spelling(executable, Path(temp) / "spelling")
         if mount := os.environ.get("TREEMCP_CASE_INSENSITIVE_TEST_DIR"):
             with tempfile.TemporaryDirectory(dir=mount) as mounted:

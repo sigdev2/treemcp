@@ -12,8 +12,11 @@ File requests use project-relative names and the standalone root selector `.`.
 An explicit workspace ID binds a session to a directory and its path from the
 startup root. Before a new file request reads source, the server checks the
 directory identities along that path. An admitted operation keeps its project
-handle for the rest of the request. The registry holds at most 64 projects and
-releases them at session shutdown. The check budget includes worker queue time.
+handle for the rest of the request. The registry holds at most 64 projects.
+`release_workspace` removes the session's reference immediately. A selected
+subdirectory on Windows can still deny renames and deletion while a request
+holds its handle. Shutdown releases all remaining registrations after draining
+completed replies. The check budget includes worker queue time.
 The directory walk streams
 entries through open handles and applies scoped ignore and filter rules before
 reading source. [Workspace inputs, filters and active limits](../user/tools.md#workspace-files)
@@ -63,7 +66,7 @@ Unicode names. The latter follow Git 2.55.0 byte semantics, including escaping,
 bracket classes and component-aware double stars. For example, a question mark
 matches one UTF-8 byte in an ignore file, so it cannot match the whole character
 é. Read LF, CRLF or an initial UTF-8 BOM. A malformed wildcard affects only
-its own rule. Unreadable, binary, invalid UTF-8 or oversized ignore files skip
+its own rule. Unreadable, NUL-containing, invalid UTF-8 or oversized ignore files skip
 the subtree and mark a scoped search incomplete.
 
 The matcher uses the existing bounded workspace reader, checks cancellation

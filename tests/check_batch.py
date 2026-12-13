@@ -286,6 +286,35 @@ def check_retention(executable, root):
                 assert data["truncated"] == any(item["truncated"] for item in data["items"])
 
 
+def check_byte_prefix(executable, root):
+    # A single large hit fills the byte budget with capture text alone. The
+    # smaller, higher-priority file can arrive after the large file was pruned.
+    pattern = "(list . " + " . ".join(["(identifier) @n"] * 64) + " .)"
+    large = "[" + ",".join(["x" * 1024] * 64) + "]\n"
+    small = "[" + ",".join(["y"] * 64) + "]\n"
+    write(root, "budget/m.py", large * 8 + "'later'\n")
+    write(root, "budget/a.py", small)
+    write(root, "budget/z.py", small + "broken =\n")
+    paths = ["budget/m.py", "budget/z.py", "budget/a.py"]
+    lists = query("lists", pattern)
+    strings = query("strings", "(string) @s")
+    for workers in (1, 4):
+        with session(executable, root, "--workers", str(workers)) as call:
+            full = batch(call, [lists, strings], paths=paths)
+            first, second = complete(full)
+            assert len(first["matches"]) == 10 and first["matches"][0]["path"] == "budget/a.py"
+            assert len(second["matches"]) == 1
+            for local, total, counts in ((10, 200, (1, 0)), (4, 4, (1, 0)), (1, 2, (1, 1))):
+                data = batch(call, [dict(lists, maxMatches=local), strings], paths=paths,
+                             maxTotalMatches=total, maxResponseBytes=131072)
+                assert data["stats"] == full["stats"] and not data["diagnostics"]
+                assert data["truncated"] and not data["incomplete"] and not data["deadlineExceeded"]
+                for item, original, count in zip(data["items"], full["items"], counts):
+                    assert item["matches"] == original["matches"][:count]
+                    assert item["truncated"] == (count < len(original["matches"]))
+                    assert item["hasSyntaxErrors"] and not item["incomplete"]
+
+
 def check_wire_boundary(executable, root):
     write(root, "wire-boundary.py", ("'" + '\\"\u00e9' * 125 + "'\n") * 160)
     arguments = params([query("escaped", "(string) @s", maxMatches=160)], paths=["wire-boundary.py"],
@@ -431,4 +460,5 @@ if __name__ == "__main__":
             check_retention(executable, root)
             check_unreadable_selectors(executable, root)
             check_wire(executable, root)
+            check_byte_prefix(executable, root)
             check_wire_boundary(executable, root)

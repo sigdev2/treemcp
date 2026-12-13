@@ -1,4 +1,4 @@
-"""Run all six MCP tools with a read-only workspace and working directory."""
+"""Run all MCP tools with a read-only workspace and working directory."""
 
 import argparse
 from contextlib import contextmanager
@@ -92,9 +92,10 @@ def exercise(program, prefix=()):
                     assert item["id"] == "names" and item["matches"] == single["matches"]
                     assert captures(single) == [(source.name, "expected")]
                     assert batch["stats"]["filesRead"] == batch["stats"]["treeBuilds"] == 1
+                assert call("release_workspace", **selection) == {"released": True}
             assert set(cwd.rglob("*")) == {root, source, outside} and source.read_bytes() == contents
     print(f"{os.name}: creation in cwd and workspace and writing source denied; "
-          "all six MCP tools passed, including check_workspace and file calls with its ID")
+          "all MCP tools passed, including project selection, file calls and release")
     return sizes
 
 

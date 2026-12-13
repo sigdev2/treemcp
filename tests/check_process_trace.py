@@ -1,4 +1,4 @@
-"""Trace all six MCP tools, including workspace selection, in the read-only fixture."""
+"""Trace all MCP tools, including workspace selection and release, in the read-only fixture."""
 
 import argparse
 from pathlib import Path

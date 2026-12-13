@@ -96,6 +96,7 @@ if(Python3_Interpreter_FOUND)
             FILES ${catalog_files})
         target_link_libraries(check-stdio-gates PRIVATE treemcp_core)
         target_link_options(check-stdio-gates PRIVATE "LINKER:--wrap=ts_query_new"
+            "LINKER:--wrap=_ZN7treemcp9Scheduler6submitERK10QJsonValueSt8functionIFvvEE"
             "LINKER:--wrap=_ZNK7treemcp13WorkspaceNode4readEPcx"
             "LINKER:--wrap=_ZN7treemcp13WorkspaceGlob7compileE7QString")
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)

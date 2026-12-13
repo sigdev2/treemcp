@@ -45,6 +45,7 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                     {"id": "invalid", "language": "python", "query": "(unknown_node)"},
                 ]}],
                 "check_workspace": [{"projectRoot": str(workspace)}, {"projectRoot": str(root.parent)}],
+                "release_workspace": [{}],
             }
             assert [tool.name for tool in catalog.tools] == list(examples)
             selected = await client.call_tool("check_workspace", {"projectRoot": str(workspace)})
@@ -57,7 +58,7 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                 for original in examples[tool.name]:
                     args = dict(original)
                     file_call = "path" in args or "paths" in args
-                    if file_call:
+                    if file_call or tool.name == "release_workspace":
                         args["workspaceId"] = identifier
                     inputs.validate(args)
                     result = await client.call_tool(tool.name, args)
@@ -79,6 +80,12 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                         inputs.validate(unknown)
                         failure = await client.call_tool(tool.name, unknown)
                         assert failure.isError and failure.meta["treemcp/errorCode"] == "invalid_workspace_id"
+                    elif tool.name == "release_workspace":
+                        assert result.structuredContent == {"released": True}
+                        failure = await client.call_tool(tool.name, args)
+                        assert failure.isError and failure.meta["treemcp/errorCode"] == "invalid_workspace_id"
+                        for invalid in ({}, {"workspaceId": ""}, {"workspaceId": 1}, {"workspaceId": "x" * 65}):
+                            assert not inputs.is_valid(invalid) and (await client.call_tool(tool.name, invalid)).isError
                     elif tool.name != "check_workspace":
                         bad = dict(args, workspaceId=identifier)
                         assert not inputs.is_valid(bad) and (await client.call_tool(tool.name, bad)).isError
@@ -104,4 +111,4 @@ if __name__ == "__main__":
         (workspace / "example.py").write_text("def answer():\n    return 42\n", encoding="utf-8")
         for mode in ("project", "multi-project"):
             asyncio.run(check(Path(sys.argv[1]), workspace, mode))
-    print(f"MCP Python SDK {version('mcp')}: discovery and schemas for all six tools in both workspace modes passed")
+    print(f"MCP Python SDK {version('mcp')}: discovery and schemas for all tools in both workspace modes passed")

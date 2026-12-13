@@ -14,6 +14,7 @@ workspace mode's requirements and the active batch limit.
 | Find one syntax pattern                         | [structural_search](../../schemas/structural_search.json) | `language`, `query`, and one of `source`, `path` or `paths`                                         |
 | Find several patterns in the same files         | [batch_search](../../schemas/batch_search.json)           | `paths` and a list of queries, each with its own `id`, `language` and `query`                       |
 | Check whether MCP serves the editor's project   | [check_workspace](../../schemas/check_workspace.json)     | Absolute `projectRoot` in the server's filesystem. Available over MCP.                             |
+| Free a project slot in the session              | [release_workspace](../../schemas/release_workspace.json) | The `workspaceId` returned by `check_workspace`. Available over MCP.                                |
 
 ## Search a project
 
@@ -24,6 +25,14 @@ Before the first MCP file call, send the editor's absolute `projectRoot` to
 ID for the entire request. The ID is required in `multi-project` mode and
 optional in the default `project` mode. Inline `source` calls, `languages` and
 `query_validate` take no ID.
+
+The session can hold 64 projects. When you finish using one, call
+`release_workspace` with its `workspaceId`. A successful release returns
+`{"released":true}`. Searches already admitted keep their handles. Later uses
+of the ID, including a second release, return `invalid_workspace_id`. Check
+the same project again to get a fresh ID. On Windows, release the ID and wait
+for pending requests before renaming or deleting a selected subdirectory.
+The startup root stays open until the session ends.
 
 `{"matches":false}` means the server does not serve that project. A malformed
 root, blocked path or failed check returns a tool error. When you use the CLI,
@@ -99,7 +108,10 @@ matching rule wins. A leading `!` can restore a file while its parent remains
 searchable. Patterns use Git syntax and match UTF-8 bytes case-sensitively.
 An unreadable or invalid ignore file skips its subtree and gives a diagnostic.
 Scoped searches skip hidden entries, symbolic links, reparse points, special
-files, binary content and invalid UTF-8. Regular files with hard links remain eligible.
+files, files containing NUL and invalid UTF-8. These exclusions alone do
+not set `incomplete`. A single `path` returns a tool error for excluded files.
+Source and ignore files may contain other control characters such as ESC.
+Regular files with hard links remain eligible.
 During enumeration, an entry observed as an excluded type can be skipped even
 if it is replaced concurrently. [Workspace boundary](../development/security.md)
 
@@ -127,7 +139,7 @@ get the source range and text for navigation.
 | `deadlineExceeded` (batch) | Only part of the scope may have been examined. Narrow the scope or increase `deadlineMs`.                                                                                                              |
 
 An empty match list with both `truncated` and `incomplete` false means the search
-finished with no matches. For a batch, check each item's flags and error.
+finished with no matches in eligible inputs. For a batch, check each item's flags and error.
 
 ## Batch search
 

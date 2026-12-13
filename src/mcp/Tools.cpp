@@ -172,9 +172,10 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode) :
                                  QStringLiteral("syntax_tree"),
                                  QStringLiteral("structural_search"),
                                  QStringLiteral("batch_search"),
-                                 QStringLiteral("check_workspace") })
+                                 QStringLiteral("check_workspace"),
+                                 QStringLiteral("release_workspace") })
     {
-        if (!mode && name == "check_workspace") {
+        if (!mode && (name == "check_workspace" || name == "release_workspace")) {
             continue;
         }
         QFile file(QStringLiteral(":/schemas/%1.json").arg(name));
@@ -193,7 +194,7 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode) :
         }
         auto schema = descriptor.value("inputSchema").toObject();
         auto properties = schema.value("properties").toObject();
-        if (properties.contains("workspaceId")) {
+        if (properties.contains("workspaceId") && name != "release_workspace") {
             if (!mode) {
                 properties.remove("workspaceId");
                 schema.insert("properties", properties);
@@ -335,8 +336,8 @@ std::optional<QJsonObject> Catalog::call(const QJsonValue& id, const QJsonObject
             QStringLiteral("Expected a tool name and optional arguments object for a synchronous call"));
     }
     if (!workspaceMode) {
-        if (name == "check_workspace") {
-            return JsonRpc::error(id, -32602, QStringLiteral("check_workspace is only available over MCP"));
+        if (name == "check_workspace" || name == "release_workspace") {
+            return JsonRpc::error(id, -32602, QStringLiteral("%1 is only available over MCP").arg(name.toString()));
         }
         if (arguments.toObject().contains("workspaceId")) {
             return toolError(

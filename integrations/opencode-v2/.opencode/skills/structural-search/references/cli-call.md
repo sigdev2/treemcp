@@ -14,7 +14,7 @@ partial results at a deadline can vary between runs.
 When there is no server configuration, use the built-in settings. If configured
 exclusions or limits cannot be determined, report which settings are unavailable.
 Use the same tool name, project-relative selectors, filters and limits.
-Remove `workspaceId` from the JSON. `check_workspace` and
+Remove `workspaceId` from the JSON. `check_workspace`, `release_workspace` and
 `--workspace-mode multi-project` are MCP-only. Use `call languages` for a
 call without arguments.
 

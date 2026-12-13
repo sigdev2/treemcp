@@ -94,6 +94,12 @@ def check_serialization(executable):
             (root / "wide.py").write_text(("'a" + "x" * 900 + "'\n") * 200, encoding="utf-8")
             wide = {"name": "batch_search", "arguments": {"paths": ["wide.py"], "queries": [
                 {"language": "python", "id": "wide", "query": "(string) @text", "maxMatches": 200}]}}
+            limited_id = send("tools/call", {"name": "batch_search", "arguments": {
+                **wide["arguments"], "maxResponseBytes": 131072}})
+            reply, size = receive()
+            item, = reply["result"]["structuredContent"]["items"]
+            assert reply["id"] == limited_id and size <= 131072 and item["truncated"] and not item["incomplete"]
+            delivered = len(item["matches"])
             free, free_sample = exchange(connection, "free", [wide], profile=profile)
             paused, paused_sample = exchange(connection, "paused", [wide], profile=profile)
             assert free == paused and paused_sample["wireBytes"] > 65536
@@ -118,6 +124,11 @@ def check_serialization(executable):
         assert phases["compileNative"]["calls"] == phases["compilePostprocess"]["calls"] == 1
         sparse_phases, = [r["phases"] for r in events if r.get("id") == sparse_id and r["event"] == "finished"]
         assert sparse_phases["batchCopy"]["calls"] == 1, sparse_phases
+        limited, = [r["phases"] for r in events if r.get("id") == limited_id and r["event"] == "finished"]
+        # Each capture alone costs at least 903 bytes twice. Retain at most
+        # the prefix through the first oversized hit, even with 200 slots.
+        retained = limited["batchInsert"]["calls"] - limited["batchEvict"]["calls"]
+        assert 0 < delivered <= retained <= 73, (delivered, retained)
         for event in ("readyBytes", "outputQueuedBytes"):
             observed = [r["bytes"] for r in events if r["event"] == event]
             assert max(observed) > 0 and observed[-1] == 0, (event, observed)

@@ -1,0 +1,20 @@
+{
+  "name": "release_workspace",
+  "description": "Release a workspaceId when this MCP session has finished using the project. Admitted requests keep their handles. Future file calls need a fresh check_workspace ID.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "x-maxUtf8Bytes": 64 }
+    },
+    "required": ["workspaceId"],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "released": { "type": "boolean", "const": true }
+    },
+    "required": ["released"],
+    "additionalProperties": false
+  }
+}

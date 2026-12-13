@@ -144,7 +144,8 @@ void checkTools(QProcess& server, const QString& schemaPath)
 {
     QJsonArray descriptors;
     for (const auto* name :
-         { "languages", "query_validate", "syntax_tree", "structural_search", "batch_search", "check_workspace" })
+         { "languages", "query_validate", "syntax_tree", "structural_search", "batch_search", "check_workspace",
+           "release_workspace" })
     {
         QFile file(schemaPath + '/' + QString::fromLatin1(name) + QStringLiteral(".json"));
         require(file.open(QIODevice::ReadOnly), "Cannot open expected tool descriptor");

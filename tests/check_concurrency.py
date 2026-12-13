@@ -10,7 +10,8 @@ from threading import Thread
 import time
 
 from check_batch import params, query
-from check_workspace import captures, check_invalid_workspace, checked_project, project_params, session, wire_session, write
+from check_workspace import (captures, check_invalid_workspace, checked_project, project_params, release_params,
+                             session, wire_session, write)
 
 
 def search(**args):
@@ -324,6 +325,7 @@ def check_project_registry(executable, root):
         first = checked_project(first_wire[2], projects[0])
         second = checked_project(second_wire[2], projects[1])
         assert first != second
+        check_invalid_workspace(second_wire[2]("tools/call", release_params(first)))
         for wire, identifier in ((first_wire, first), (second_wire, first)):
             wire[0]("tools/call", search(path="worker.py", workspaceId=identifier), ident="same-request")
         ok, _ = first_wire[1]()
@@ -358,6 +360,23 @@ def check_project_registry(executable, root):
             assert "registry at capacity" in errors[0]
             payload = request("tools/call", search(path="worker.py", workspaceId=first))["structuredContent"]
             assert captures(payload) == [("worker.py", "marker_0")]
+            release = release_params(first)
+            assert request("tools/call", release)["structuredContent"] == {"released": True}
+            check_invalid_workspace(request("tools/call", release))
+            check_invalid_workspace(request("tools/call", search(path="worker.py", workspaceId=first)))
+            # The session remains open during rename, removal and replacement, including on Windows.
+            moved = root / "moved"
+            projects[0].rename(moved)
+            projects[0].mkdir()
+            empty = checked_project(request, projects[0])
+            assert empty != first
+            assert request("tools/call", release_params(empty))["structuredContent"] == {"released": True}
+            projects[0].rmdir()
+            moved.rename(projects[0])
+            fresh = checked_project(request, projects[0])
+            assert fresh not in (empty, first)
+            check_invalid_workspace(request("tools/call", release))
+            assert checked_project(request, projects[0]) == fresh
 
 
 if __name__ == "__main__":

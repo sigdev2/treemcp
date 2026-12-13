@@ -201,9 +201,7 @@ void Session::complete(const QJsonValue& id)
     }
     try {
         if (projectCheck) {
-            if (!closed) {
-                finishProjectCheck(id, std::move(*projectCheck), work->deadline);
-            }
+            finishProjectCheck(id, std::move(*projectCheck), *work);
         } else if (!wire.isEmpty()) {
             if (expired) {
                 wire = Tools::wireLine(Tools::batchDeadlineReply(id, std::move(batchData)));
@@ -215,7 +213,7 @@ void Session::complete(const QJsonValue& id)
     }
 }
 
-QJsonObject Session::finishProjectCheck(const QJsonValue& id, ProjectResolution result, Clock::time_point deadline)
+QJsonObject Session::finishProjectCheck(const QJsonValue& id, ProjectResolution result, const Work& work)
 {
     const auto deliver = [&](QJsonObject reply) {
         if (publish) {
@@ -223,7 +221,7 @@ QJsonObject Session::finishProjectCheck(const QJsonValue& id, ProjectResolution 
         }
         return reply;
     };
-    if (Clock::now() >= deadline) {
+    if (Clock::now() >= work.deadline) {
         return deliver(Tools::deadlineReply(id));
     }
     if (const auto* error = std::get_if<ProjectOpenError>(&result)) {
@@ -244,16 +242,18 @@ QJsonObject Session::finishProjectCheck(const QJsonValue& id, ProjectResolution 
         if (it->project->lineage == candidate.lineage) {
             return deliver(match(it.key()));
         }
-        // An older check may finish after another worker registered a replacement.
-        if (it->registeredAt >= deadline - WORKSPACE_CHECK_BUDGET) {
+        // Only supersede registrations that predate the filesystem check. Queue time
+        // counts against the deadline but says nothing about the observed directory.
+        if (it->registeredAt >= work.checkStarted) {
             return deliver(Tools::toolError(id, QStringLiteral("Project directory changed during workspace check")));
         }
         supersededId = it.key();
         break;
     }
     if (supersededId.isEmpty() && projects.size() >= MAX_SESSION_PROJECTS) {
-        return deliver(
-            Tools::toolError(id, QStringLiteral("Workspace registry at capacity. Start a new MCP session.")));
+        return deliver(Tools::toolError(
+            id,
+            QStringLiteral("Workspace registry at capacity. Use release_workspace to free a slot.")));
     }
 
     const auto workspaceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -262,7 +262,7 @@ QJsonObject Session::finishProjectCheck(const QJsonValue& id, ProjectResolution 
     auto registered = std::make_shared<ProjectWorkspace>(std::move(candidate));
     projects.insert(workspaceId, { std::move(registered), Clock::now() });
     auto rollback = qScopeGuard([&] { projects.remove(workspaceId); });
-    if (Clock::now() >= deadline) {
+    if (Clock::now() >= work.deadline) {
         return deliver(Tools::deadlineReply(id));
     }
     if (publish) {
@@ -347,11 +347,17 @@ std::optional<QJsonObject> Session::schedule(
     Clock::time_point received,
     qsizetype frameBytes)
 {
+    const auto workspaceId = args.value("workspaceId").toString();
+    if (name == "release_workspace") {
+        if (!projects.remove(workspaceId)) {
+            return invalidWorkspaceId(id);
+        }
+        return Tools::dataReply(id, { { "released", true } });
+    }
     const bool batch = name == "batch_search";
     const bool checking = name == "check_workspace";
     const auto deadline =
         received + (checking ? WORKSPACE_CHECK_BUDGET : std::chrono::milliseconds(args.value("deadlineMs").toInt()));
-    const auto workspaceId = args.value("workspaceId").toString();
     const auto project = projects.value(workspaceId).project;
     if (!workspaceId.isEmpty() && !project) {
         return invalidWorkspaceId(id);
@@ -374,6 +380,7 @@ std::optional<QJsonObject> Session::schedule(
     work->cost = cost;
     const auto check = [this, args, work] {
         const SearchStop stop { work->cancelled, work->deadline };
+        work->checkStarted = Clock::now();
         return resolveProject(workspace, workspaceMode, args.value("projectRoot").toString(), [&] {
             return stop.requested();
         });
@@ -417,7 +424,7 @@ std::optional<QJsonObject> Session::schedule(
     if (!publish) {
         try {
             if (checking) {
-                return finishProjectCheck(id, check(), deadline);
+                return finishProjectCheck(id, check(), *work);
             }
             QString staleId;
             auto reply = execute(&work->files, staleId, nullptr);

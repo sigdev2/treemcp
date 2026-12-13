@@ -146,6 +146,7 @@ def check(executable, root, workers):
 
     invoke("missing_tool", exit_code=2, message=b"Unknown tool")
     invoke("check_workspace", exit_code=2, message=b"only available over MCP")
+    invoke("release_workspace", "--args", '{"workspaceId":"mcp-id"}', exit_code=2, message=b"only available over MCP")
     invoke("structural_search", "--args", json.dumps(dict(scoped, workspaceId="mcp-id")),
            exit_code=1, message=b"only available over MCP")
     for mode, diagnosis in (("multi-project", b"only available over MCP"), ("mult-project", b"Expected --workspace-mode")):
