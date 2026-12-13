@@ -72,7 +72,7 @@ int runCall(
 
     const auto received = std::chrono::steady_clock::now();
     const QJsonValue id(1);
-    const auto reply = treemcp::Tools::Catalog(maxBatchQueries)
+    const auto reply = treemcp::Tools::Catalog(maxBatchQueries, std::nullopt)
                            .call(
                                id,
                                { { "name", tool }, { "arguments", *args } },
@@ -156,13 +156,20 @@ int main(int argc, char* argv[])
         QStringLiteral("directory"),
         QStringLiteral("."));
     arguments.addOption(workspaceOption);
+    const QCommandLineOption workspaceModeOption(
+        QStringLiteral("workspace-mode"),
+        QStringLiteral("Interpret --workspace-root as one project or a directory of projects (default: project)."),
+        QStringLiteral("project|multi-project"),
+        QStringLiteral("project"));
+    arguments.addOption(workspaceModeOption);
     const QCommandLineOption toolArgsOption(
         QStringLiteral("args"),
         QStringLiteral("Tool arguments as a JSON object, or - to read UTF-8 JSON from stdin (default: {})."),
         QStringLiteral("JSON|-"),
         QStringLiteral("{}"));
     arguments.addOption(toolArgsOption);
-    const QStringList defaultIgnored { "docs", "cmake", "build", "target", "venv", "node_modules", "CMakeFiles", "dist", "coverage", "__pycache__" };
+    const QStringList defaultIgnored { "docs",         "cmake",      "build", "target",   "venv",
+                                       "node_modules", "CMakeFiles", "dist",  "coverage", "__pycache__" };
     QCommandLineOption ignoreDirOption(
         QStringLiteral("ignore-dir"),
         QStringLiteral("Skip this exact directory name in recursive searches. Repeatable. Replaces the defaults (%1).")
@@ -224,6 +231,19 @@ int main(int argc, char* argv[])
         }
     }
 #endif
+    const QString workspaceModeValue = arguments.value(workspaceModeOption);
+    if ((workspaceModeValue != "project" && workspaceModeValue != "multi-project") ||
+        arguments.values(workspaceModeOption).size() != 1)
+    {
+        diagnostics << "Expected --workspace-mode project or multi-project.\n";
+        return 2;
+    }
+    const auto workspaceMode =
+        workspaceModeValue == "multi-project" ? treemcp::WorkspaceMode::MultiProject : treemcp::WorkspaceMode::Project;
+    if (call && workspaceMode == treemcp::WorkspaceMode::MultiProject) {
+        diagnostics << "--workspace-mode multi-project is only available over MCP. Use --workspace-root for call.\n";
+        return 2;
+    }
     bool validWorkers = false;
     const int workers = arguments.value(workersOption).toInt(&validWorkers);
     if (!validWorkers || workers < 1 || workers > 8) {
@@ -242,7 +262,7 @@ int main(int argc, char* argv[])
         return 2;
     }
     if (!arguments.isSet(selfCheckOption)) {
-        const treemcp::Workspace workspace { treemcp::WorkspaceNode::openRoot(arguments.value(workspaceOption)),
+        const treemcp::Workspace workspace { arguments.value(workspaceOption),
                                              { ignoredDirectories.begin(), ignoredDirectories.end() } };
         if (workspace.root->kind() != treemcp::NodeKind::Directory) {
             diagnostics << "Cannot open workspace root directory.\n";
@@ -265,7 +285,7 @@ int main(int argc, char* argv[])
                 return 1;
             }
         }
-        return treemcp::StdioServer::run(application, workspace, workers, maxBatchQueries);
+        return treemcp::StdioServer::run(application, workspace, workers, maxBatchQueries, {}, workspaceMode);
     }
 
     QTimer::singleShot(0, &application, []() {

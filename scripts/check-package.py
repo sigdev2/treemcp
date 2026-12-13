@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from threading import Timer
 
 
 def check(root, image):
@@ -17,10 +18,11 @@ def check(root, image):
     config = json.loads((integration / "opencode.json").read_bytes())["mcp"]["servers"]["treemcp"]
     guide = "references/cli-call.md"
     body = (skill / "SKILL.md").read_text(encoding="utf-8")
-    if (f"]({guide})" not in body or "name: structural-search" not in body or
+    if (f"]({guide})" not in body or "name: structural-search" not in body or "`check_workspace`" not in body or
             config["command"] != ["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "."] or config["cwd"] != "."):
         raise ValueError("Packaged OpenCode skill or server configuration mismatch")
-    example = re.search(r"call structural_search --args '([^'\n]+)'", (skill / guide).read_text(encoding="utf-8"))
+    example = re.search(r"call structural_search --args - <<'JSON'\n([^\n]+)\nJSON",
+                        (skill / guide).read_text(encoding="utf-8"))
     args = json.loads(example[1])
     prefix = []
     runtime = root
@@ -49,21 +51,55 @@ def check(root, image):
          "clientInfo": {"name": "package-check", "version": "1"}}},
         {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list", "params": {}},
     ]
-    wire = "".join(json.dumps({"jsonrpc": "2.0", **f}) + "\n" for f in frames)
-    init, catalog = map(json.loads, run("--workspace-root", str(workspace), data=wire).splitlines())
-    expected = {"languages", "syntax_tree", "query_validate", "structural_search", "batch_search"}
+    with subprocess.Popen([*command, "--workspace-root", str(workspace)], cwd=root, env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, encoding="utf-8") as process:
+        watchdog = Timer(120, process.kill)
+        watchdog.start()
+        try:
+            def send(frame):
+                process.stdin.write(json.dumps({"jsonrpc": "2.0", **frame}) + "\n")
+                process.stdin.flush()
+
+            def call(ident, name, arguments):
+                send({"id": ident, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
+                reply = json.loads(process.stdout.readline())
+                if reply.get("id") != ident or reply.get("result", {}).get("isError"):
+                    raise ValueError(f"Unexpected packaged {name} response: {reply}")
+                return reply["result"]["structuredContent"]
+
+            for frame in frames:
+                send(frame)
+            init, catalog = (json.loads(process.stdout.readline()) for _ in range(2))
+            match = call(3, "check_workspace", {"projectRoot": str(workspace)})
+            if not match["matches"] or not match["workspaceId"]:
+                raise ValueError(f"Packaged project check failed: {match}")
+            miss = call(4, "check_workspace", {"projectRoot": str(workspace.parent)})
+            if miss != {"matches": False}:
+                raise ValueError(f"Packaged project check matched a different root: {miss}")
+            mcp_result = call(5, "structural_search", dict(args, workspaceId=match["workspaceId"]))
+        finally:
+            process.stdin.close()
+            status = process.wait(timeout=120)
+            watchdog.cancel()
+        if status or process.stderr.read() or process.stdout.read():
+            raise ValueError("Unexpected output or exit from packaged MCP server")
+    expected = {"languages", "syntax_tree", "query_validate", "structural_search", "batch_search", "check_workspace"}
     names = [tool["name"] for tool in catalog["result"]["tools"]]
     if (init["id"] != 1 or init["result"]["protocolVersion"] != "2025-11-25" or
             catalog["id"] != 2 or set(names) != expected or len(names) != len(expected)):
         raise ValueError("Unexpected packaged MCP catalog or handshake")
+    workspace_schema = json.loads((root / doc / "schemas/check_workspace.json").read_bytes())
+    if workspace_schema != next(tool for tool in catalog["result"]["tools"] if tool["name"] == "check_workspace"):
+        raise ValueError("Packaged check_workspace schema disagrees with tools/list")
     result = json.loads(run("--workspace-root", str(workspace), "call", "structural_search", "--args", "-",
                             data=json.dumps(args)))
     match, = result["matches"]
     capture, = match["captures"]
-    if (match["path"] != "src/worker.py" or capture["text"] != "refresh" or capture["textTruncated"] or
+    if (result != mcp_result or match["path"] != "src/worker.py" or capture["text"] != "refresh" or capture["textTruncated"] or
             match["capturesTruncated"] or any(result[k] for k in ("truncated", "incomplete", "hasSyntaxErrors"))):
         raise ValueError(f"Unexpected packaged CLI result: {result}")
-    print("Self-check, five MCP tools, OpenCode configuration, skill reference and CLI capture 'refresh' passed.")
+    print("Self-check, six MCP tools, project selection and the packaged CLI guide capture 'refresh' passed.")
 
 
 if __name__ == "__main__":

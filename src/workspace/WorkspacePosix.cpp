@@ -111,7 +111,10 @@ WorkspaceNode::~WorkspaceNode()
 WorkspaceNode WorkspaceNode::openRoot(const QString& path)
 {
     const int fd = open(QFile::encodeName(path).constData(), DIRECTORY_FLAGS | O_NOFOLLOW | O_CLOEXEC);
-    return WorkspaceNode(fd >= 0 ? NodeKind::Directory : NodeKind::Error, fd);
+    if (fd >= 0) {
+        return WorkspaceNode(NodeKind::Directory, fd);
+    }
+    return WorkspaceNode(errno == ENOENT || errno == ENOTDIR || errno == ELOOP ? NodeKind::Missing : NodeKind::Error);
 }
 
 WorkspaceNode WorkspaceNode::child(const QString& component) const
@@ -119,11 +122,14 @@ WorkspaceNode WorkspaceNode::child(const QString& component) const
     return child(component, {});
 }
 
-void WorkspaceNode::exactChildren(std::span<ExactChildLookup> children, const std::function<bool()>& stop) const
+void WorkspaceNode::exactChildren(
+    std::span<ExactChildLookup> children,
+    const std::function<bool()>& stop,
+    bool directoriesOnly) const
 {
     size_t unresolved = 0;
     for (auto& lookup : children) {
-        lookup.result.emplace(child(lookup.name, [](NodeKind) { return true; }));
+        lookup.result.emplace(openChild(lookup.name, {}, true, directoriesOnly));
         unresolved += lookup.result->kind() == NodeKind::Unknown;
     }
     if (!unresolved) {
@@ -140,7 +146,7 @@ void WorkspaceNode::exactChildren(std::span<ExactChildLookup> children, const st
         }
         for (auto& lookup : children) {
             if (lookup.result->kind() == NodeKind::Unknown && lookup.name == name) {
-                lookup.result.emplace(child(name));
+                lookup.result.emplace(openChild(name, {}, false, directoriesOnly));
                 --unresolved;
             }
         }
@@ -148,12 +154,17 @@ void WorkspaceNode::exactChildren(std::span<ExactChildLookup> children, const st
     });
     for (auto& lookup : children) {
         if (lookup.result->kind() == NodeKind::Unknown) {
-            lookup.result.emplace(WorkspaceNode(listed && !interrupted ? NodeKind::Missing : NodeKind::Error));
+            const auto kind = directoriesOnly && entries > MAX_DIRECTORY_ENTRIES ? NodeKind::Limit
+                : listed && !interrupted                                         ? NodeKind::Missing
+                                                                                 : NodeKind::Error;
+            lookup.result.emplace(WorkspaceNode(kind));
         }
     }
 }
 
-WorkspaceNode WorkspaceNode::child(const QString& component, const ChildFilter& accept) const
+WorkspaceNode
+    WorkspaceNode::openChild(const QString& component, const ChildFilter& accept, bool verifyExact, bool directoryOnly)
+        const
 {
     if (nodeKind != NodeKind::Directory || !validComponent(component)) {
         return WorkspaceNode(NodeKind::Error);
@@ -161,15 +172,21 @@ WorkspaceNode WorkspaceNode::child(const QString& component, const ChildFilter& 
     const QByteArray name = component.toUtf8();
     struct stat entry {};
     if (fstatat(static_cast<int>(native), name.constData(), &entry, AT_SYMLINK_NOFOLLOW) < 0) {
+        if (directoryOnly && errno == ENAMETOOLONG) {
+            return WorkspaceNode(NodeKind::Limit);
+        }
         return WorkspaceNode(errno == ENOENT || errno == ENAMETOOLONG ? NodeKind::Missing : NodeKind::Error);
     }
-    if (accept && !exactLookup(static_cast<int>(native), name)) {
+    if (verifyExact && !exactLookup(static_cast<int>(native), name)) {
         return WorkspaceNode(NodeKind::Unknown);
     }
     if (!S_ISREG(entry.st_mode) && !S_ISDIR(entry.st_mode)) {
         return WorkspaceNode(NodeKind::Excluded);
     }
     const bool directory = S_ISDIR(entry.st_mode);
+    if (directoryOnly && !directory) {
+        return WorkspaceNode(NodeKind::Missing);
+    }
     if (accept && !accept(directory ? NodeKind::Directory : NodeKind::File)) {
         return WorkspaceNode(NodeKind::Excluded);
     }
@@ -256,6 +273,16 @@ std::optional<FileStamp> WorkspaceNode::stamp() const
         return std::nullopt;
     }
     return fileStamp(info);
+}
+
+std::optional<DirectoryIdentity> WorkspaceNode::directoryIdentity() const
+{
+    struct stat info {};
+    // Looking up "." requires search access, including on descriptors opened with O_PATH.
+    if (kind() != NodeKind::Directory || fstatat(static_cast<int>(native), ".", &info, AT_SYMLINK_NOFOLLOW) < 0) {
+        return std::nullopt;
+    }
+    return DirectoryIdentity { info.st_dev, info.st_ino };
 }
 
 std::optional<FileStamp> WorkspaceNode::entryStamp(const WorkspaceNode& parent, const QString& name) const

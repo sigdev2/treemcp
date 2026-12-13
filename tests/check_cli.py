@@ -1,8 +1,11 @@
 """Compare one-shot tool calls with MCP and verify the CLI process contract."""
 
+import base64
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,12 +13,40 @@ import tempfile
 from check_workspace import captures, wire_session, write
 
 
+def check_guide_shell(executable, base):
+    guide = (Path(__file__).resolve().parents[1] / "integrations/opencode-v2/.opencode/skills" /
+             "structural-search/references/cli-call.md").read_text(encoding="utf-8")
+    project = base / "project \u03b2"
+    cwd = project / "modules"
+    write(project, "src/worker.py", "def editor_marker(): pass\n")
+    write(cwd, "src/worker.py", "def cwd_marker(): pass\n")
+    binary = base / "tool \u03b2" / executable.name
+    binary.parent.mkdir()
+    env = dict(os.environ, TREEMCP_EXECUTABLE=str(binary), TEST_EDITOR_ROOT=str(project))
+    if os.name == "nt":
+        shutil.copy2(executable, binary)
+        env["PATH"] = str(executable.parent) + os.pathsep + env["PATH"]
+        script = re.search(r"```powershell\n(.*?)\n```", guide, re.S)[1]
+        script = re.sub(r"^\$projectRoot = .*", "$projectRoot = $env:TEST_EDITOR_ROOT", script, count=1)
+        powershell = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        script = "$ProgressPreference = 'SilentlyContinue'\n" + script + "\nexit $LASTEXITCODE"
+        encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+        command = [powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+    else:
+        binary.symlink_to(executable)
+        script = re.search(r"```sh\n(.*?)\n```", guide, re.S)[1]
+        script = re.sub(r"^project_root=.*", 'project_root="$TEST_EDITOR_ROOT"', script, count=1)
+        command = ["bash", "-eu", "-c", script]
+    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, timeout=10, check=True)
+    assert not result.stderr and captures(json.loads(result.stdout)) == [("src/worker.py", "editor_marker")], result
+
+
 def check_input_schema(spec, *, array_item=False):
     """Keep shipped input descriptors within the subset enforced by validateArguments."""
     kind = spec["type"]
     keys = set(spec) - {"type", "description"}
     if kind == "object":
-        assert keys <= {"properties", "required", "additionalProperties", "oneOf", "dependentRequired"}, spec
+        assert keys <= {"properties", "required", "additionalProperties", "oneOf", "dependentRequired", "not"}, spec
         assert spec["additionalProperties"] is False
         properties = spec["properties"]
         assert set(spec.get("required", [])) <= properties.keys()
@@ -24,6 +55,8 @@ def check_input_schema(spec, *, array_item=False):
             assert set(option) == {"required"} and option["required"] and set(option["required"]) <= properties.keys()
         for key, needed in spec.get("dependentRequired", {}).items():
             assert key in properties and set(needed) <= properties.keys()
+        if "not" in spec:
+            assert spec["not"] == {"required": ["source", "workspaceId"]}, spec
         for field in properties.values():
             assert field["type"] in {"array", "string", "integer"}
             check_input_schema(field)
@@ -112,6 +145,15 @@ def check(executable, root, workers):
         assert json.loads(child.stdout.read())["languages"] and not child.stderr.read()
 
     invoke("missing_tool", exit_code=2, message=b"Unknown tool")
+    invoke("check_workspace", exit_code=2, message=b"only available over MCP")
+    invoke("structural_search", "--args", json.dumps(dict(scoped, workspaceId="mcp-id")),
+           exit_code=1, message=b"only available over MCP")
+    for mode, diagnosis in (("multi-project", b"only available over MCP"), ("mult-project", b"Expected --workspace-mode")):
+        rejected = subprocess.run([*command, "--workspace-mode", mode, "call", "languages"],
+                                  capture_output=True, timeout=5)
+        assert rejected.returncode == 2 and diagnosis in rejected.stderr, rejected
+    help_text = subprocess.run([executable, "--help"], capture_output=True, timeout=5, check=True).stderr
+    assert b"--workspace-mode" in help_text and b"multi-project" in help_text, help_text
     invoke("syntax_tree", "--args", json.dumps({**language, "path": "../outside.py"}),
            exit_code=1, message=b"Expected a relative workspace path")
     invoke("structural_search", "--args", json.dumps({**single, "query": "(missing_node)"}),
@@ -139,6 +181,7 @@ def check(executable, root, workers):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
+        check_guide_shell(Path(sys.argv[1]).resolve(), Path(temp))
         for workers in (1, 8):
             root = Path(temp) / f"workspace with spaces {workers}"
             check(Path(sys.argv[1]).resolve(), root, workers)

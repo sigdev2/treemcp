@@ -1,4 +1,4 @@
-"""Run all five MCP tools with a read-only workspace and working directory."""
+"""Run all six MCP tools with a read-only workspace and working directory."""
 
 import argparse
 from contextlib import contextmanager
@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from check_workspace import captures, wire_session
+from check_workspace import captures, check_invalid_workspace, wire_session
 
 
 def drop_write_override():
@@ -51,6 +51,8 @@ def exercise(program, prefix=()):
         cwd = Path(temp)
         root = cwd / "workspace"
         root.mkdir()
+        outside = cwd / "project-probe-existing"
+        outside.mkdir()
         source = root / "acceptance_fixture.py"
         contents = b"expected = 1\n"
         source.write_bytes(contents)
@@ -72,19 +74,27 @@ def exercise(program, prefix=()):
                 assert "python" in {entry["id"] for entry in languages}
                 query = dict(language="python", query="(identifier) @name")
                 assert call("query_validate", **query)["valid"]
-                tree = call("syntax_tree", language="python", path=source.name)
+                match = call("check_workspace", projectRoot=str(root))
+                assert match["matches"] is True and match["workspaceId"], match
+                for directory in (outside, cwd / "project-probe-absent"):
+                    assert call("check_workspace", projectRoot=str(directory)) == {"matches": False}
+                selection = dict(workspaceId=match["workspaceId"])
+                rejected = request("tools/call", {"name": "syntax_tree", "arguments": {
+                    "language": "python", "path": source.name, "workspaceId": "foreign-session"}})
+                check_invalid_workspace(rejected)
+                tree = call("syntax_tree", language="python", path=source.name, **selection)
                 assert tree["nodes"][0]["type"] == "module" and not tree["hasSyntaxErrors"]
                 for _ in range(2):
-                    single = call("structural_search", paths=["."], **query)
-                    batch = call("batch_search", paths=["."], queries=[dict(query, id="names")])
+                    single = call("structural_search", paths=["."], **query, **selection)
+                    batch = call("batch_search", paths=["."], queries=[dict(query, id="names")], **selection)
                     item, = batch["items"]
                     assert not single["incomplete"] and not batch["incomplete"]
                     assert item["id"] == "names" and item["matches"] == single["matches"]
                     assert captures(single) == [(source.name, "expected")]
                     assert batch["stats"]["filesRead"] == batch["stats"]["treeBuilds"] == 1
-            assert set(cwd.rglob("*")) == {root, source} and source.read_bytes() == contents
+            assert set(cwd.rglob("*")) == {root, source, outside} and source.read_bytes() == contents
     print(f"{os.name}: creation in cwd and workspace and writing source denied; "
-          "languages, query_validate, syntax_tree, structural_search and batch_search passed")
+          "all six MCP tools passed, including check_workspace and file calls with its ID")
     return sizes
 
 

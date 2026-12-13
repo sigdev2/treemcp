@@ -1,7 +1,20 @@
 # Security and resource limits
 
-A stdio session owns an immutable workspace directory handle. Tool inputs select
-relative names and the standalone root selector `.`. The directory walk streams
+A stdio session owns an immutable startup directory handle. `check_workspace`
+first compares the absolute project path against the configured startup path by
+component. Requests outside the configured scope return a negative match
+without opening the requested path. In `multi-project` mode, selection walks
+strict descendants from the startup handle and rejects hidden entries,
+configured directory exclusions, symlinks and reparse points. Ignore files
+apply from the selected project's root downward.
+
+File requests use project-relative names and the standalone root selector `.`.
+An explicit workspace ID binds a session to a directory and its path from the
+startup root. Before a new file request reads source, the server checks the
+directory identities along that path. An admitted operation keeps its project
+handle for the rest of the request. The registry holds at most 64 projects and
+releases them at session shutdown. The check budget includes worker queue time.
+The directory walk streams
 entries through open handles and applies scoped ignore and filter rules before
 reading source. [Workspace inputs, filters and active limits](../user/tools.md#workspace-files)
 
@@ -62,7 +75,7 @@ Git with case-sensitive matching and empty external exclude sources.
 
 The process boundary includes Qt Core and its bundled dependencies. Windows
 Qt imports Winsock and network management system DLLs. On Linux, Qt depends
-on ICU and GLib. The release traces exercised all five tools and recorded
+on ICU and GLib. The v1.0.0 release traces exercised its five tools and recorded
 one process, read-only source access and no network operations. The file
 identity, replacement, cancellation, overload and repeated-request checks
 cover the workspace and request boundaries exercised by the packaged server.

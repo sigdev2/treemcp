@@ -11,7 +11,13 @@ namespace treemcp {
 
 struct PreparedGlobs;
 
+enum class WorkspaceMode {
+    Project,
+    MultiProject
+};
+
 struct Workspace {
+    Workspace(const QString& directory, QSet<QString> exclusions);
     Workspace(WorkspaceNode directory, QSet<QString> exclusions) :
             root(std::make_shared<WorkspaceNode>(std::move(directory))),
             ignoredDirectories(std::move(exclusions))
@@ -19,7 +25,31 @@ struct Workspace {
     }
     std::shared_ptr<const WorkspaceNode> root;
     QSet<QString> ignoredDirectories;
+    QString startupPath;
+    QString startupMatchPath;
+    std::optional<DirectoryIdentity> startupIdentity;
 };
+
+struct ProjectWorkspace {
+    QStringList relativePath;
+    QList<DirectoryIdentity> lineage;
+    Workspace workspace;
+};
+
+struct ProjectOpenError {
+    QString message;
+    bool invalidates = false;
+};
+
+// An empty result identifies a valid path that the server does not serve.
+using ProjectResolution = std::variant<std::monostate, ProjectWorkspace, ProjectOpenError>;
+ProjectResolution resolveProject(
+    const Workspace& startup,
+    WorkspaceMode mode,
+    const QString& projectRoot,
+    const std::function<bool()>& stop);
+ProjectResolution
+    openProject(const Workspace& startup, const QStringList& relativePath, const std::function<bool()>& stop);
 
 struct BinaryFile {};
 using SourceRead = std::variant<QByteArray, QString, BinaryFile>;

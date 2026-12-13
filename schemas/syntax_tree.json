@@ -1,6 +1,6 @@
 {
   "name": "syntax_tree",
-  "description": "Inspect the syntax nodes of one inline source or workspace file in preorder. Depth zero is the root.",
+  "description": "Inspect syntax nodes in preorder. Depth zero is the root. For a file over MCP, first call check_workspace with the editor project root and pass its workspaceId with path.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -10,6 +10,7 @@
         "enum": ["cpp", "python", "c", "rust", "javascript", "typescript", "tsx", "go", "java"]
       },
       "path": { "type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096 },
+      "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "x-maxUtf8Bytes": 64 },
       "source": {
         "type": "string",
         "minLength": 0,
@@ -30,6 +31,7 @@
       }
     },
     "oneOf": [{ "required": ["source"] }, { "required": ["path"] }],
+    "not": { "required": ["source", "workspaceId"] },
     "required": ["language"],
     "additionalProperties": false
   },

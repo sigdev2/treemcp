@@ -54,3 +54,25 @@ query passed to `query_validate` is a successful validation call with
 `valid: false`. Preserve these distinctions when changing dispatch or schemas.
 Successful calls expose the same object as `structuredContent` and compact
 JSON in text content. [Tool contracts](../user/tools.md)
+
+## Workspace selection
+
+`tools/list` publishes `check_workspace` and the file argument schemas for
+the active `--workspace-mode`. The check has a five-second budget from input
+arrival. Its result is either `{"matches":true,"workspaceId":"…"}` or
+`{"matches":false}`. The session retains up to 64 registered directories.
+Repeating a check for the same directory reuses its ID, including at capacity.
+A replacement at the same path takes over its slot with a new ID. A late
+check that observed the old directory cannot displace the new registration.
+Capacity, I/O and forbidden traversal failures use tool errors.
+
+`project` accepts the startup directory and keeps compatibility with file calls
+that omit `workspaceId`. `multi-project` accepts a strict descendant and
+requires the ID on file calls. The ID is a top-level field on each call, including
+batch, and is invalid with `source`. Calls without files need no registration.
+Unknown or stale IDs produce `isError: true` with
+`_meta["treemcp/errorCode"] = "invalid_workspace_id"` before source reads.
+
+Each file request retains its chosen directory. Subsequent selection of another
+project has no effect on that request. Check the project again after reconnecting.
+The one-shot `call` command selects the directory with `--workspace-root`.

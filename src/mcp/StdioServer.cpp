@@ -252,7 +252,13 @@ private:
 
 } // namespace
 
-int run(QCoreApplication& application, const Workspace& workspace, int workers, int maxBatchQueries, const Hooks& hooks)
+int run(
+    QCoreApplication& application,
+    const Workspace& workspace,
+    int workers,
+    int maxBatchQueries,
+    const Hooks& hooks,
+    WorkspaceMode mode)
 try {
 #ifndef Q_OS_WIN
     std::signal(SIGPIPE, SIG_IGN);
@@ -295,7 +301,7 @@ try {
             fail();
         }
     };
-    Session session(workspace, workers, publish, maxBatchQueries, fail, hooks.beforeCompletionPost);
+    Session session(workspace, workers, publish, maxBatchQueries, fail, hooks.beforeCompletionPost, mode);
     Framer framer;
     [[maybe_unused]] SearchProfile::Clock::time_point inputArrived;
     const Framer::Receiver receive = [&](QByteArrayView frame) {

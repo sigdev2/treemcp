@@ -11,7 +11,8 @@ ASan/UBSan, TSan and fuzz jobs. CI checks formatting with clang-format 15.
 
 | Area | Acceptance check | Where to look |
 | --- | --- | --- |
-| Freshness and persistence | All five tools operate in read-only directories. Repeated calls see edits and deletions. The process writes only protocol output and native synchronization events during the trace, starts no child and opens no socket. Request allocations are freed after the reply is released. | `workspace.read-only`, Release process traces, Linux ASan `search.request-cleanup` and `protocol.session-memory` |
+| Freshness and persistence | All six tools operate in read-only directories. File calls use the ID issued by `check_workspace`. Repeated calls see edits and deletions. The process writes only protocol output and native synchronization events during the trace, starts no child and opens no socket. Request allocations are freed after the reply is released. | `workspace.read-only`, Release process traces, Linux ASan `search.request-cleanup` and `protocol.session-memory` |
+| Project selection | Compare project MCP, multi-project MCP and one-shot CLI with a nested working directory and known captures. Check project-relative ignores, disallowed paths, cross-session IDs, cancellation and races for the last registry slot. | `workspace.stdio`, `scheduler.stdio`, `scheduler.stdio-gates`, `search.cli` and SDK schema checks |
 | Wire protocol | Handshake and schemas match the pin. Correlate 1,000 interleaved IDs. Recover from malformed input, cancel queued and running work, suppress unpublished replies and shut down with work outstanding. | `protocol.decoder`, `protocol.stdio`, `scheduler.stdio`, `scheduler.publication`, `search.cli`, SDK 1.26.0 |
 | Filesystem boundary | Reject escaping paths and swapped links/junctions. Validate opened handles, retry one changed read, check ignore rules, hidden/binary files, overlapping paths and traversal bounds. | `workspace.stdio`, `workspace.entry-replacement`, `workspace.changed-read`, `workspace.ignore`, Git fixture comparison, Linux `workspace.traversal-limits` |
 | Batch results | Compare 16 queries over 1,000 files and two over 10,000 with independent singles and known captures. Verify one read per unique file and one parse per file/grammar, even with overlapping paths. Invalid request structures fail before reads and invalid items leave valid items usable. | `batch.corpus`, `batch.correctness`, Linux `batch.shared-work` |
@@ -31,6 +32,7 @@ Run from the checkout with the binary's runtime libraries available.
 | Check | Prerequisites and command |
 | --- | --- |
 | SDK | Install `mcp==1.26.0` in a development environment. Run `python tests/check_sdk.py <binary>`. |
+| UNC project selection | On Windows, set `TREEMCP_UNC_TEST_DIR` to a writable directory on a configured UNC share before running `workspace.stdio`. |
 | Ignore behavior | Run `python -B tests/check_ignore.py <binary> --git`. The committed fixtures also run offline in CTest. |
 | Process trace | Run `python -B tests/check_process_trace.py <binary> <new-output-dir>`. Linux needs strace and setpriv for root. Windows needs `--nttrace <path-to-NtTrace64.exe>` and the matching NtTrace.cfg beside it. [NtTrace 1.1](https://github.com/rogerorr/NtTrace/releases/tag/v1.1) |
 | Coverage | Configure a fresh Debug tree with `-DCMAKE_CXX_FLAGS=--coverage -fprofile-update=atomic` as one CMake argument. Build, run all CTest suites, then run `python scripts/test-coverage.py <build-dir> --missed` with matching gcov. Platform and compiler affect the denominator. |
@@ -40,7 +42,8 @@ Run from the checkout with the binary's runtime libraries available.
 Use Python 3, Git, OpenCode 2.1.4, a tool-capable local OpenAI-compatible endpoint
 and POSIX shell syntax (Git Bash on Windows). Run the scenario driver against
 either a checkout binary or the extracted package. For a checkout omit
-`--package-root`. [Scenario driver](../../tests/check_opencode.py) · [Fixture](../../tests/fixtures/opencode)
+`--package-root`. Use `--project-routing-only` to run the two cases with a live
+server that matches or serves a different project. [Scenario driver](../../tests/check_opencode.py) · [Fixture](../../tests/fixtures/opencode)
 
 ```sh
 python tests/check_opencode.py /path/to/bin/treemcp \
@@ -48,10 +51,15 @@ python tests/check_opencode.py /path/to/bin/treemcp \
   --package-root /path/to/extracted-package
 ```
 
-Inspect actual tool names, arguments and captures in the trace. The C validation
-case sends `(missing_node)` and expects an unknown node at byte offset 1. Both
-fallback cases require a guide read followed by one shell call. Run them with
-the disabled server configured for two workers. [Qualification results](release-evidence.md#opencode-scenarios)
+Inspect tool names, arguments and captures in the trace. The C validation
+case sends `(missing_node)` and expects an unknown node at byte offset 1.
+For file calls, the driver checks that the project probe comes first and that
+the search uses its ID. For CLI fallback, it checks the guide read, the
+absolute root passed to the shell and the selected project's marker. The same
+driver can present an older catalog, disconnect, or supply malformed and stale
+IDs while keeping file calls on the real server. The
+v1.0.0 qualification results describe the five-tool server and its original
+fallback scenarios. [Qualification results](release-evidence.md#opencode-scenarios)
 
 ## Sanitizers and fuzzing
 

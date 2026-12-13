@@ -17,10 +17,10 @@ if not __debug__:
 
 @contextmanager
 def wire_session(executable, root, *options, default_root=False, prefix=(), reply_sizes=None, process=None, env=None,
-                 expected_status=0):
+                 expected_status=0, cwd=None):
     command = [executable, *options] if default_root else [executable, "--workspace-root", root, *options]
     with subprocess.Popen(
-        [*prefix, *command], cwd=root if default_root else root.parent, env=env,
+        [*prefix, *command], cwd=cwd or (root if default_root else root.parent), env=env,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     ) as child:
         if process is not None:
@@ -126,6 +126,306 @@ def deny_read(path):
 
 def captures(result):
     return sorted((match["path"], match["captures"][0]["text"]) for match in result["matches"])
+
+
+def project_params(path):
+    return {"name": "check_workspace", "arguments": {"projectRoot": str(path)}}
+
+
+def checked_project(request, path):
+    result = request("tools/call", project_params(path))
+    assert not result.get("isError"), (path, result)
+    data = result["structuredContent"]
+    assert data == json.loads(result["content"][0]["text"]) and data["matches"] is True, result
+    assert isinstance(data["workspaceId"], str) and data["workspaceId"], result
+    return data["workspaceId"]
+
+
+def project_search(request, name, **args):
+    result = request("tools/call", {"name": name, "arguments": args})
+    assert not result.get("isError"), result
+    return result["structuredContent"]
+
+
+def check_invalid_workspace(result):
+    assert result.get("isError") and result["_meta"]["treemcp/errorCode"] == "invalid_workspace_id", result
+
+
+def check_windows_volume_root(executable, test_directory):
+    with tempfile.TemporaryDirectory(dir=test_directory) as temporary:
+        project = Path(temporary)
+        root = Path(project.anchor)
+        write(project, "worker.py", "volume_marker\n")
+        with wire_session(executable, root, "--workspace-mode", "multi-project", "--ignore-dir", "ignored-test-name",
+                          cwd=project) as (_, _, request):
+            identifier = checked_project(request, project)
+            payload = project_search(request, "structural_search", language="python", path="worker.py",
+                                     query="(identifier) @name", workspaceId=identifier)
+            assert captures(payload) == [("worker.py", "volume_marker")]
+            assert request("tools/call", project_params(root))["structuredContent"] == {"matches": False}
+
+
+def check_projects(executable, base):
+    shared = base / "projects"
+    a, b = shared / "A", shared / "team" / "Pr\u043eject B"
+    plugin = b / "modules/plugin"
+    cwd = b / "modules"
+    query = {"language": "python", "query": "(function_definition name: (identifier) @name)"}
+    write(a, "src/worker.py", "def alpha(): pass\n")
+    expected = [("modules/local.py", "beta_local"), ("modules/plugin-old/src/worker.py", "neighbor"),
+                ("modules/plugin/src/worker.py", "plugin"), ("src/worker.py", "beta")]
+    for path, name in expected:
+        write(b, path, f"def {name}(): pass\n")
+    write(shared, ".gitignore", "team/\n")
+    write(b, ".gitignore", "/src/ignored.py\n")
+    write(b, "modules/.ignore", "/hidden.py\n")
+    for name in ("src/ignored.py", "modules/hidden.py", "generated/worker.py"):
+        write(b, name, "def unwanted(): pass\n")
+    (shared / "empty").mkdir()
+    (shared / ".hidden").mkdir()
+    write(shared, "file.py", "def ordinary_file(): pass\n")
+    other = base / "projects-old" / "B"
+    write(other, "src/worker.py", "def outside(): pass\n")
+    junction_or_link(other, shared / "redirect")
+    options = ("--ignore-dir", "generated")
+
+    def search(request, paths, workspace_id=None, **kwargs):
+        args = {**query, **kwargs, "paths": paths}
+        if workspace_id is not None:
+            args["workspaceId"] = workspace_id
+        return project_search(request, "structural_search", **args)
+
+    def check_without_project(request):
+        assert project_search(request, "languages")["languages"]
+        assert project_search(request, "query_validate", **query)["valid"]
+        assert project_search(request, "syntax_tree", language="python", source="pass")["nodes"]
+        assert project_search(request, "structural_search", **query, source="def inline(): pass\n")["matches"]
+
+    def cli(root, name, args):
+        reply = subprocess.run([executable, "--workspace-root", root, *options, "call", name, "--args", "-"],
+                               cwd=cwd, input=json.dumps(args).encode(), capture_output=True, timeout=5, check=True)
+        assert reply.stderr == b"", reply.stderr
+        return json.loads(reply.stdout)
+
+    def check_filters_and_limits(request, identifier):
+        paths = [".", "modules"]
+        filtered = search(request, paths, identifier, include=["/src/**"])
+        assert captures(filtered) == [expected[-1]]
+        assert filtered == cli(b, "structural_search", dict(query, paths=paths, include=["/src/**"]))
+        fixture = write(b, "src/limits.py", "def first(): pass\ndef second(): pass\n")
+        limited = search(request, ["src/limits.py"], identifier, maxMatches=1)
+        assert limited == cli(b, "structural_search", dict(query, paths=["src/limits.py"], maxMatches=1))
+        assert limited["truncated"] and captures(limited) == [("src/limits.py", "first")], limited
+        fixture.unlink()
+
+    if os.name == "posix":
+        # The operator's path is resolved by the kernel, including a parent after a link.
+        physical = base / "physical-project"
+        write(physical, "worker.py", "def physical_marker(): pass\n")
+        (physical / "subdir").mkdir()
+        link = base / "project-link"
+        link.symlink_to(physical / "subdir")
+        configured = link / ".."
+        assert captures(cli(configured, "structural_search", dict(query, path="worker.py"))) == [
+            ("worker.py", "physical_marker")]
+        with wire_session(executable, configured, cwd=base) as (_, _, request):
+            identifier = checked_project(request, physical)
+            assert request("tools/call", project_params(base))["structuredContent"] == {"matches": False}
+            assert captures(search(request, ["worker.py"], identifier)) == [("worker.py", "physical_marker")]
+            link.unlink()
+            link.symlink_to(a)
+            check_invalid_workspace(request("tools/call", {"name": "structural_search", "arguments":
+                                    dict(query, paths=["."], workspaceId=identifier)}))
+
+    choices = [(["."], expected), (["modules"], expected[:3]), ([".", "modules"], expected)]
+    cli_results = {}
+    mode = (*options, "--workspace-mode", "multi-project")
+    # Exercise the fallback in order, with the shell one level below the editor root.
+    with wire_session(executable, a, *options, cwd=cwd) as (_, _, request):
+        assert request("tools/call", project_params(b))["structuredContent"] == {"matches": False}
+        for paths, wanted in choices:
+            result = cli(b, "structural_search", dict(query, paths=paths))
+            assert captures(result) == wanted
+            cli_results[tuple(paths)] = result
+        bad = request("tools/call", {"name": "structural_search", "arguments": dict(query, path="src/worker.py",
+                                                                                 workspaceId="foreign")})
+        check_invalid_workspace(bad)
+    for root, flags in ((b, options), (shared, mode)):
+        with wire_session(executable, root, *flags, cwd=cwd) as (_, _, request):
+            check_without_project(request)
+            identifier = checked_project(request, b)
+            for paths, _ in choices:
+                assert search(request, paths, identifier) == cli_results[tuple(paths)]
+
+    cwd = plugin / "src"
+    for paths, _ in choices:
+        assert cli(b, "structural_search", dict(query, paths=paths)) == cli_results[tuple(paths)]
+    batch = {"paths": [".", "modules"], "queries": [
+        dict(query, id="functions"), dict(query, id="modules", query="(module) @module")]}
+    partial = dict(batch, paths=["src", "missing"])
+    batches = [(args, cli(b, "batch_search", args)) for args in (batch, partial)]
+    for match in cli_results[(".",)]["matches"]:
+        capture, = match["captures"]
+        assert capture["range"] == {"startByte": 4, "endByte": 4 + len(capture["text"]),
+                                    "startRow": 0, "endRow": 0, "startColumn": 4,
+                                    "endColumn": 4 + len(capture["text"])}, capture
+    with wire_session(executable, b, *options, "--workspace-mode", "project", cwd=cwd) as (_, _, request):
+        b_id = checked_project(request, b)
+        assert request("tools/call", project_params(plugin))["structuredContent"] == {"matches": False}
+        assert captures(cli(plugin, "structural_search", dict(query, paths=["."]))) == [("src/worker.py", "plugin")]
+        for paths, wanted in choices:
+            assert captures(search(request, paths)) == wanted
+            assert search(request, paths, b_id) == cli_results[tuple(paths)]
+        for args, wanted in batches:
+            assert project_search(request, "batch_search", **args, workspaceId=b_id) == wanted
+        check_filters_and_limits(request, b_id)
+
+    with wire_session(executable, shared, *mode, cwd=cwd) as (_, _, request):
+        a_id = checked_project(request, a)
+        b_id = checked_project(request, b)
+        assert checked_project(request, str(b) + os.sep) == b_id
+        if os.name == "nt":
+            assert checked_project(request, b.as_posix()[0].swapcase() + b.as_posix()[1:]) == b_id
+        plugin_id = checked_project(request, plugin)
+        assert len({a_id, b_id, plugin_id}) == 3
+        assert captures(search(request, ["."], a_id)) == [("src/worker.py", "alpha")]
+        assert captures(search(request, ["."], plugin_id)) == [("src/worker.py", "plugin")]
+        for paths, wanted in choices:
+            result = search(request, paths, b_id)
+            assert captures(result) == wanted and result == cli_results[tuple(paths)], result
+        check_filters_and_limits(request, b_id)
+        tree = project_search(request, "syntax_tree", language="python", path="src/worker.py",
+                              maxDepth=0, workspaceId=b_id)
+        assert tree["nodes"][0]["range"]["endByte"] == len("def beta(): pass\n"), tree
+        single = project_search(request, "structural_search", **query, path="src/worker.py", workspaceId=b_id)
+        assert captures(single) == [expected[-1]], single
+        for args, wanted in batches:
+            assert project_search(request, "batch_search", **args, workspaceId=b_id) == wanted
+        payload = batches[0][1]
+        assert [item["id"] for item in payload["items"]] == ["functions", "modules"]
+        assert captures(payload["items"][0]) == expected
+        payload = batches[1][1]
+        assert [entry["path"] for entry in payload["diagnostics"]] == ["missing"], payload
+        assert request("tools/call", {"name": "structural_search", "arguments": dict(query, paths=["."])})["isError"]
+        for path in (shared, other, other / "absent", shared / "missing", shared / "file.py"):
+            assert request("tools/call", project_params(path))["structuredContent"] == {"matches": False}, path
+        for path in (shared / "redirect", shared / ".hidden", b / "generated"):
+            assert request("tools/call", project_params(path))["isError"], path
+        if os.name == "posix" and os.pathconf(shared, "PC_NAME_MAX") == 255:
+            too_long = shared / ("\u00e9" * 128)
+            failure = request("tools/call", project_params(too_long))
+            assert failure["isError"] and "limit" in failure["content"][0]["text"], failure
+        for args in ({}, {"projectRoot": None}, {"projectRoot": 2}, {"projectRoot": ""}, {"projectRoot": "relative"},
+                     {"projectRoot": str(b) + "/../A"}, {"projectRoot": str(b) + "\0"}):
+            assert request("tools/call", {"name": "check_workspace", "arguments": args})["isError"], args
+        if os.name == "nt":
+            for path in (r"G:folder", r"\folder", r"\\?\G:\folder", r"\\.\NUL", r"\\host", r"\\host\share\..\B"):
+                assert request("tools/call", project_params(path))["isError"], path
+            for path in (r"\\unreachable-test-host\share\B", r"\\unreachable-test-host\other\B",
+                         ("Z" if shared.drive.upper() != "Z:" else "Y") + ":/projects/B"):
+                assert request("tools/call", project_params(path))["structuredContent"] == {"matches": False}, path
+        outside = str(shared) + "-off/" + "/".join(["\u00e9" * 100] * 19) + "/"
+        for length in (4095, 4096, 4097):
+            path = outside + "x" * (length - len(outside.encode()))
+            result = request("tools/call", project_params(path))
+            if length <= 4096:
+                assert result["structuredContent"] == {"matches": False}, result
+            else:
+                assert result["isError"], result
+        deepest = shared / ("d/" * 65)
+        deepest.mkdir(parents=True)
+        for depth, directory in ((63, deepest.parent.parent), (64, deepest.parent)):
+            write(directory, "worker.py", f"def level_{depth}(): pass\n")
+            identifier = checked_project(request, directory)
+            result = search(request, ["worker.py"], identifier)
+            assert captures(result) == [("worker.py", f"level_{depth}")], result
+        result = request("tools/call", project_params(deepest))
+        assert result["isError"] and "depth" in result["content"][0]["text"], result
+        empty = shared / "empty"
+        empty_id = checked_project(request, empty)
+        first = search(request, ["."], empty_id)
+        assert not first["matches"] and not first["incomplete"], first
+        write(empty, "new.py", "def added(): pass\n")
+        assert checked_project(request, empty) == empty_id
+        assert captures(search(request, ["."], empty_id)) == [("new.py", "added")]
+        if os.name == "posix" and os.geteuid() != 0:
+            denied = shared / "denied"
+            denied.mkdir()
+            denied.chmod(0)
+            try:
+                assert request("tools/call", project_params(denied))["isError"]
+            finally:
+                denied.chmod(0o700)
+        for names in (("CaseCheck", "casecheck"), ("\u00e9", "e\u0301")):
+            first, second = (shared / name for name in names)
+            first.mkdir()
+            try:
+                second.mkdir()
+            except FileExistsError:
+                print("Project spelling variants share one directory on this volume:", names)
+                continue
+            write(first, "worker.py", "def first_name(): pass\n")
+            write(second, "worker.py", "def second_name(): pass\n")
+            first_id, second_id = (checked_project(request, directory) for directory in (first, second))
+            assert first_id != second_id
+            assert captures(search(request, ["."], first_id)) == [("worker.py", "first_name")]
+            assert captures(search(request, ["."], second_id)) == [("worker.py", "second_name")]
+        held = shared / "held"
+        try:
+            b.rename(held)
+        except PermissionError:
+            assert os.name == "nt" and captures(search(request, ["src"], b_id)) == [expected[-1]]
+        else:
+            write(b, "src/worker.py", "def replacement(): pass\n")
+            args = dict(query, path="src/worker.py", workspaceId=b_id)
+            check_invalid_workspace(request("tools/call", {"name": "structural_search", "arguments": args}))
+            new_id = checked_project(request, b)
+            assert new_id != b_id and captures(search(request, ["."], new_id)) == [("src/worker.py", "replacement")]
+    if os.name == "nt" and not held.exists():
+        b.rename(held)
+        held.rename(b)
+    if os.name == "nt":
+        nested = shared / "ancestor" / "nested"
+        write(nested, "worker.py", "def pinned_marker(): pass\n")
+        for ancestor in (nested.parent, shared):
+            moved = ancestor.with_name(ancestor.name + "-moved")
+            with wire_session(executable, shared, *mode, cwd=base) as (_, _, request):
+                identifier = checked_project(request, nested)
+                try:
+                    ancestor.rename(moved)
+                except PermissionError:
+                    assert captures(search(request, ["."], identifier)) == [("worker.py", "pinned_marker")]
+                else:
+                    check_invalid_workspace(request("tools/call", {"name": "structural_search", "arguments":
+                                            dict(query, paths=["."], workspaceId=identifier)}))
+            if not moved.exists():
+                ancestor.rename(moved)
+            moved.rename(ancestor)
+    with wire_session(executable, shared, *mode) as (_, _, request):
+        args = dict(query, paths=["."], workspaceId=b_id)
+        check_invalid_workspace(request("tools/call", {"name": "structural_search", "arguments": args}))
+        assert checked_project(request, b) != b_id
+    if os.name == "posix":
+        intermediate = shared / "intermediate"
+        nested = intermediate / "nested"
+        write(nested, "worker.py", "def preserved(): pass\n")
+        with wire_session(executable, shared, *mode) as (_, _, request):
+            identity = checked_project(request, nested)
+            intermediate.rename(shared / "previous")
+            intermediate.mkdir()
+            (shared / "previous/nested").rename(nested)
+            file_call = {"name": "structural_search", "arguments": dict(query, paths=["."], workspaceId=identity)}
+            check_invalid_workspace(request("tools/call", file_call))
+            identity = checked_project(request, nested)
+            shared.rename(base / "old-root")
+            write(nested, "worker.py", "def wrong_root(): pass\n")
+            file_call["arguments"]["workspaceId"] = identity
+            check_invalid_workspace(request("tools/call", file_call))
+            assert request("tools/call", project_params(nested))["isError"]
+        with wire_session(executable, Path(base.anchor), *mode) as (_, _, request):
+            identity = checked_project(request, nested)
+            assert captures(search(request, ["."], identity)) == [("worker.py", "wrong_root")]
+            assert request("tools/call", project_params(Path(base.anchor)))["structuredContent"] == {"matches": False}
 
 
 def check_unicode_names(call, root):
@@ -490,7 +790,13 @@ def check_directory_swap(call, root, outside):
 
 def main():
     executable = str(Path(sys.argv[1]).resolve())
+    if os.name == "nt":
+        check_windows_volume_root(executable, Path.cwd())
+        if unc_directory := os.environ.get("TREEMCP_UNC_TEST_DIR"):
+            assert unc_directory.startswith("\\\\"), "Use a writable directory on a configured UNC share"
+            check_windows_volume_root(executable, unc_directory)
     with tempfile.TemporaryDirectory() as temp:
+        check_projects(executable, Path(temp))
         check_selector_spelling(executable, Path(temp) / "spelling")
         if mount := os.environ.get("TREEMCP_CASE_INSENSITIVE_TEST_DIR"):
             with tempfile.TemporaryDirectory(dir=mount) as mounted:

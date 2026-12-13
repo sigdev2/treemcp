@@ -16,8 +16,10 @@ if not __debug__:
     raise RuntimeError("The SDK check requires Python assertions.")
 
 
-async def check(executable: Path, workspace: Path) -> None:
-    server = StdioServerParameters(command=str(executable.resolve()), args=["--workspace-root", str(workspace)])
+async def check(executable: Path, workspace: Path, mode: str) -> None:
+    root = workspace if mode == "project" else workspace.parent
+    server = StdioServerParameters(command=str(executable.resolve()),
+                                  args=["--workspace-root", str(root), "--workspace-mode", mode])
     async with stdio_client(server) as streams:
         async with ClientSession(*streams) as client:
             handshake = await client.initialize()
@@ -26,7 +28,6 @@ async def check(executable: Path, workspace: Path) -> None:
             catalog = await client.list_tools()
             query = '((function_definition name: (identifier) @name) (#eq? @name "answer"))'
             source = "def answer():\n    return 42\n"
-            (workspace / "example.py").write_text(source, encoding="utf-8")
             examples = {
                 "languages": [{}],
                 "query_validate": [
@@ -43,14 +44,21 @@ async def check(executable: Path, workspace: Path) -> None:
                     {"id": "functions", "language": "python", "query": query},
                     {"id": "invalid", "language": "python", "query": "(unknown_node)"},
                 ]}],
+                "check_workspace": [{"projectRoot": str(workspace)}, {"projectRoot": str(root.parent)}],
             }
             assert [tool.name for tool in catalog.tools] == list(examples)
+            selected = await client.call_tool("check_workspace", {"projectRoot": str(workspace)})
+            identifier = selected.structuredContent["workspaceId"]
             for tool in catalog.tools:
                 Draft202012Validator.check_schema(tool.inputSchema)
                 Draft202012Validator.check_schema(tool.outputSchema)
                 inputs = Draft202012Validator(tool.inputSchema)
                 outputs = Draft202012Validator(tool.outputSchema)
-                for args in examples[tool.name]:
+                for original in examples[tool.name]:
+                    args = dict(original)
+                    file_call = "path" in args or "paths" in args
+                    if file_call:
+                        args["workspaceId"] = identifier
                     inputs.validate(args)
                     result = await client.call_tool(tool.name, args)
                     assert not result.isError
@@ -60,6 +68,30 @@ async def check(executable: Path, workspace: Path) -> None:
                         capture, = result.structuredContent["matches"][0]["captures"]
                         assert capture["name"] == "name" and capture["text"] == "answer"
                         assert (capture["range"]["startByte"], capture["range"]["endByte"]) == (4, 10)
+                    if file_call:
+                        del args["workspaceId"]
+                        assert inputs.is_valid(args) == (mode == "project"), (tool.name, args)
+                        assert bool((await client.call_tool(tool.name, args)).isError) == (mode == "multi-project")
+                        for invalid in ("", None, 123, "x" * 65):
+                            bad = dict(args, workspaceId=invalid)
+                            assert not inputs.is_valid(bad) and (await client.call_tool(tool.name, bad)).isError
+                        unknown = dict(args, workspaceId="x" * 64)
+                        inputs.validate(unknown)
+                        failure = await client.call_tool(tool.name, unknown)
+                        assert failure.isError and failure.meta["treemcp/errorCode"] == "invalid_workspace_id"
+                    elif tool.name != "check_workspace":
+                        bad = dict(args, workspaceId=identifier)
+                        assert not inputs.is_valid(bad) and (await client.call_tool(tool.name, bad)).isError
+                    else:
+                        expected = {"matches": True, "workspaceId": identifier} if args == examples[tool.name][0] else {
+                            "matches": False}
+                        assert result.structuredContent == expected, result
+                        assert not outputs.is_valid({"matches": False, "workspaceId": identifier})
+                        assert not outputs.is_valid({"matches": True})
+                if tool.name == "batch_search":
+                    batch = examples[tool.name][0]
+                    bad = dict(batch, workspaceId=identifier, queries=[dict(batch["queries"][0], workspaceId=identifier)])
+                    assert not inputs.is_valid(bad) and (await client.call_tool(tool.name, bad)).isError
                 invalid = {**examples[tool.name][0], "extra": True}
                 assert not inputs.is_valid(invalid)
                 assert (await client.call_tool(tool.name, invalid)).isError
@@ -67,5 +99,9 @@ async def check(executable: Path, workspace: Path) -> None:
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
-        asyncio.run(check(Path(sys.argv[1]), Path(directory)))
-    print(f"MCP Python SDK {version('mcp')}: handshake, discovery and schemas for all five tools passed")
+        workspace = Path(directory) / "project"
+        workspace.mkdir()
+        (workspace / "example.py").write_text("def answer():\n    return 42\n", encoding="utf-8")
+        for mode in ("project", "multi-project"):
+            asyncio.run(check(Path(sys.argv[1]), workspace, mode))
+    print(f"MCP Python SDK {version('mcp')}: discovery and schemas for all six tools in both workspace modes passed")

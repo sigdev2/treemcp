@@ -4,27 +4,22 @@ Use the executable from the TreeMCP server configuration. The shipped
 configuration uses `TREEMCP_EXECUTABLE`. If there is no configured executable,
 use `treemcp` from PATH if available.
 
-Use the same workspace root and directory exclusions as the MCP server.
-OpenCode resolves the server's `cwd` relative to the active project directory
-and uses that directory when `cwd` is omitted. Resolve a relative
-`--workspace-root` against this server working directory. If the command
-omits `--workspace-root`, use the server working directory as the root.
-Pass that root to the CLI and copy each configured `--ignore-dir` option.
+Pass the editor's absolute project root as `--workspace-root`, even if the
+server serves a different project or the shell runs in a subdirectory.
+Copy each configured `--ignore-dir` option.
 Copy an explicit `--workers N` (alias `--batch-workers N`), including for
 `structural_search` with `paths`. For batches, also copy `--max-batch-queries`
 when configured. Matching these settings preserves resource limits. Timing and
 partial results at a deadline can vary between runs.
-When there is no server configuration, use the active project directory and
-the built-in exclusions. If a configured root or its exclusions cannot be
-determined, stop and report which settings are unavailable.
-Keep tool paths relative to the resolved root and keep the same tool
-names and JSON arguments. Use `call languages` for a call without arguments.
+When there is no server configuration, use the built-in settings. If configured
+exclusions or limits cannot be determined, report which settings are unavailable.
+Use the same tool name, project-relative selectors, filters and limits.
+Remove `workspaceId` from the JSON. `check_workspace` and
+`--workspace-mode multi-project` are MCP-only. Use `call languages` for a
+call without arguments.
 
-The examples use the shipped configuration with the project directory as
-the root and the built-in exclusions. For a custom configuration, substitute
-the effective root and copy its options before `call`. For example, if the
-server command uses `--workers 2`, use `--workspace-root . --workers 2 call`
-in either shell.
+These examples run from a project's `modules` directory. Substitute the
+absolute editor root and the options from the client configuration before `call`.
 Pass complex arguments through stdin with `--args -`. Keep executable and
 workspace paths quoted. Use the syntax of the client's shell.
 OpenCode can run Bash on Windows.
@@ -32,27 +27,33 @@ OpenCode can run Bash on Windows.
 ## Single-file search in Bash or another POSIX shell
 
 ```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root . call structural_search --args '{"language":"python","path":"src/worker.py","query":"(function_definition name: (identifier) @name)"}'
+project_root='/home/dev/Проект B'
+cd "$project_root/modules"
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call structural_search --args - <<'JSON'
+{"language":"python","path":"src/worker.py","query":"(function_definition name: (identifier) @name)","maxMatches":5}
+JSON
 ```
 
 ## Single-file search in PowerShell
 
 ```powershell
-$workspace = (Get-Location).Path
+$projectRoot = 'C:\Projects\Проект B'
+Set-Location -LiteralPath (Join-Path $projectRoot 'modules')
 $treemcp = $env:TREEMCP_EXECUTABLE
 if (-not $treemcp) { $treemcp = 'treemcp' }
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 @'
 {"language":"python","path":"src/worker.py","query":"(function_definition name: (identifier) @name)","maxMatches":5}
-'@ | & $treemcp --workspace-root $workspace call structural_search --args -
+'@ | & $treemcp --workspace-root "$projectRoot" call structural_search --args -
 ```
 
 ## Batch search in a POSIX shell
 
 ```sh
-workspace="$PWD"
+project_root='/home/dev/Проект B'
+cd "$project_root/modules"
 treemcp="${TREEMCP_EXECUTABLE:-treemcp}"
-"$treemcp" --workspace-root "$workspace" call batch_search --args - <<'JSON'
+"$treemcp" --workspace-root "$project_root" call batch_search --args - <<'JSON'
 {
   "paths": ["src"],
   "queries": [

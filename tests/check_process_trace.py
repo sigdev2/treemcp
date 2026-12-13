@@ -1,4 +1,4 @@
-"""Trace a Release server from startup to EOF during the read-only five-tool fixture."""
+"""Trace all six MCP tools, including workspace selection, in the read-only fixture."""
 
 import argparse
 from pathlib import Path
@@ -22,6 +22,8 @@ def linux_trace(directory, sizes):
         assert lines and lines[-1] == "+++ exited with 0 +++", path
         for line in lines:
             call = line.partition("(")[0]
+            if call in ("open", "openat", "openat2", "stat", "newfstatat", "statx", "access", "faccessat", "faccessat2"):
+                assert "project-probe-" not in line, line
             if call in harmless or line.startswith(("--- ", "+++ ")):
                 continue
             if call == "execve":
@@ -62,6 +64,7 @@ def windows_trace(path, sizes):
         call = line.partition("(")[0]
         if call in ("NtOpenFile", "NtCreateFile"):
             name = re.search(r'ObjectAttributes=(?:\w+:)?"([^"]*)"', line)[1].lower()
+            assert "project-probe-" not in name, line
             assert not re.search(r"\\(?:device\\(?:afd|tcp6?|udp6?|nsi|mup|lanmanredirector)|\?\?\\unc)(?:\\|$)", name), line
             # Console initialization and the Windows security provider open kernel devices.
             if name in (r"\connect", r"\device\condrv\connect", r"\device\ksecdd"):

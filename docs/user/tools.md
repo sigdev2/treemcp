@@ -1,9 +1,10 @@
 # Search tools
 
 Choose the tool by the question you want to answer. In MCP, pass its name and
-arguments to `tools/call` and read `structuredContent`. From the terminal,
-pass the same arguments to `treemcp call TOOL --args -`. Each tool name below
-links to its JSON schema. MCP discovery advertises the active batch limit.
+arguments to `tools/call` and read `structuredContent`. The terminal command
+`treemcp --workspace-root /absolute/project call TOOL --args -` takes the same
+search arguments with the session ID omitted. MCP discovery advertises the
+workspace mode's requirements and the active batch limit.
 
 | I want to…                                      | Tool                                                      | Arguments                                                                                           |
 | ----------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -12,11 +13,27 @@ links to its JSON schema. MCP discovery advertises the active batch limit.
 | Learn the node types in a snippet or file       | [syntax_tree](../../schemas/syntax_tree.json)             | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
 | Find one syntax pattern                         | [structural_search](../../schemas/structural_search.json) | `language`, `query`, and one of `source`, `path` or `paths`                                         |
 | Find several patterns in the same files         | [batch_search](../../schemas/batch_search.json)           | `paths` and a list of queries, each with its own `id`, `language` and `query`                       |
+| Check whether MCP serves the editor's project   | [check_workspace](../../schemas/check_workspace.json)     | Absolute `projectRoot` in the server's filesystem. Available over MCP.                             |
 
 ## Search a project
 
+Before the first MCP file call, send the editor's absolute `projectRoot` to
+`check_workspace`. When it returns `{"matches":true,"workspaceId":"…"}`, add
+`workspaceId` to the top-level arguments of `syntax_tree` with `path`,
+`structural_search` with `path` or `paths`, and `batch_search`. A batch uses one
+ID for the entire request. The ID is required in `multi-project` mode and
+optional in the default `project` mode. Inline `source` calls, `languages` and
+`query_validate` take no ID.
+
+`{"matches":false}` means the server does not serve that project. A malformed
+root, blocked path or failed check returns a tool error. When you use the CLI,
+pass the editor's project root and retain the same relative search arguments.
+`paths: ["."]` covers the whole selected project even when the terminal is in
+a subdirectory. Use `paths: ["modules"]` for that directory alone.
+
 To find Python function names, pass these arguments to `structural_search`.
-The capture `@name` returns just the identifier and its location.
+Add the confirmed ID for MCP. The capture `@name` returns the identifier and
+its location.
 
 ```json
 {

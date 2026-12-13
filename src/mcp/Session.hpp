@@ -4,6 +4,7 @@
 #include "JsonRpc.hpp"
 #include "Scheduler.hpp"
 #include "Tools.hpp"
+#include "Workspace.hpp"
 
 #include <QHash>
 #include <QObject>
@@ -19,8 +20,6 @@
 
 namespace treemcp {
 
-struct Workspace;
-
 /** @brief Owns the handshake and request ID history of one stdio connection on the main thread. */
 class Session : public QObject {
 public:
@@ -31,7 +30,8 @@ public:
         ReplyWriter writer = {},
         int maxBatchQueries = Tools::DEFAULT_BATCH_QUERIES,
         std::function<void()> onTransportFailure = {},
-        std::function<void(const QJsonValue&)> beforeCompletionPost = {});
+        std::function<void(const QJsonValue&)> beforeCompletionPost = {},
+        WorkspaceMode mode = WorkspaceMode::Project);
     ~Session() override;
     void shutdown();
     std::optional<QJsonObject> handle(QByteArrayView frame, std::chrono::steady_clock::time_point inputArrived = {});
@@ -55,6 +55,8 @@ private:
         // Completion state is guarded by completionMutex until workers join.
         QByteArray wire;
         QJsonObject batchData;
+        std::optional<ProjectResolution> projectCheck;
+        QString staleWorkspaceId;
         bool finished = false;
         bool failed = false;
         bool notificationFailed = false;
@@ -71,7 +73,8 @@ private:
         qsizetype frameBytes);
     void cancel(const QJsonValue& id);
     void complete(const QJsonValue& id);
-    void storeReply(Work& work, QByteArray wire, QJsonObject batchData = {});
+    void storeReply(Work& work, QByteArray wire, QJsonObject batchData = {}, QString staleWorkspaceId = {});
+    QJsonObject finishProjectCheck(const QJsonValue& id, ProjectResolution result, Clock::time_point deadline);
     void postCompletion(const QJsonValue& id, const std::shared_ptr<Work>& work);
     void publishInternalError(const QJsonValue& id);
     void expire();
@@ -80,6 +83,7 @@ private:
     QJsonObject initialize(const QJsonValue& id, const QJsonObject& params);
 
     const Workspace& workspace;
+    const WorkspaceMode workspaceMode;
     const Tools::Catalog catalog;
     const int maxRequests;
     ReplyWriter publish;
@@ -89,6 +93,11 @@ private:
     bool closed = false;
     std::thread batchCoordinator;
     std::thread structuralCoordinator;
+    struct Registration {
+        std::shared_ptr<const ProjectWorkspace> project;
+        Clock::time_point registeredAt;
+    };
+    QHash<QString, Registration> projects;
     QHash<QJsonValue, std::shared_ptr<Work>> active;
     std::vector<QJsonValue> expiryIds;
     std::mutex completionMutex;

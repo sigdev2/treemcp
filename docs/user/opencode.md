@@ -2,14 +2,15 @@
 
 The project-local configuration and `structural-search` skill target **OpenCode
 2.1.4**, standalone CLI sessions, direct MCP tools and stdio revision
-`2025-11-25`. The server runs with the active project directory as its workspace.
+`2025-11-25`. The shipped configuration uses the active project directory
+as the server's workspace and defaults to `project` mode.
 [OpenCode 2.1.4 release](https://github.com/anomalyco/opencode/releases/tag/v2.1.4)
 
 ## Install in a project
 
 1. Install the pinned CLI with `npm install -g @opencode/cli@2.1.4` and verify
    `opencode --version` reports `opencode v2.1.4`.
-2. Install TreeMCP and set `TREEMCP_EXECUTABLE` in the shell that starts OpenCode. With the default installation, use `export TREEMCP_EXECUTABLE="$HOME/.local/bin/treemcp"` in Bash or `$env:TREEMCP_EXECUTABLE = "$env:LOCALAPPDATA\Programs\TreeMCP\bin\treemcp.exe"` in PowerShell. [Installation](install.md)
+2. Install TreeMCP and set `TREEMCP_EXECUTABLE` in the shell that starts OpenCode. With the default installation, use `export TREEMCP_EXECUTABLE="$HOME/.local/bin/treemcp"` in Bash or `$env:TREEMCP_EXECUTABLE = "$env:LOCALAPPDATA/Programs/TreeMCP/bin/treemcp.exe".Replace('\', '/')` in PowerShell. Use forward slashes throughout the Windows path so the configuration can expand the executable path correctly. [Installation](install.md)
 3. In the unpacked release, open `share/doc/treemcp/integrations/opencode-v2/`. In a source checkout, open `integrations/opencode-v2/`. Copy its entire `.opencode/skills/structural-search` directory into your project's `.opencode/skills/`, including `references/`. Check for an existing skill with the same ID. [Skill files](../../integrations/opencode-v2/.opencode/skills/structural-search)
 4. Copy `opencode.json` into the project root. If you already have `opencode.json` or `opencode.jsonc`, merge the supplied `mcp.servers.treemcp` entry. Keep `codemode: false` for direct tools. [Project configuration](../../integrations/opencode-v2/opencode.json)
 5. From the target project, run a session using a configured tool-capable model.
@@ -18,9 +19,29 @@ The project-local configuration and `structural-search` skill target **OpenCode
 opencode run --standalone --format json "Use the structural-search skill. Find Python functions and classes in src."
 ```
 
-In the session trace, look for `treemcp_structural_search` for one query or
-`treemcp_batch_search` for several over the same files. If MCP is unavailable,
-the skill reads its CLI guide and uses OpenCode's shell permission to run the
-installed executable. A rejected workspace path is reported to the user.
+In the session trace, look for `treemcp_check_workspace` before the first file
+call, then `treemcp_structural_search` for one query or `treemcp_batch_search`
+for several over the same files. If the server returns a negative match,
+is unavailable or is too old to advertise the check, the skill reads its CLI
+guide and uses OpenCode's shell permission to run the installed executable with
+the editor's project root. A failed check or rejected file path is reported.
 Capture rows start at zero. Add one to get the editor line number.
 [CLI guide](../../integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md)
+
+On Windows, set `OPENCODE_GIT_BASH_PATH` to the full path of Git Bash
+when using the Bash examples with OpenCode.
+
+## Serve one project or a shared directory
+
+Set the `mcp.servers.treemcp` entry to one of these configurations. The server
+command uses the interpreter's filesystem, so use paths appropriate to its host.
+
+| Server | `command` |
+| --- | --- |
+| One project using OpenCode's project directory | `["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "."]` |
+| Projects under one shared directory | `["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "G:/projects", "--workspace-mode", "multi-project"]` |
+
+Keep `cwd` set to `"."` and `codemode` set to `false` in either entry. The
+shared server can select a directory such as `G:/projects/team/treemcp`.
+The skill checks the root that owns the task when the editor has several
+projects open.

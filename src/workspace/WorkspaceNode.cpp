@@ -19,6 +19,18 @@ WorkspaceNode WorkspaceNode::exactChild(const QString& component, const std::fun
     return std::move(*lookup.result);
 }
 
+WorkspaceNode WorkspaceNode::exactDirectory(const QString& component, const std::function<bool()>& stop) const
+{
+    ExactChildLookup lookup { component };
+    exactChildren({ &lookup, 1 }, stop, true);
+    return std::move(*lookup.result);
+}
+
+WorkspaceNode WorkspaceNode::child(const QString& component, const ChildFilter& accept) const
+{
+    return openChild(component, accept, bool(accept), false);
+}
+
 bool validComponent(const QString& component)
 {
     if (component.isEmpty() || component.size() > 255 || component.endsWith('.') || component.endsWith(' ') ||
@@ -45,7 +57,7 @@ bool validSelector(const QString& path)
     if (path == ".") {
         return true;
     }
-    if (path.toUtf8().size() > MAX_PATH_BYTES || path.count('/') >= 64) {
+    if (path.toUtf8().size() > MAX_PATH_BYTES || path.count('/') >= MAX_PATH_DEPTH) {
         return false;
     }
     const QStringList parts = path.split('/');

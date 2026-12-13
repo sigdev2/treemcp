@@ -12,7 +12,7 @@ import time
 
 from check_batch import params, query
 from check_concurrency import cancel, search
-from check_workspace import wire_session, write
+from check_workspace import captures, check_invalid_workspace, checked_project, project_params, wire_session, write
 
 
 def await_path(path):
@@ -326,6 +326,132 @@ def check_filters(driver, executable, root):
         assert data(result)["items"][0]["matches"]
 
 
+def check_project_lifetime(driver, root):
+    a, b = root / "A", root / "B"
+    write(a, "worker.py", "marker_a\n")
+    write(b, "worker.py", "marker_b\n")
+    fill = [root / f"slot-{i}" for i in range(63)]
+    for directory in fill:
+        directory.mkdir()
+    with probe(driver, root, "project-ready", 2) as ((send, receive, request), gate, _):
+        pending = send("tools/call", project_params(a), ident="held-project")
+        await_path(gate / "entered")
+        b_id = checked_project(request, b)
+        (gate / "release").touch()
+        a_id = data(result_for(receive, pending)[0])["workspaceId"]
+        for identifier, marker in ((b_id, "marker_b"), (a_id, "marker_a")):
+            result = request("tools/call", search(path="worker.py", workspaceId=identifier))
+            assert captures(data(result)) == [("worker.py", marker)]
+    for action in ("cancel", "deadline", "eof", "registration-failure"):
+        with probe(driver, root, "project-ready", 2) as ((send, receive, request), gate, child):
+            if action != "eof":
+                for directory in fill:
+                    checked_project(request, directory)
+            inspect = send("tools/call", project_params(a),
+                           ident="register-oom" if action == "registration-failure" else "held-project")
+            if action == "registration-failure":
+                reply, _ = receive()
+                assert reply["id"] == inspect and reply["error"]["code"] == -32603, reply
+            else:
+                await_path(gate / "entered")
+            if action == "eof":
+                child.stdin.close()
+                await_path(gate / "eof")
+                (gate / "release").touch()
+                continue
+            if action == "cancel":
+                cancel(send, inspect)
+            elif action == "deadline":
+                time.sleep(5.1)  # The worker has opened the directory, but registration has a five-second budget.
+            assert request("ping", {}) == {}
+            (gate / "release").touch()
+            if action == "deadline":
+                deadline(result_for(receive, inspect)[0])
+            identifier = checked_project(request, b)
+            result = request("tools/call", search(path="worker.py", workspaceId=identifier))
+            assert captures(data(result)) == [("worker.py", "marker_b")]
+            for _ in range(8):
+                denied = request("tools/call", project_params(a))
+                assert denied["isError"] and "registry at capacity" in denied["content"][0]["text"], denied
+            if os.name == "nt":
+                moved = root / "unregistered"
+                a.rename(moved)
+                moved.rename(a)
+            else:
+                descriptors = Path(f"/proc/{child.pid}/fd")
+                if descriptors.is_dir():
+                    assert not any(entry.resolve() == a for entry in descriptors.iterdir())
+
+    for same_project in (True, False):
+        with probe(driver, root, "project-ready", 2) as ((send, receive, request), gate, _):
+            for directory in fill:
+                checked_project(request, directory)
+            first = send("tools/call", project_params(a), ident="held-project")
+            await_path(gate / "entered")
+            second = checked_project(request, a if same_project else b)
+            (gate / "release").touch()
+            reply, _ = result_for(receive, first)
+            if same_project:
+                assert data(reply)["workspaceId"] == second, reply
+            else:
+                assert reply["isError"] and "registry at capacity" in reply["content"][0]["text"], reply
+
+    if os.name == "posix":
+        changing = root / "changing"
+        write(changing, "worker.py", "original\n")
+        with probe(driver, root, "project-ready", 2) as ((send, receive, request), gate, _):
+            for directory in fill:
+                checked_project(request, directory)
+            old_id = checked_project(request, changing)
+            pending = send("tools/call", project_params(changing), ident="held-project")
+            await_path(gate / "entered")
+            changing.rename(root / "previous")
+            write(changing, "worker.py", "replacement\n")
+            new_id = checked_project(request, changing)
+            assert old_id != new_id
+            (gate / "release").touch()
+            assert result_for(receive, pending)[0]["isError"]
+            assert checked_project(request, changing) == new_id
+            check_invalid_workspace(request("tools/call", search(path="worker.py", workspaceId=old_id)))
+            assert captures(data(request("tools/call", search(path="worker.py", workspaceId=new_id)))) == [
+                ("worker.py", "replacement")]
+
+    for workers in (1, 3):
+        for batch in (False, True):
+            with probe(driver, root, "project-read", workers) as ((send, receive, request), gate, _):
+                a_id = checked_project(request, a)
+                file = search(path="worker.py", workspaceId=a_id)
+                a_call = params([query("a")], paths=["."], workspaceId=a_id) if batch else file
+                pending = send("tools/call", a_call)
+                await_path(gate / "entered")
+                b_check = send("tools/call", project_params(b))
+                if workers == 1:
+                    assert request("ping", {}) == {}
+                    cancel(send, pending)
+                    (gate / "release").touch()
+                b_id = data(result_for(receive, b_check)[0])["workspaceId"]
+                result = request("tools/call", search(path="worker.py", workspaceId=b_id))
+                assert captures(data(result)) == [("worker.py", "marker_b")]
+                if workers > 1:
+                    cancel(send, pending)
+                    assert request("ping", {}) == {}
+                    (gate / "release").touch()
+                result = request("tools/call", file)
+                assert captures(data(result)) == [("worker.py", "marker_a")]
+
+    for target, marker in ((a, "marker_a"), (b, "marker_b")):
+        with probe(driver, root, "project-read", 2) as ((send, receive, request), gate, _):
+            workspace_id = checked_project(request, target)
+            spec = params([query("first"), query("second")], paths=["."], workspaceId=workspace_id, deadlineMs=300)
+            pending = send("tools/call", spec)
+            await_path(gate / "entered")
+            time.sleep(0.35)
+            (gate / "release").touch()
+            payload = partial(result_for(receive, pending)[0])
+            for item in payload["items"]:
+                assert set(captures(item)) <= {("worker.py", marker)}, payload
+
+
 if __name__ == "__main__":
     driver, executable = [Path(argument).resolve() for argument in sys.argv[1:]]
     with tempfile.TemporaryDirectory() as tmp:
@@ -345,3 +471,4 @@ if __name__ == "__main__":
         check_publication(driver, root)
         check_late_batch(driver, root)
         check_filters(driver, executable, root)
+        check_project_lifetime(driver, root)

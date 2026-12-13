@@ -217,7 +217,7 @@ private:
             if (name.startsWith('.') || (kind == NodeKind::Directory && ignoreDirectory)) {
                 return false;
             }
-            if (parts.size() > 64 || pathBytes.size() > MAX_PATH_BYTES) {
+            if (parts.size() > MAX_PATH_DEPTH || pathBytes.size() > MAX_PATH_BYTES) {
                 report(
                     path,
                     QStringLiteral("Workspace path limit exceeded"),

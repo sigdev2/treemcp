@@ -1,6 +1,6 @@
 {
   "name": "structural_search",
-  "description": "Find structural matches in inline source, a workspace file, or a filtered set of workspace paths.",
+  "description": "Find structural matches in inline source, a file, or filtered paths. For path or paths over MCP, first call check_workspace with the editor project root and pass its workspaceId.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -23,6 +23,7 @@
         "items": { "type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512 }
       },
       "path": { "type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096 },
+      "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "x-maxUtf8Bytes": 64 },
       "source": {
         "type": "string",
         "minLength": 0,
@@ -43,6 +44,7 @@
       }
     },
     "oneOf": [{ "required": ["source"] }, { "required": ["path"] }, { "required": ["paths"] }],
+    "not": { "required": ["source", "workspaceId"] },
     "dependentRequired": { "include": ["paths"], "exclude": ["paths"] },
     "required": ["language", "query"],
     "additionalProperties": false

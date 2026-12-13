@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <QJsonArray>
 #include <QScopeGuard>
+#include <QUuid>
 
 #include "treemcp/Version.hpp"
 
@@ -15,10 +16,20 @@ namespace {
 
 constexpr qsizetype MAX_SESSION_REQUESTS = 16384;
 constexpr auto COMPLETION_POLL = std::chrono::milliseconds(50);
+constexpr auto WORKSPACE_CHECK_BUDGET = std::chrono::seconds(5);
+constexpr qsizetype MAX_SESSION_PROJECTS = 64;
 
 QJsonObject internalError(const QJsonValue& id)
 {
     return JsonRpc::error(id, -32603, QStringLiteral("Internal tool execution error"));
+}
+
+QJsonObject invalidWorkspaceId(const QJsonValue& id)
+{
+    return Tools::toolError(
+        id,
+        QStringLiteral("Unknown or stale workspaceId. Call check_workspace again."),
+        QStringLiteral("invalid_workspace_id"));
 }
 
 } // namespace
@@ -29,9 +40,11 @@ Session::Session(
     ReplyWriter writer,
     int maxBatchQueries,
     std::function<void()> onTransportFailure,
-    std::function<void(const QJsonValue&)> beforeCompletionPost) :
+    std::function<void(const QJsonValue&)> beforeCompletionPost,
+    WorkspaceMode mode) :
         workspace(searchWorkspace),
-        catalog(maxBatchQueries),
+        workspaceMode(mode),
+        catalog(maxBatchQueries, mode),
         maxRequests(std::max(32, 4 * workers) + workers),
         publish(std::move(writer)),
         failTransport(std::move(onTransportFailure)),
@@ -82,6 +95,7 @@ void Session::shutdown()
         const auto id = active.cbegin().key();
         complete(id);
     }
+    projects.clear();
 }
 
 void Session::forget(const QJsonValue& id)
@@ -125,11 +139,15 @@ void Session::complete(const QJsonValue& id)
     }
     QByteArray wire;
     QJsonObject batchData;
+    std::optional<ProjectResolution> projectCheck;
+    QString staleWorkspaceId;
     bool failed;
     {
         std::lock_guard lock(completionMutex);
         wire = std::move(work->wire);
         batchData = std::move(work->batchData);
+        projectCheck = std::move(work->projectCheck);
+        staleWorkspaceId = std::move(work->staleWorkspaceId);
         failed = work->failed;
         work->notificationFailed = false;
 #ifdef TREEMCP_SEARCH_PROFILE
@@ -168,6 +186,9 @@ void Session::complete(const QJsonValue& id)
         }
     }
     forget(id);
+    if (!staleWorkspaceId.isEmpty()) {
+        projects.remove(staleWorkspaceId);
+    }
 #ifdef TREEMCP_SEARCH_PROFILE
     SearchProfile::event(id, "released", Clock::now());
 #endif
@@ -179,7 +200,11 @@ void Session::complete(const QJsonValue& id)
         return;
     }
     try {
-        if (!wire.isEmpty()) {
+        if (projectCheck) {
+            if (!closed) {
+                finishProjectCheck(id, std::move(*projectCheck), work->deadline);
+            }
+        } else if (!wire.isEmpty()) {
             if (expired) {
                 wire = Tools::wireLine(Tools::batchDeadlineReply(id, std::move(batchData)));
             }
@@ -188,6 +213,66 @@ void Session::complete(const QJsonValue& id)
     } catch (const std::bad_alloc&) {
         publishInternalError(id);
     }
+}
+
+QJsonObject Session::finishProjectCheck(const QJsonValue& id, ProjectResolution result, Clock::time_point deadline)
+{
+    const auto deliver = [&](QJsonObject reply) {
+        if (publish) {
+            publish(Tools::wireLine(reply));
+        }
+        return reply;
+    };
+    if (Clock::now() >= deadline) {
+        return deliver(Tools::deadlineReply(id));
+    }
+    if (const auto* error = std::get_if<ProjectOpenError>(&result)) {
+        return deliver(Tools::toolError(id, error->message));
+    }
+    if (std::holds_alternative<std::monostate>(result)) {
+        return deliver(Tools::dataReply(id, { { "matches", false } }));
+    }
+    auto& candidate = std::get<ProjectWorkspace>(result);
+    const auto match = [&](const QString& workspaceId) {
+        return Tools::dataReply(id, { { "matches", true }, { "workspaceId", workspaceId } });
+    };
+    QString supersededId;
+    for (auto it = projects.cbegin(); it != projects.cend(); ++it) {
+        if (it->project->relativePath != candidate.relativePath) {
+            continue;
+        }
+        if (it->project->lineage == candidate.lineage) {
+            return deliver(match(it.key()));
+        }
+        // An older check may finish after another worker registered a replacement.
+        if (it->registeredAt >= deadline - WORKSPACE_CHECK_BUDGET) {
+            return deliver(Tools::toolError(id, QStringLiteral("Project directory changed during workspace check")));
+        }
+        supersededId = it.key();
+        break;
+    }
+    if (supersededId.isEmpty() && projects.size() >= MAX_SESSION_PROJECTS) {
+        return deliver(
+            Tools::toolError(id, QStringLiteral("Workspace registry at capacity. Start a new MCP session.")));
+    }
+
+    const auto workspaceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    auto reply = match(workspaceId);
+    auto line = publish ? Tools::wireLine(reply) : QByteArray {};
+    auto registered = std::make_shared<ProjectWorkspace>(std::move(candidate));
+    projects.insert(workspaceId, { std::move(registered), Clock::now() });
+    auto rollback = qScopeGuard([&] { projects.remove(workspaceId); });
+    if (Clock::now() >= deadline) {
+        return deliver(Tools::deadlineReply(id));
+    }
+    if (publish) {
+        publish(std::move(line));
+    }
+    rollback.dismiss();
+    if (!supersededId.isEmpty()) {
+        projects.remove(supersededId);
+    }
+    return reply;
 }
 
 void Session::publishInternalError(const QJsonValue& id)
@@ -263,7 +348,14 @@ std::optional<QJsonObject> Session::schedule(
     qsizetype frameBytes)
 {
     const bool batch = name == "batch_search";
-    const auto deadline = received + std::chrono::milliseconds(args.value("deadlineMs").toInt());
+    const bool checking = name == "check_workspace";
+    const auto deadline =
+        received + (checking ? WORKSPACE_CHECK_BUDGET : std::chrono::milliseconds(args.value("deadlineMs").toInt()));
+    const auto workspaceId = args.value("workspaceId").toString();
+    const auto project = projects.value(workspaceId).project;
+    if (!workspaceId.isEmpty() && !project) {
+        return invalidWorkspaceId(id);
+    }
     if (!batch && Clock::now() >= deadline) {
         return Tools::deadlineReply(id);
     }
@@ -280,17 +372,59 @@ std::optional<QJsonObject> Session::schedule(
     auto work = std::make_shared<Work>();
     work->deadline = deadline;
     work->cost = cost;
+    const auto check = [this, args, work] {
+        const SearchStop stop { work->cancelled, work->deadline };
+        return resolveProject(workspace, workspaceMode, args.value("projectRoot").toString(), [&] {
+            return stop.requested();
+        });
+    };
+    const auto execute = [this, id, name, args, globs, work, project, workspaceId](
+                             FileJobs* files,
+                             QString& staleId,
+                             QByteArray* wire) -> QJsonObject {
+        const SearchStop stop { work->cancelled, work->deadline };
+        if (project && !stop.requested()) {
+            const auto current = openProject(workspace, project->relativePath, [&] { return stop.requested(); });
+            QJsonObject error;
+            if (!stop.requested()) {
+                if (const auto* failure = std::get_if<ProjectOpenError>(&current); failure && !failure->invalidates) {
+                    error = Tools::toolError(id, failure->message);
+                } else if (const auto* opened = std::get_if<ProjectWorkspace>(&current);
+                           !opened || opened->lineage != project->lineage)
+                {
+                    staleId = workspaceId;
+                    error = invalidWorkspaceId(id);
+                }
+            }
+            if (!error.isEmpty()) {
+                if (wire && !work->cancelled.load()) {
+                    *wire = Tools::wireLine(error, true);
+                }
+                return error;
+            }
+        }
+        return Tools::execute(
+            id,
+            name,
+            args,
+            project ? project->workspace : workspace,
+            stop,
+            scheduler,
+            files,
+            globs,
+            wire);
+    };
     if (!publish) {
         try {
-            return Tools::execute(
-                id,
-                name,
-                args,
-                workspace,
-                { work->cancelled, deadline },
-                scheduler,
-                &work->files,
-                globs);
+            if (checking) {
+                return finishProjectCheck(id, check(), deadline);
+            }
+            QString staleId;
+            auto reply = execute(&work->files, staleId, nullptr);
+            if (!staleId.isEmpty()) {
+                projects.remove(staleId);
+            }
+            return reply;
         } catch (...) {
             return internalError(id);
         }
@@ -304,22 +438,21 @@ std::optional<QJsonObject> Session::schedule(
     if (!deadlines.isActive() || delay < std::chrono::milliseconds(deadlines.remainingTime())) {
         deadlines.start(delay);
     }
-    auto run = [this, id, name, args, globs, work, batch] {
+    auto run = [this, id, work, batch, checking, check, execute] {
         try {
-            QByteArray wire;
-            auto reply = Tools::execute(
-                id,
-                name,
-                args,
-                workspace,
-                { work->cancelled, work->deadline },
-                scheduler,
-                work->coordinator ? &work->files : nullptr,
-                globs,
-                &wire);
-            auto batchData =
-                batch ? reply.value("result").toObject().value("structuredContent").toObject() : QJsonObject {};
-            storeReply(*work, std::move(wire), std::move(batchData));
+            if (checking) {
+                auto result = check();
+                std::lock_guard lock(completionMutex);
+                work->projectCheck.emplace(std::move(result));
+                work->finished = true;
+            } else {
+                QByteArray wire;
+                QString staleId;
+                auto reply = execute(work->coordinator ? &work->files : nullptr, staleId, &wire);
+                auto batchData =
+                    batch ? reply.value("result").toObject().value("structuredContent").toObject() : QJsonObject {};
+                storeReply(*work, std::move(wire), std::move(batchData), std::move(staleId));
+            }
         } catch (...) {
             std::lock_guard lock(completionMutex);
             work->failed = true;
@@ -372,11 +505,12 @@ std::optional<QJsonObject> Session::schedule(
     return std::nullopt;
 }
 
-void Session::storeReply(Work& work, QByteArray wire, QJsonObject batchData)
+void Session::storeReply(Work& work, QByteArray wire, QJsonObject batchData, QString staleWorkspaceId)
 {
     std::lock_guard lock(completionMutex);
     work.wire = std::move(wire);
     work.batchData = std::move(batchData);
+    work.staleWorkspaceId = std::move(staleWorkspaceId);
     work.finished = true;
 #ifdef TREEMCP_SEARCH_PROFILE
     readyBytes += work.wire.size();

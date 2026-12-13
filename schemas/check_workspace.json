@@ -1,0 +1,24 @@
+{
+  "name": "check_workspace",
+  "description": "Check the absolute editor project root and obtain the workspaceId for file calls in this MCP session.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "projectRoot": { "type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096 }
+    },
+    "required": ["projectRoot"],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "matches": { "type": "boolean" },
+      "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "x-maxUtf8Bytes": 64 }
+    },
+    "required": ["matches"],
+    "if": { "properties": { "matches": { "const": true } } },
+    "then": { "required": ["workspaceId"] },
+    "else": { "not": { "required": ["workspaceId"] } },
+    "additionalProperties": false
+  }
+}

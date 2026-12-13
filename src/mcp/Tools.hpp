@@ -8,6 +8,7 @@
 
 namespace treemcp {
 struct Workspace;
+enum class WorkspaceMode;
 struct SearchStop;
 struct PreparedGlobs;
 class Scheduler;
@@ -17,6 +18,7 @@ class FileJobs;
 namespace treemcp::Tools {
 
 QJsonObject dataReply(const QJsonValue& id, const QJsonObject& data);
+QJsonObject toolError(const QJsonValue& id, const QString& message, const QString& code = {});
 QJsonObject deadlineReply(const QJsonValue& id, const QJsonObject& reply = {});
 QJsonObject batchDeadlineReply(const QJsonValue& id, QJsonObject data);
 QByteArray wireLine(const QJsonObject& reply, bool preparedInWorker = false);
@@ -25,12 +27,15 @@ inline constexpr int MAX_BATCH_QUERIES = 64;
 
 class Catalog {
 public:
-    explicit Catalog(int maxBatchQueries = DEFAULT_BATCH_QUERIES);
+    Catalog();
+    // A catalog without a workspace mode is used by the one-shot CLI.
+    Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode);
     using Runner = std::function<std::optional<QJsonObject>(const QString&, const QJsonObject&, const PreparedGlobs&)>;
     QJsonObject list(const QJsonValue& id, const QJsonObject& params) const;
     std::optional<QJsonObject> call(const QJsonValue& id, const QJsonObject& params, const Runner& run) const;
 
 private:
+    std::optional<WorkspaceMode> workspaceMode;
     QJsonArray tools;
 };
 QJsonObject execute(

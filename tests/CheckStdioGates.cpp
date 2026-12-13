@@ -122,7 +122,7 @@ qsizetype wrappedRead(const treemcp::WorkspaceNode*, char*, qsizetype) asm("__wr
 
 qsizetype wrappedRead(const treemcp::WorkspaceNode* node, char* buffer, qsizetype size)
 {
-    if ((mode == "read" || mode == "file-failure") && !entered.exchange(true)) {
+    if ((mode == "read" || mode == "file-failure" || mode == "project-read") && !entered.exchange(true)) {
         gate();
         if (mode == "file-failure") {
             throw std::runtime_error("test read failure");
@@ -148,10 +148,24 @@ int main(int argc, char** argv)
 {
     Application app(argc, argv);
     const auto args = app.arguments();
-    const treemcp::Workspace workspace { treemcp::WorkspaceNode::openRoot(args.value(2)), {} };
+    const treemcp::Workspace workspace { args.value(2), {} };
     mode = qgetenv("TREEMCP_TEST_GATE");
     directory = qEnvironmentVariable("TREEMCP_TEST_GATE_DIR");
     treemcp::StdioServer::Hooks hooks;
+    if (mode == "project-ready") {
+        hooks.beforeEnqueue = [](QByteArray& line) {
+            const auto reply = QJsonDocument::fromJson(line).object();
+            if (reply.value("id") == "register-oom" && reply.contains("result")) {
+                throw std::bad_alloc();
+            }
+        };
+        hooks.beforeCompletionPost = [](const QJsonValue& id) {
+            if (id == "held-project") {
+                gate();
+            }
+        };
+        hooks.onEof = [] { signal(QStringLiteral("eof")); };
+    }
     if (mode == "late-batch") {
         hooks.beforeCompletionPost = [](const QJsonValue& id) {
             if (id == 2) {
@@ -214,7 +228,9 @@ int main(int argc, char** argv)
             };
         }
     }
-    const int result = treemcp::StdioServer::run(app, workspace, args.value(4).toInt(), 16, hooks);
+    const auto workspaceMode =
+        mode.startsWith("project-") ? treemcp::WorkspaceMode::MultiProject : treemcp::WorkspaceMode::Project;
+    const int result = treemcp::StdioServer::run(app, workspace, args.value(4).toInt(), 16, hooks, workspaceMode);
     if (mode == "idle" && idleTimerEvents != 0) {
         std::abort();
     }

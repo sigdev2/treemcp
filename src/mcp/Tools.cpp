@@ -1,5 +1,6 @@
 #include "Tools.hpp"
 #include "SearchProfile.hpp"
+#include "Workspace.hpp"
 #include "WorkspaceFilter.hpp"
 
 #include "BatchSearch.hpp"
@@ -129,11 +130,6 @@ QString validateArguments(const QJsonObject& schema, QJsonObject& arguments)
     return {};
 }
 
-QJsonObject toolError(const QJsonValue& id, const QString& message)
-{
-    return JsonRpc::success(id, { { "isError", true }, { "content", textContent(message) } });
-}
-
 QJsonObject languageList()
 {
     QJsonArray languages;
@@ -146,6 +142,15 @@ QJsonObject languageList()
 
 } // namespace
 
+QJsonObject toolError(const QJsonValue& id, const QString& message, const QString& code)
+{
+    QJsonObject result { { "isError", true }, { "content", textContent(message) } };
+    if (!code.isEmpty()) {
+        result.insert("_meta", QJsonObject { { "treemcp/errorCode", code } });
+    }
+    return JsonRpc::success(id, result);
+}
+
 QJsonObject dataReply(const QJsonValue& id, const QJsonObject& data)
 {
     return JsonRpc::success(
@@ -154,22 +159,59 @@ QJsonObject dataReply(const QJsonValue& id, const QJsonObject& data)
           { "content", textContent(QString::fromUtf8(SearchProfile::compactJson(QJsonDocument(data)))) } });
 }
 
-Catalog::Catalog(int maxBatchQueries)
+Catalog::Catalog() :
+        Catalog(DEFAULT_BATCH_QUERIES, WorkspaceMode::Project)
 {
-    for (const auto* name : { "languages", "query_validate", "syntax_tree", "structural_search", "batch_search" }) {
-        QFile file(QStringLiteral(":/schemas/%1.json").arg(QString::fromLatin1(name)));
+}
+
+Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode) :
+        workspaceMode(mode)
+{
+    for (const QString& name : { QStringLiteral("languages"),
+                                 QStringLiteral("query_validate"),
+                                 QStringLiteral("syntax_tree"),
+                                 QStringLiteral("structural_search"),
+                                 QStringLiteral("batch_search"),
+                                 QStringLiteral("check_workspace") })
+    {
+        if (!mode && name == "check_workspace") {
+            continue;
+        }
+        QFile file(QStringLiteral(":/schemas/%1.json").arg(name));
         if (!file.open(QIODevice::ReadOnly)) {
             tools = {};
             return;
         }
         auto descriptor = QJsonDocument::fromJson(file.readAll()).object();
-        if (descriptor.value("name") != QString::fromLatin1(name)) {
+        if (descriptor.value("name") != name) {
             tools = {};
             return;
         }
-        if (descriptor.value("name") == "batch_search") {
+        if (name == "batch_search") {
             setItemLimit(descriptor, "inputSchema", "queries", maxBatchQueries);
             setItemLimit(descriptor, "outputSchema", "items", maxBatchQueries);
+        }
+        auto schema = descriptor.value("inputSchema").toObject();
+        auto properties = schema.value("properties").toObject();
+        if (properties.contains("workspaceId")) {
+            if (!mode) {
+                properties.remove("workspaceId");
+                schema.insert("properties", properties);
+                schema.remove("not");
+            } else if (*mode == WorkspaceMode::MultiProject) {
+                const QJsonArray workspaceId { "workspaceId" };
+                if (properties.contains("source")) {
+                    schema.insert(
+                        "if",
+                        QJsonObject { { "not", QJsonObject { { "required", QJsonArray { "source" } } } } });
+                    schema.insert("then", QJsonObject { { "required", workspaceId } });
+                } else {
+                    auto required = schema.value("required").toArray();
+                    required.append("workspaceId");
+                    schema.insert("required", required);
+                }
+            }
+            descriptor.insert("inputSchema", schema);
         }
         tools.append(descriptor);
     }
@@ -292,15 +334,36 @@ std::optional<QJsonObject> Catalog::call(const QJsonValue& id, const QJsonObject
             -32602,
             QStringLiteral("Expected a tool name and optional arguments object for a synchronous call"));
     }
+    if (!workspaceMode) {
+        if (name == "check_workspace") {
+            return JsonRpc::error(id, -32602, QStringLiteral("check_workspace is only available over MCP"));
+        }
+        if (arguments.toObject().contains("workspaceId")) {
+            return toolError(
+                id,
+                QStringLiteral("workspaceId is only available over MCP. Use --workspace-root for call."));
+        }
+    }
     for (const auto tool : tools) {
         const QJsonObject descriptor = tool.toObject();
         if (name != descriptor.value("name")) {
             continue;
         }
         QJsonObject args = arguments.toObject();
-        const QString error = validateArguments(descriptor.value("inputSchema").toObject(), args);
+        const auto schema = descriptor.value("inputSchema").toObject();
+        const QString error = validateArguments(schema, args);
         if (!error.isEmpty()) {
             return toolError(id, error);
+        }
+        if (schema.value("properties").toObject().contains("workspaceId")) {
+            if (args.contains("source") && args.contains("workspaceId")) {
+                return toolError(id, QStringLiteral("workspaceId is only valid with path or paths"));
+            }
+            if (workspaceMode == WorkspaceMode::MultiProject && !args.contains("source") &&
+                !args.contains("workspaceId"))
+            {
+                return toolError(id, QStringLiteral("Missing argument: workspaceId"));
+            }
         }
         PreparedGlobs globs;
         if (name == "batch_search") {

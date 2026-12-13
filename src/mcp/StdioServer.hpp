@@ -1,15 +1,13 @@
 #ifndef TREEMCP_STDIOSERVER_HPP
 #define TREEMCP_STDIOSERVER_HPP
 
+#include "Workspace.hpp"
+
 #include <functional>
 
 class QByteArray;
 class QCoreApplication;
 class QJsonValue;
-
-namespace treemcp {
-struct Workspace;
-}
 
 namespace treemcp::StdioServer {
 
@@ -30,7 +28,8 @@ int run(
     const Workspace& workspace,
     int workers,
     int maxBatchQueries,
-    const Hooks& hooks = {});
+    const Hooks& hooks = {},
+    WorkspaceMode mode = WorkspaceMode::Project);
 
 } // namespace treemcp::StdioServer
 

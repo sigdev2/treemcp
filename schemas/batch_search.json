@@ -1,6 +1,6 @@
 {
   "name": "batch_search",
-  "description": "Run structural queries over one shared workspace scope, with matches sorted by path and byte range.",
+  "description": "Run structural queries over shared paths, sorted by path and byte range. Over MCP, first call check_workspace with the editor project root and pass its workspaceId once for the batch.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -27,6 +27,7 @@
         "maxItems": 64,
         "items": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096}
       },
+      "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "x-maxUtf8Bytes": 64 },
       "include": {
         "description": "File globs. Use src/** to include descendants. A trailing slash is invalid.",
         "type": "array",

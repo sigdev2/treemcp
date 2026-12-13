@@ -10,7 +10,7 @@ from threading import Thread
 import time
 
 from check_batch import params, query
-from check_workspace import session, wire_session, write
+from check_workspace import captures, check_invalid_workspace, checked_project, project_params, session, wire_session, write
 
 
 def search(**args):
@@ -315,6 +315,51 @@ def check_scoped_owners(executable, root):
         assert request("ping", {}) == {}  # EOF while both coordinators and the sequential fallback are active.
 
 
+def check_project_registry(executable, root):
+    projects = [root / f"project-{i}" for i in range(65)]
+    for idx, project in enumerate(projects):
+        write(project, "worker.py", f"marker_{idx}\n")
+    mode = ("--workspace-mode", "multi-project")
+    with wire_session(executable, root, *mode) as first_wire, wire_session(executable, root, *mode) as second_wire:
+        first = checked_project(first_wire[2], projects[0])
+        second = checked_project(second_wire[2], projects[1])
+        assert first != second
+        for wire, identifier in ((first_wire, first), (second_wire, first)):
+            wire[0]("tools/call", search(path="worker.py", workspaceId=identifier), ident="same-request")
+        ok, _ = first_wire[1]()
+        bad, _ = second_wire[1]()
+        assert ok["id"] == bad["id"] == "same-request"
+        assert captures(ok["result"]["structuredContent"]) == [("worker.py", "marker_0")]
+        check_invalid_workspace(bad["result"])
+        recovered = second_wire[2]("tools/call", search(path="worker.py", workspaceId=second))
+        assert captures(recovered["structuredContent"]) == [("worker.py", "marker_1")]
+    for same_project in (True, False):
+        with wire_session(executable, root, "--workspace-mode", "multi-project", "--workers", "2") as wire:
+            send, receive, request = wire
+            first = checked_project(request, projects[0])
+            for project in projects[1:63]:
+                checked_project(request, project)
+            pending = {send("tools/call", project_params(projects[63])),
+                       send("tools/call", project_params(projects[63 if same_project else 64]))}
+            matches, errors = [], []
+            for _ in range(2):
+                result, _ = receive()
+                pending.remove(result["id"])
+                reply = result["result"]
+                if reply.get("isError"):
+                    errors.append(reply["content"][0]["text"])
+                else:
+                    matches.append(reply["structuredContent"]["workspaceId"])
+            assert len(set(matches)) == 1 and len(errors) == (0 if same_project else 1), (matches, errors)
+            if same_project:
+                rejected = request("tools/call", project_params(projects[64]))
+                errors.append(rejected["content"][0]["text"])
+                assert rejected["isError"]
+            assert "registry at capacity" in errors[0]
+            payload = request("tools/call", search(path="worker.py", workspaceId=first))["structuredContent"]
+            assert captures(payload) == [("worker.py", "marker_0")]
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         workspace = Path(temp) / "workspace"
@@ -328,3 +373,4 @@ if __name__ == "__main__":
         check_session_limit(program, workspace)
         check_scoped_prefix(program, workspace)
         check_scoped_owners(program, workspace)
+        check_project_registry(program, workspace)

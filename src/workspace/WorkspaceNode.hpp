@@ -16,7 +16,15 @@ enum class NodeKind {
     Missing,
     Excluded,
     Unknown,
+    Limit,
     Error
+};
+
+struct DirectoryIdentity {
+    quint64 device;
+    quint64 identity;
+    quint64 identityHigh = 0;
+    bool operator==(const DirectoryIdentity&) const = default;
 };
 
 struct FileStamp {
@@ -44,7 +52,11 @@ public:
     WorkspaceNode child(const QString& component, const ChildFilter& accept) const;
     // For rule files and changed-read retries, the caller has no current directory entry.
     WorkspaceNode exactChild(const QString& component, const std::function<bool()>& stop) const;
-    void exactChildren(std::span<ExactChildLookup> children, const std::function<bool()>& stop) const;
+    WorkspaceNode exactDirectory(const QString& component, const std::function<bool()>& stop) const;
+    void exactChildren(
+        std::span<ExactChildLookup> children,
+        const std::function<bool()>& stop,
+        bool directoriesOnly = false) const;
     // Entry kinds are hints for filtering. Always validate opened handles before use.
     using EntryVisitor = std::function<bool(const QString& name, NodeKind kind)>;
     bool list(const EntryVisitor& visit) const;
@@ -62,11 +74,14 @@ public:
         return initialBytes;
     }
     std::optional<FileStamp> stamp() const;
+    std::optional<DirectoryIdentity> directoryIdentity() const;
     // Observe the selected entry relative to its pinned parent at the end of a read.
     std::optional<FileStamp> entryStamp(const WorkspaceNode& parent, const QString& name) const;
     qsizetype read(char* buffer, qsizetype size) const;
 
 private:
+    WorkspaceNode
+        openChild(const QString& component, const ChildFilter& accept, bool verifyExact, bool directoryOnly) const;
     explicit WorkspaceNode(NodeKind kind, qintptr handle = -1, qint64 bytes = -1) :
             nodeKind(kind),
             native(handle),
@@ -86,6 +101,7 @@ struct ExactChildLookup {
 bool validComponent(const QString& component);
 bool validSelector(const QString& path);
 inline constexpr qsizetype MAX_PATH_BYTES = 4096;
+inline constexpr qsizetype MAX_PATH_DEPTH = 64;
 inline constexpr int MAX_DIRECTORY_ENTRIES = 100000;
 
 } // namespace treemcp

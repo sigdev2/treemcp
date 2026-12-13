@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QDebug>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -142,7 +143,9 @@ void checkRecovery(QProcess& server)
 void checkTools(QProcess& server, const QString& schemaPath)
 {
     QJsonArray descriptors;
-    for (const auto* name : { "languages", "query_validate", "syntax_tree", "structural_search", "batch_search" }) {
+    for (const auto* name :
+         { "languages", "query_validate", "syntax_tree", "structural_search", "batch_search", "check_workspace" })
+    {
         QFile file(schemaPath + '/' + QString::fromLatin1(name) + QStringLiteral(".json"));
         require(file.open(QIODevice::ReadOnly), "Cannot open expected tool descriptor");
         const QJsonObject descriptor = QJsonDocument::fromJson(file.readAll()).object();
@@ -154,6 +157,25 @@ void checkTools(QProcess& server, const QString& schemaPath)
     require(
         list.value("id") == "list" && list.value("result").toObject() == QJsonObject { { "tools", descriptors } },
         "Incorrect tool catalog");
+
+    const auto checkWorkspace = [&](const QString& id, const QString& path) {
+        server.write(message(
+            id,
+            "tools/call",
+            QJsonObject { { "name", "check_workspace" }, { "arguments", QJsonObject { { "projectRoot", path } } } }));
+        const auto reply = readReply(server);
+        require(reply.value("id") == id, "Incorrect workspace check ID");
+        return reply.value("result").toObject().value("structuredContent").toObject();
+    };
+    const QString root = QDir::currentPath();
+    const auto workspace = checkWorkspace(QStringLiteral("workspace"), root);
+    require(
+        workspace.value("matches") == true && !workspace.value("workspaceId").toString().isEmpty(),
+        "Missing ID for the startup project");
+    require(
+        checkWorkspace(QStringLiteral("other-workspace"), QDir(root).filePath("separate-project")) ==
+            QJsonObject { { "matches", false } },
+        "Unexpected project match");
 
     server.write(message("call", "tools/call", QJsonObject { { "name", "languages" } }));
     const QJsonObject call = readReply(server);

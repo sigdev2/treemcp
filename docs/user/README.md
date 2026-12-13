@@ -43,6 +43,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 2. Supply two arguments, `--workspace-root` and the absolute path to your project. Pass a path containing spaces as one argument.
 3. Connect the client. Ask “Use TreeMCP to find the Python function definitions in `src` and show their file locations.”
 
-Clients using MCP revision `2025-11-25` can discover all five tools with
-`tools/list` and invoke one with `tools/call`. OpenCode users can copy the
+Clients using MCP revision `2025-11-25` can discover the tools with
+`tools/list`. Use `tools/call` to invoke `check_workspace` with the editor's
+absolute project root before the first file call. OpenCode users can copy the
 supplied project configuration and skill. [OpenCode instructions](opencode.md)

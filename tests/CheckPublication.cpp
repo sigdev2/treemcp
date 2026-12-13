@@ -6,6 +6,7 @@
 #include <QEvent>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
@@ -43,6 +44,46 @@ private:
     QEventLoop& loop;
 };
 
+bool checkSynchronousWorkspace(const QString& projectRoot)
+{
+    const treemcp::Workspace shared { QFileInfo(projectRoot).absolutePath(), {} };
+    treemcp::Session
+        session(shared, 1, {}, treemcp::Tools::DEFAULT_BATCH_QUERIES, {}, {}, treemcp::WorkspaceMode::MultiProject);
+    if (!session.handle(
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{},"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"}}})"))
+    {
+        return false;
+    }
+    session.handle(R"({"jsonrpc":"2.0","method":"notifications/initialized"})");
+    const auto call = [&](int id, const QString& name, const QJsonObject& arguments) {
+        const QJsonObject request { { "jsonrpc", "2.0" },
+                                    { "id", id },
+                                    { "method", "tools/call" },
+                                    { "params", QJsonObject { { "name", name }, { "arguments", arguments } } } };
+        return session.handle(QJsonDocument(request).toJson(QJsonDocument::Compact))
+            .value_or(QJsonObject {})
+            .value("result")
+            .toObject()
+            .value("structuredContent")
+            .toObject();
+    };
+    const auto check = call(2, QStringLiteral("check_workspace"), QJsonObject { { "projectRoot", projectRoot } });
+    const auto workspaceId = check.value("workspaceId").toString();
+    if (check.value("matches") != true || workspaceId.isEmpty()) {
+        return false;
+    }
+    const auto search = call(
+        3,
+        QStringLiteral("structural_search"),
+        QJsonObject { { "workspaceId", workspaceId },
+                      { "path", "source.py" },
+                      { "language", "python" },
+                      { "query", "(identifier) @name" } });
+    const auto match = search.value("matches").toArray().at(0).toObject();
+    return match.value("path") == "source.py" &&
+        match.value("captures").toArray().at(0).toObject().value("text") == "expected";
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -54,6 +95,10 @@ int main(int argc, char** argv)
         return 1;
     }
     file.close();
+    if (!checkSynchronousWorkspace(directory.path())) {
+        std::fputs("Synchronous session did not read from the selected project\n", stderr);
+        return 1;
+    }
     const treemcp::Workspace workspace { treemcp::WorkspaceNode::openRoot(directory.path()), {} };
     QList<QJsonObject> replies;
     treemcp::Session session(workspace, 2, [&](const QByteArray& line) {
