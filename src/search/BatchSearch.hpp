@@ -11,7 +11,6 @@ namespace treemcp {
 
 class Scheduler;
 class FileJobs;
-struct PreparedGlobs;
 
 constexpr std::chrono::steady_clock::time_point batchOutputDeadline(
     std::chrono::steady_clock::time_point searchDeadline,
@@ -20,15 +19,14 @@ constexpr std::chrono::steady_clock::time_point batchOutputDeadline(
     return std::max(searchDeadline, started + std::chrono::milliseconds(5));
 }
 
-QString validateBatch(const QJsonObject& arguments, PreparedGlobs& globs);
+QString validateBatch(const QJsonObject& arguments);
 SingleFile::Result batchSearch(
     const QJsonValue& id,
     const QJsonObject& arguments,
     const Workspace& workspace,
     const SearchStop& stop,
     Scheduler& scheduler,
-    FileJobs& files,
-    const PreparedGlobs& globs);
+    FileJobs& files);
 
 } // namespace treemcp
 #endif // TREEMCP_BATCHSEARCH_HPP

@@ -46,7 +46,7 @@ def make_release(root, executable, version="1.2.3", guide=None):
 
 
 def check(root, package, xdg):
-    home = root / "home"
+    home = root / ("test home" if WINDOWS else "home")
     home.mkdir(parents=True)
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(home),
                RELEASE=str(root.parent / "release"))
@@ -55,6 +55,13 @@ def check(root, package, xdg):
     cwd = project / "src"
     cwd.mkdir(parents=True)
     if WINDOWS:
+        # Reproduce runners with a short USERPROFILE and a long working directory.
+        # Volumes without 8.3 aliases return the original spelling.
+        import ctypes
+        short = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetShortPathNameW(str(home), short, len(short))
+        assert 0 < size < len(short)
+        env["USERPROFILE"] = short.value
         # Resolve the installer's two external operations inside this process only.
         # The alias takes precedence over its registry/PATH function.
         env["INSTALLER"] = str(SCRIPTS / "install.ps1")
@@ -229,7 +236,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Installer tests require Python assertions")
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+        root = Path(tmp).resolve()
         package = make_release(root / "release", Path(sys.argv[1]))
         for i, xdg in enumerate([None] if WINDOWS else [None, "", "relative", str(root / "absolute data")]):
             check(root / str(i), package, xdg)

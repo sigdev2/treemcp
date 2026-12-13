@@ -131,7 +131,16 @@ void wrappedSubmit(treemcp::Scheduler* scheduler, const QJsonValue& id, Job job)
             run();
         };
     }
+    if (mode == "queued-final" && id == "block") {
+        job = [run = std::move(job)] {
+            gate(QStringLiteral("other-entered"), QStringLiteral("other-release"));
+            run();
+        };
+    }
     realSubmit(scheduler, id, std::move(job));
+    if (mode == "queued-final" && id == 2) {
+        signal(QStringLiteral("queued"));
+    }
 }
 
 qsizetype realRead(const treemcp::WorkspaceNode*, char*, qsizetype) asm("__real__ZNK7treemcp13WorkspaceNode4readEPcx");
@@ -157,6 +166,9 @@ std::optional<treemcp::WorkspaceGlob> wrappedGlob(QString) asm("__wrap__ZN7treem
 
 std::optional<treemcp::WorkspaceGlob> wrappedGlob(QString pattern)
 {
+    if (mode == "glob-stop" && !entered.exchange(true)) {
+        gate();
+    }
     ++globPreparations;
     return realGlob(std::move(pattern));
 }
@@ -183,7 +195,7 @@ int main(int argc, char** argv)
         };
         hooks.onEof = [] { signal(QStringLiteral("eof")); };
     }
-    if (mode == "late-batch") {
+    if (mode == "late-batch" || mode == "queued-final") {
         hooks.beforeCompletionPost = [](const QJsonValue& id) {
             if (id == 2) {
                 if (!entered.exchange(true)) {
@@ -256,6 +268,9 @@ int main(int argc, char** argv)
         std::abort();
     }
 #endif
+    if (mode == "glob-stop" && globPreparations.load() != 1) {
+        std::abort();
+    }
     if (mode == "glob-count") {
         signal(QStringLiteral("glob-count"), QByteArray::number(globPreparations.load()));
     }

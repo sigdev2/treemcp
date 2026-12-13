@@ -17,9 +17,12 @@ handle for the rest of the request. The registry holds at most 64 projects.
 subdirectory on Windows can still deny renames and deletion while a request
 holds its handle. Shutdown releases all remaining registrations after draining
 completed replies. The check budget includes worker queue time.
-The directory walk streams
-entries through open handles and applies scoped ignore and filter rules before
-reading source. [Workspace inputs, filters and active limits](../user/tools.md#workspace-files)
+The directory walk applies scoped ignore and filter rules before reading source.
+POSIX streams the first two directory levels and buffers deeper names within
+the scan's entry limit. It closes the iterator before descending and verifies
+each directory identity from the pinned root before resuming siblings.
+Windows keeps the protected directory handles open during descent.
+[Workspace inputs, filters and active limits](../user/tools.md#workspace-files)
 
 POSIX resolves each workspace component relative to its parent and verifies
 its type, device and inode. On Linux, the server first pins a candidate file

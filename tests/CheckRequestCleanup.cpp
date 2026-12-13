@@ -80,8 +80,7 @@ int main()
             }
             size_t withReply = 0;
             {
-                auto reply = catalog.call(1, params, [&](const QString& tool, const QJsonObject& admitted,
-                                                        const treemcp::PreparedGlobs& globs) {
+                auto reply = catalog.call(1, params, [&](const QString& tool, const QJsonObject& admitted) {
                     treemcp::FileJobs files;
                     return treemcp::Tools::execute(
                         1,
@@ -90,8 +89,7 @@ int main()
                         workspace,
                         { cancelled, Clock::now() + std::chrono::seconds(10) },
                         scheduler,
-                        &files,
-                        globs);
+                        &files);
                 });
                 if (!reply) {
                     return 1;

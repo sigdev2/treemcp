@@ -55,6 +55,13 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                 Draft202012Validator.check_schema(tool.outputSchema)
                 inputs = Draft202012Validator(tool.inputSchema)
                 outputs = Draft202012Validator(tool.outputSchema)
+                if tool.name == "query_validate":
+                    # JSON Schema counts code points. TreeMCP also limits UTF-8 bytes.
+                    limit = tool.inputSchema["properties"]["query"]["x-maxUtf8Bytes"]
+                    for extra in ("", "x"):
+                        args = {"language": "python", "query": "\u03c0" * (limit // 2) + extra}
+                        inputs.validate(args)
+                        assert bool((await client.call_tool(tool.name, args)).isError) == bool(extra)
                 for original in examples[tool.name]:
                     args = dict(original)
                     file_call = "path" in args or "paths" in args

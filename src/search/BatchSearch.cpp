@@ -465,7 +465,7 @@ QStringList strings(const QJsonValue& value)
 
 } // namespace
 
-QString validateBatch(const QJsonObject& arguments, PreparedGlobs& globs)
+QString validateBatch(const QJsonObject& arguments)
 {
     const auto queries = arguments.value("queries").toArray();
     qsizetype bytes = 0;
@@ -488,7 +488,7 @@ QString validateBatch(const QJsonObject& arguments, PreparedGlobs& globs)
             return QStringLiteral("Expected a relative workspace path");
         }
     }
-    return globs.prepare(strings(arguments.value("include")), strings(arguments.value("exclude")));
+    return {};
 }
 
 SingleFile::Result batchSearch(
@@ -497,11 +497,17 @@ SingleFile::Result batchSearch(
     const Workspace& workspace,
     const SearchStop& stop,
     Scheduler& scheduler,
-    FileJobs& files,
-    const PreparedGlobs& globs)
+    FileJobs& files)
 {
     const auto queries = arguments.value("queries").toArray();
     const SearchStop fileStop { stop.cancelled, stop.deadline, &files.stopSignal() };
+    PreparedGlobs globs;
+    const auto globError = globs.prepare(strings(arguments.value("include")), strings(arguments.value("exclude")), [&] {
+        return fileStop.requested();
+    });
+    if (!globError.isEmpty()) {
+        return globError;
+    }
     Batch batch(
         static_cast<size_t>(queries.size()),
         arguments.value("maxTotalMatches").toInt(),

@@ -403,8 +403,7 @@ def check_wire(executable, root):
         assert busy["id"] == other and busy["error"]["code"] == -32001
         invalid = send("tools/call", params([query("bad")], include=["../invalid"]))
         rejected, _ = receive()
-        assert rejected["id"] == invalid and rejected["result"]["isError"]
-        assert "Invalid workspace glob" in rejected["result"]["content"][0]["text"]
+        assert rejected["id"] == invalid and rejected["error"]["code"] == -32001
         send("notifications/cancelled", {"requestId": active}, notify=True)
         end = time.monotonic() + 5
         while time.monotonic() < end:

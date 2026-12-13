@@ -26,7 +26,7 @@ def await_path(path):
 
 
 @contextmanager
-def probe(driver, root, mode, workers, expected_status=0, profile=None):
+def probe(driver, root, mode, workers, expected_status=0, profile=None, prefix=()):
     with tempfile.TemporaryDirectory() as tmp:
         gate = Path(tmp)
         processes = []
@@ -34,7 +34,7 @@ def probe(driver, root, mode, workers, expected_status=0, profile=None):
         if profile is not None:
             env["TREEMCP_SEARCH_PROFILE_DIR"] = str(profile)
         with wire_session(driver, root, "--workers", str(workers), env=env, process=processes.append,
-                          expected_status=expected_status) as wire:
+                          expected_status=expected_status, prefix=prefix) as wire:
             timeout = Timer(12, processes[0].kill)
             timeout.start()
             try:
@@ -220,6 +220,22 @@ def check_post_failure(driver, root):
 
 
 def check_output_boundary(driver, root):
+    # Reserve the full tool budget without writing any of the worker replies.
+    with probe(driver, root, "read", 1) as ((send, receive, request), gate, _):
+        first = send("tools/call", search(path="src/one.py"))
+        await_path(gate / "entered")
+        queued = [send("tools/call", search(source="queued")) for _ in range(13)]
+        overflow = send("tools/call", search(source="overflow"))
+        busy, _ = receive()
+        assert busy["id"] == overflow and busy["error"]["code"] == -32001, busy
+        for ident in queued:
+            cancel(send, ident)
+        cancel(send, first)
+        batch = send("tools/call", params([query("new")], paths=["src"]))
+        assert request("ping", {}) == {}
+        (gate / "release").touch()
+        assert data(result_for(receive, batch)[0])["items"][0]["matches"]
+
     for overflow in (False, True):
         mode = "boundary-overflow" if overflow else "boundary-exact"
         with probe(driver, root, mode, 1, int(overflow)) as ((send, receive, _), gate, process):
@@ -298,6 +314,22 @@ def check_late_batch(driver, root):
                 marked = partial(result)
                 assert len(marked["items"][0]["matches"]) == 120 and 131072 < size <= 1048576
 
+    with probe(driver, root, "queued-final", 1) as ((send, receive, request), gate, _):
+        ident = send("tools/call", batch)
+        await_path(gate / "entered")
+        blocker = send("tools/call", search(source="busy"), ident="block")
+        await_path(gate / "other-entered")
+        time.sleep(0.55)
+        (gate / "release").touch()
+        await_path(gate / "queued")
+        cancel(send, ident)
+        cancel(send, blocker)
+        replacement = send("tools/call", params([query("new")], paths=["src"]))
+        # The only worker is still blocked. A busy reply would precede this ping.
+        assert request("ping", {}) == {}
+        (gate / "other-release").touch()
+        assert data(result_for(receive, replacement)[0])["items"][0]["matches"]
+
 
 def check_filters(driver, executable, root):
     globs = dict(include=["src/**/*.py"] + [f"dir{i}/**/never.py" for i in range(63)],
@@ -310,7 +342,15 @@ def check_filters(driver, executable, root):
             cli = subprocess.run([executable, "--workspace-root", root, "call", "batch_search", "--args", "-"],
                                  input=json.dumps(spec["arguments"]).encode(), capture_output=True, timeout=10, check=True)
             assert not cli.stderr and json.loads(cli.stdout) == actual
-    # A valid overload and invalid glob reach the protocol thread while the first batch is blocked.
+    # Glob compilation must not occupy the protocol thread. Cancel between patterns.
+    with probe(driver, root, "glob-stop", 1) as ((send, _, request), gate, _):
+        occupied = send("tools/call", params([query("names")], paths=["src"], **globs))
+        await_path(gate / "entered")
+        assert request("ping", {}) == {}
+        cancel(send, occupied)
+        assert request("ping", {}) == {}
+        (gate / "release").touch()
+    # A busy batch takes precedence over detailed glob validation.
     with probe(driver, root, "compile", 4) as ((send, receive, _), gate, _):
         batch = params([query("names")], paths=["src"], **globs)
         occupied = send("tools/call", batch)
@@ -320,11 +360,43 @@ def check_filters(driver, executable, root):
         assert reply["id"] == busy and reply["error"]["code"] == -32001, reply
         invalid = params([query("names")], paths=["src"], include=["../invalid"])
         bad_id = send("tools/call", invalid)
-        result, _ = result_for(receive, bad_id)
-        assert result["isError"] and "Invalid workspace glob" in result["content"][0]["text"]
+        reply, _ = receive()
+        assert reply["id"] == bad_id and reply["error"]["code"] == -32001, reply
         (gate / "release").touch()
         result, _ = result_for(receive, occupied)
         assert data(result)["items"][0]["matches"]
+        result, _ = result_for(receive, send("tools/call", invalid))
+        assert result["isError"] and "Invalid workspace glob" in result["content"][0]["text"]
+
+
+def check_descriptor_budget(driver, root):
+    if not sys.platform.startswith("linux"):
+        return
+    for name in ("first", "second"):
+        write(root, name + "/d" * 62 + "/marker.py", name + "\n")
+    for limit in (128, 42):
+        prefix = ["prlimit", f"--nofile={limit}", "--"]
+        with probe(driver, root, "read", 4, prefix=prefix) as ((send, receive, request), gate, child):
+            fds = Path(f"/proc/{child.pid}/fd")
+            baseline = len(list(fds.iterdir()))
+            batch = send("tools/call", params([query("one")], paths=["first"]))
+            await_path(gate / "entered")
+            assert len(list(fds.iterdir())) <= baseline + 12
+            other = search(paths=["second"])
+            second = send("tools/call", other)
+            reply, _ = receive()
+            assert reply["id"] == second, reply
+            if limit == 128:
+                single = data(reply["result"])
+                assert not single["incomplete"] and captures(single)[0][1] == "second"
+            else:
+                assert reply["error"]["code"] == -32001 and "descriptor" in reply["error"]["message"]
+                assert request("ping", {}) == {}
+            (gate / "release").touch()
+            first = data(result_for(receive, batch)[0])
+            assert not first["incomplete"] and captures(first["items"][0])[0][1] == "first"
+            assert captures(data(request("tools/call", other)))[0][1] == "second"
+            assert len(list(fds.iterdir())) <= baseline
 
 
 def check_project_lifetime(driver, root):
@@ -514,3 +586,4 @@ if __name__ == "__main__":
         check_late_batch(driver, root)
         check_filters(driver, executable, root)
         check_project_lifetime(driver, root)
+        check_descriptor_budget(driver, root)

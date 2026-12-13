@@ -178,6 +178,10 @@ if(TREEMCP_ENABLE_SANITIZERS)
 endif()
 
 set_tests_properties(${protocol_tests} PROPERTIES TIMEOUT 30)
+if(WIN32 AND TEST installer.local-release)
+    # Each install, repair and upgrade starts a separate PowerShell process.
+    set_tests_properties(installer.local-release PROPERTIES TIMEOUT 90)
+endif()
 if(TARGET check-stdio-gates)
     set_tests_properties(scheduler.stdio-gates PROPERTIES TIMEOUT 60)
 endif()

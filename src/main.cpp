@@ -76,9 +76,7 @@ int runCall(
                            .call(
                                id,
                                { { "name", tool }, { "arguments", *args } },
-                               [&](const QString& name,
-                                   const QJsonObject& validated,
-                                   const treemcp::PreparedGlobs& globs) -> QJsonObject {
+                               [&](const QString& name, const QJsonObject& validated) -> QJsonObject {
                                    const std::atomic_bool cancelled { false };
                                    const auto timeout =
                                        std::chrono::milliseconds(validated.value("deadlineMs").toInt());
@@ -94,8 +92,7 @@ int runCall(
                                        workspace,
                                        stop,
                                        scheduler,
-                                       pool ? &files : nullptr,
-                                       globs);
+                                       pool ? &files : nullptr);
                                    return stop.requested() ? treemcp::Tools::deadlineReply(id, result) : result;
                                });
     if (!reply) {

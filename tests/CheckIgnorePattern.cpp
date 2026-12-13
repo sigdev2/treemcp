@@ -6,6 +6,14 @@
 
 int main()
 {
+    const treemcp::IgnorePattern suffix("**/file?.py");
+    for (const auto size : { 4095, 4096, 4097 }) {
+        const QByteArray path = QByteArray(size - 9, 'a') + "/file1.py";
+        if (!suffix.matches(path, "file1.py", false, {}) ||
+            suffix.matches(path + "x", "file1.pyx", false, {})) {
+            return 1;
+        }
+    }
     // Some legal pattern subjects cannot be created as portable workspace filenames.
     QTemporaryDir root;
     QFile file(root.filePath(".ignore"));

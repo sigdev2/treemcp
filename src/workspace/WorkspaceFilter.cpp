@@ -78,13 +78,17 @@ std::optional<bool> WorkspaceGlob::matches(const QStringList& parts, bool direct
     return pattern == components.size();
 }
 
-QString IgnoreRules::extend(const WorkspaceNode& directory, qsizetype baseOffset, const std::function<bool()>& stop)
+QString IgnoreRules::extend(
+    const WorkspaceNode& directory,
+    qsizetype baseOffset,
+    const std::function<bool()>& stop,
+    ListedChild* hint)
 {
     ExactChildLookup files[] { { QStringLiteral(".gitignore") }, { QStringLiteral(".ignore") } };
     if (stop && stop()) {
         return {};
     }
-    directory.exactChildren(files, stop);
+    directory.exactChildren(files, stop, false, hint);
     for (const auto& file : files) {
         if (stop && stop()) {
             break;
@@ -106,6 +110,9 @@ QString IgnoreRules::readFile(
 {
     if (file.kind() == NodeKind::Missing) {
         return {};
+    }
+    if (file.kind() == NodeKind::Exhausted) {
+        return descriptorLimitMessage();
     }
     if (file.kind() != NodeKind::File) {
         return QStringLiteral("Cannot open regular %1").arg(name);

@@ -34,6 +34,11 @@ the same project again to get a fresh ID. On Windows, release the ID and wait
 for pending requests before renaming or deleting a selected subdirectory.
 The startup root stays open until the session ends.
 
+In `project` mode, a call without `workspaceId` always searches the directory
+opened at startup. On POSIX this can be the original tree even after a rename
+and replacement. Pass the ID to detect stale paths. Restart the server to
+select a replacement startup root.
+
 `{"matches":false}` means the server does not serve that project. A malformed
 root, blocked path or failed check returns a tool error. When you use the CLI,
 pass the editor's project root and retain the same relative search arguments.

@@ -137,7 +137,17 @@ qsizetype writeChunk(QByteArrayView bytes, const IoThread& writer)
 }
 
 class Output {
+    static constexpr qsizetype LIMIT = 16 * 1024 * 1024;
+
 public:
+    qsizetype availableForTools()
+    {
+        // Keep space for ping, protocol errors and overload replies. Only the
+        // session produces output, so the writer can only increase this space.
+        std::lock_guard lock(mutex);
+        return LIMIT - 2 * 1024 * 1024 - pendingBytes;
+    }
+
     explicit Output(const std::function<void()>& onFailure, const Hooks& testHooks) :
             hooks(testHooks)
     {
@@ -203,7 +213,7 @@ public:
         }
         std::lock_guard lock(mutex);
         // Includes the record currently being written.
-        if (failed || pendingBytes + line.size() > 16 * 1024 * 1024) {
+        if (failed || pendingBytes + line.size() > LIMIT) {
             return false;
         }
         lines.push_back(std::move(line));
@@ -301,7 +311,9 @@ try {
             fail();
         }
     };
-    Session session(workspace, workers, publish, maxBatchQueries, fail, hooks.beforeCompletionPost, mode);
+    Session session(workspace, workers, publish, maxBatchQueries, fail, hooks.beforeCompletionPost, mode, [&] {
+        return output.availableForTools();
+    });
     Framer framer;
     [[maybe_unused]] SearchProfile::Clock::time_point inputArrived;
     const Framer::Receiver receive = [&](QByteArrayView frame) {

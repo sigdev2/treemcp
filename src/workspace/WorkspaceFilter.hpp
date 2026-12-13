@@ -25,12 +25,16 @@ struct PreparedGlobs {
     QList<WorkspaceGlob> include;
     QList<WorkspaceGlob> exclude;
 
-    QString prepare(const QStringList& filePatterns, const QStringList& exclusions);
+    QString prepare(const QStringList& filePatterns, const QStringList& exclusions, const std::function<bool()>& stop);
 };
 
 class IgnoreRules {
 public:
-    QString extend(const WorkspaceNode& directory, qsizetype baseOffset, const std::function<bool()>& stop);
+    QString extend(
+        const WorkspaceNode& directory,
+        qsizetype baseOffset,
+        const std::function<bool()>& stop,
+        ListedChild* hint = nullptr);
     bool excludes(QByteArrayView path, bool directory, const std::function<bool()>& stop) const;
 
 private:

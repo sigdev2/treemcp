@@ -223,6 +223,18 @@ def check_projects(executable, base):
         fixture.unlink()
 
     if os.name == "posix":
+        startup = base / "startup"
+        write(startup, "worker.py", "def original(): pass\n")
+        with wire_session(executable, startup) as (_, _, request):
+            identifier = checked_project(request, startup)
+            startup.rename(base / "renamed-startup")
+            write(startup, "worker.py", "def replacement(): pass\n")
+            legacy = {"name": "structural_search", "arguments": dict(query, path="worker.py")}
+            assert captures(request("tools/call", legacy)["structuredContent"]) == [("worker.py", "original")]
+            legacy["arguments"]["workspaceId"] = identifier
+            check_invalid_workspace(request("tools/call", legacy))
+            assert request("tools/call", project_params(startup))["isError"]
+
         # The operator's path is resolved by the kernel, including a parent after a link.
         physical = base / "physical-project"
         write(physical, "worker.py", "def physical_marker(): pass\n")

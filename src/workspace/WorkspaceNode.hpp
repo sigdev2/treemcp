@@ -17,8 +17,14 @@ enum class NodeKind {
     Excluded,
     Unknown,
     Limit,
+    Exhausted,
     Error
 };
+
+inline QString descriptorLimitMessage()
+{
+    return QStringLiteral("Workspace file descriptor limit reached");
+}
 
 struct DirectoryIdentity {
     quint64 device;
@@ -40,6 +46,11 @@ struct FileStamp {
 
 struct ExactChildLookup;
 
+struct ListedChild {
+    QString name;
+    std::optional<NodeKind> kind;
+};
+
 /** Owns one native handle. Child lookup always starts from the opened directory. */
 class WorkspaceNode {
 public:
@@ -56,10 +67,11 @@ public:
     void exactChildren(
         std::span<ExactChildLookup> children,
         const std::function<bool()>& stop,
-        bool directoriesOnly = false) const;
+        bool directoriesOnly = false,
+        ListedChild* hint = nullptr) const;
     // Entry kinds are hints for filtering. Always validate opened handles before use.
     using EntryVisitor = std::function<bool(const QString& name, NodeKind kind)>;
-    bool list(const EntryVisitor& visit) const;
+    bool list(const EntryVisitor& visit, bool* exhausted = nullptr) const;
     ~WorkspaceNode();
     WorkspaceNode(WorkspaceNode&& other) noexcept;
     WorkspaceNode(const WorkspaceNode&) = delete;

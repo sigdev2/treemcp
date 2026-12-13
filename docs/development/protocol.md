@@ -48,6 +48,11 @@ Unknown notifications and unsolicited well-formed responses are ignored.
 
 ## Tool errors
 
+When the output or scheduler budget is exhausted, a tool request can
+receive `-32001`. Drain pending replies before retrying with a new request ID.
+A second batch receives this error before detailed argument validation while
+the first is active. The coordinator compiles glob filters after admission.
+
 An unknown tool or malformed call produces a protocol error. An argument that
 violates a known tool's schema produces a tool result with `isError`. An invalid
 query passed to `query_validate` is a successful validation call with

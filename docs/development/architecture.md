@@ -33,6 +33,14 @@ scope and one per batch item. Count completed replies awaiting publication.
 A queued single releases admission on cancellation. Running work holds it
 until cleanup.
 
+The session reserves output space for each admitted job until publication
+or cancellation. A single reserves 1 MiB, a batch its `maxResponseBytes`,
+and a workspace check 64 KiB. The combined reservations and queued output
+leave 2 MiB of the 16 MiB writer limit for control messages and errors.
+When space runs low, new calls and catalog requests receive `-32001`.
+On POSIX, admission also accounts for the soft descriptor limit, registered
+directories, outstanding file jobs and active directory walks.
+
 Coordinators wait outside the pool to avoid starving their own file jobs.
 One batch and, with W ≥ 2, one parallel scoped search can have coordinators.
 Additional scoped searches use the sequential path. The two FIFO queues
@@ -69,6 +77,8 @@ deadline during this step reports its retained prefix as incomplete. If the
 deadline passes after the reply is ready, the session gives the retained batch
 to a worker to encode the updated flags. The main thread can still accept a
 cancellation until it publishes the updated reply.
+Cancelling a queued final encoding removes the job and frees the batch slot
+immediately.
 Cancellation can interrupt that step. Each coordinator cancels and joins its
 own children before returning.
 

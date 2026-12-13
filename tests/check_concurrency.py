@@ -1,12 +1,10 @@
 """Exercise search admission, cancellation and deadlines through a live MCP connection."""
 
 import json
-import errno
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from threading import Thread
 import time
 
 from check_batch import params, query
@@ -46,7 +44,7 @@ def check_deadlines(executable, root):
         assert reply["structuredContent"]["matches"][0]["captures"][0]["text"] == "survivor"
         # Closing the input with both kinds of work active must join within wire_session's grace interval.
         send("tools/call", search(path="big.py"))
-        send("tools/call", params([query("batch")], paths=["big.py"]))
+        send("tools/call", params([query("batch")], paths=["big.py"], maxResponseBytes=131072))
         for _ in range(8):
             send("tools/call", search(path="big.py"))
         assert request("ping", {}) == {}
@@ -57,13 +55,15 @@ def check_capacity(executable, root, weighted):
         pending = [send("tools/call", search(path="big.py"))]
         if weighted:
             pending.append(send("tools/call", params([query(str(i)) for i in range(16)], paths=["big.py"])))
-            # Capacity is 132 units. The running call and batch use 21, leaving room for 27 scans.
+            # A padded workspace check costs four units but reserves only a small reply.
+            # Capacity is 132 units. The running call and batch leave room for 27 checks.
+            check = dict(project_params(root), _meta={"padding": "x" * (3 * 65536)})
             for _ in range(27):
-                pending.append(send("tools/call", search(paths=["big.py"])))
-            extra = search(paths=["big.py"])
+                pending.append(send("tools/call", check))
+            extra = check
         else:
             for _ in range(32):
-                pending.append(send("tools/call", search(source="queued")))
+                pending.append(send("tools/call", project_params(root)))
             extra = search(source="overloaded")
         rejected = send("tools/call", extra)
         reply, _ = receive()
@@ -154,32 +154,29 @@ def check_output_backpressure(executable, root):
             finally:
                 child.kill()
 
-    # Fill the bounded output queue without sending EOF or reading stdout. The
-    # running writer is still blocked on the first few records.
-    command = [executable, "--workspace-root", root]
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) as child:
-        errors = []
-        def feed_catalogs():
-            initialize = dict(protocolVersion="2025-11-25", capabilities={}, clientInfo=dict(name="test", version="1"))
-            commands = [("initialize", initialize, {"id": 0}), ("notifications/initialized", {}, {})]
-            commands.extend(("tools/list", {}, {"id": i}) for i in range(1, 6001))
-            try:
-                for method, arguments, fields in commands:
-                    child.stdin.write((json.dumps(dict(jsonrpc="2.0", method=method, params=arguments, **fields)) + "\n").encode())
-                child.stdin.flush()
-            except OSError as error:
-                if error.errno not in (errno.EPIPE, errno.EINVAL):
-                    errors.append(error)
-
-        feeder = Thread(target=feed_catalogs)
-        feeder.start()
-        try:
-            assert child.wait(timeout=10) == 1 and b"stdio" in child.stderr.read()
-        finally:
-            child.kill()
-            feeder.join(3)
-            assert not feeder.is_alive()
-        assert not errors, errors
+    # More than 16 MiB of catalog replies would overflow a stalled writer.
+    # Saturate it, then drain every ID and use the same session again.
+    with wire_session(executable, root) as (send, receive, request):
+        catalogs = [send("tools/list", {}) for _ in range(1800)]
+        search_id = send("tools/call", search(source="overloaded"))
+        fence = send("ping", {})
+        # Force the reader past the fence even with a buffered stdin pipe.
+        send("notifications/cancelled", {"requestId": -1, "_meta": {"pad": "x" * 262144}}, notify=True)
+        rejected = 0
+        for ident in catalogs:
+            reply, _ = receive()
+            assert reply["id"] == ident
+            if "error" in reply:
+                rejected += 1
+                assert reply["error"]["code"] == -32001
+            else:
+                assert reply["result"]["tools"]
+        assert 0 < rejected < len(catalogs)
+        reply, _ = receive()
+        assert reply["id"] == search_id and reply["error"]["code"] == -32001, reply
+        reply, _ = receive()
+        assert reply["id"] == fence and reply["result"] == {}
+        assert request("tools/call", search(source="recovered"))["structuredContent"]["matches"]
 
 
 def check_session_limit(executable, root):
@@ -310,7 +307,7 @@ def check_scoped_owners(executable, root):
         write(root, "short/one.py", "updated\n")
         data = request("tools/call", search(paths=["short"]))["structuredContent"]
         assert data["matches"][0]["captures"][0]["text"] == "updated"
-        send("tools/call", params([query("batch")], paths=["big.py"]))
+        send("tools/call", params([query("batch")], paths=["big.py"], maxResponseBytes=131072))
         send("tools/call", search(paths=["big.py"]))
         send("tools/call", search(paths=["big.py"]))
         assert request("ping", {}) == {}  # EOF while both coordinators and the sequential fallback are active.

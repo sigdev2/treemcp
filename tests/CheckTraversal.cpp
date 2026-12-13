@@ -36,6 +36,7 @@ bool forceListing = false;
 bool rejectProc = false;
 int directoryOpens = 0;
 bool globMatchFailure = false;
+int openFailure = 0;
 QList<std::pair<QByteArray, unsigned char>> entries;
 
 void observeOpen(const char* name, int flags)
@@ -81,6 +82,10 @@ extern "C" int __wrap_openat(int fd, const char* name, int flags, ...);
 
 extern "C" int __wrap_openat(int fd, const char* name, int flags, ...)
 {
+    if (openFailure && std::strcmp(name, "marker.py") == 0) {
+        errno = openFailure;
+        return -1;
+    }
     observeOpen(name, flags);
     if ((flags & O_CREAT) != 0 || (flags & O_TMPFILE) == O_TMPFILE) {
         va_list arguments;
@@ -99,6 +104,10 @@ extern "C" int __wrap___openat_2(int fd, const char* name, int flags);
 
 extern "C" int __wrap___openat_2(int fd, const char* name, int flags)
 {
+    if (openFailure && std::strcmp(name, "marker.py") == 0) {
+        errno = openFailure;
+        return -1;
+    }
     observeOpen(name, flags);
     return __real___openat_2(fd, name, flags);
 }
@@ -163,9 +172,54 @@ extern "C" dirent* __wrap_readdir(DIR* directory)
     return &entry;
 }
 
+namespace {
+
+bool checkResume()
+{
+    QTemporaryDir root;
+    QDir dir(root.path());
+    const auto populate = [&] {
+        for (const auto* path : { "parent/deep/one", "parent/deep/two" }) {
+            QFile file(dir.filePath(QString::fromLatin1(path) + "/found.py"));
+            if (!dir.mkpath(QString::fromLatin1(path)) || !file.open(QIODevice::WriteOnly)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!root.isValid() || !populate()) {
+        return false;
+    }
+    const treemcp::Workspace workspace(root.path(), {});
+    for (const bool replace : { false, true }) {
+        int hits = 0;
+        QStringList diagnostics;
+        const auto error = treemcp::scanWorkspace(
+            workspace, { { "parent/deep" }, {}, {}, { ".py" } },
+            [&](const QString&, treemcp::SelectedFile) {
+                ++hits;
+                return !replace || hits != 1 || (dir.rename("parent/deep", "saved") && populate());
+            },
+            [&](const QString& path, const QString& message, treemcp::ScanFailure) {
+                diagnostics.append(path + ": " + message);
+            });
+        if (!error.isEmpty() || hits != (replace ? 1 : 2) ||
+            (replace ? diagnostics != QStringList { "parent/deep: Cannot verify workspace directory after descent" }
+                     : !diagnostics.isEmpty())) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
 int main(int argc, char** argv)
 {
     QCoreApplication application(argc, argv);
+    if (!checkResume()) {
+        return 1;
+    }
     QTemporaryDir directory;
     QFile marker(directory.filePath("marker.py"));
     if (!directory.isValid() || !marker.open(QIODevice::WriteOnly) || marker.write("present") != 7) {
@@ -294,10 +348,10 @@ int main(int argc, char** argv)
         const treemcp::Tools::Catalog catalog;
         const auto reply = catalog.call(1, { { "name", batch ? "batch_search" : "structural_search" },
                                               { "arguments", args } },
-            [&](const QString& name, const QJsonObject& arguments, const treemcp::PreparedGlobs& globs) {
+            [&](const QString& name, const QJsonObject& arguments) {
                 return treemcp::Tools::execute(
                     1, name, arguments, workspace, { cancelled, std::chrono::steady_clock::now() + std::chrono::seconds(20) },
-                    scheduler, &jobs, globs);
+                    scheduler, &jobs);
             });
         if (!reply) {
             return false;
@@ -322,6 +376,15 @@ int main(int argc, char** argv)
             return 1;
         }
     }
+    entries.clear();
+    for (const int failure : { EMFILE, ENFILE }) {
+        openFailure = failure;
+        if (!selection({ "marker.py" }, 10) || !files.isEmpty() ||
+            diagnostics != QStringList { "marker.py: Workspace file descriptor limit reached" }) {
+            return 1;
+        }
+    }
+    openFailure = 0;
     // Force exact-spelling fallback even on an ext4 test host. Both rule
     // files must be resolved from one listing, in either directory order.
     for (const auto* name : { ".gitignore", ".ignore" }) {
@@ -338,6 +401,21 @@ int main(int argc, char** argv)
     if (rules[0].result->kind() != treemcp::NodeKind::File || rules[1].result->kind() != treemcp::NodeKind::File ||
         listed != 2 || directoryOpens != 1)
     {
+        return 1;
+    }
+    // Do not reopen a listing or open the source before applying the rules.
+    entries = { { ".ignore", DT_REG }, { "marker.py", DT_REG }, { ".gitignore", DT_REG } };
+    directoryOpens = 0;
+    if (!selection({ "marker.py" }, 10) || files != QStringList { "marker.py" } ||
+        !diagnostics.isEmpty() || directoryOpens != 1 || fileOpens != 1) {
+        return 1;
+    }
+    QFile ignore(directory.filePath(".ignore"));
+    if (!ignore.open(QIODevice::WriteOnly) || ignore.write("marker.py\n") != 10) {
+        return 1;
+    }
+    ignore.close();
+    if (!selection({ "marker.py" }, 10) || !files.isEmpty() || !diagnostics.isEmpty() || fileOpens) {
         return 1;
     }
     rejectProc = true;

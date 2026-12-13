@@ -177,6 +177,9 @@ ProjectResolution
         return ProjectOpenError { QStringLiteral("Project directory check interrupted") };
     }
     const auto currentRoot = WorkspaceNode::openRoot(startup.startupPath);
+    if (currentRoot.kind() == NodeKind::Exhausted) {
+        return ProjectOpenError { descriptorLimitMessage() };
+    }
     const auto identity = currentRoot.directoryIdentity();
     if (!identity) {
         return ProjectOpenError { QStringLiteral("Cannot verify the startup workspace directory"),
@@ -206,6 +209,9 @@ ProjectResolution
             return ProjectOpenError { QStringLiteral("Project path uses an excluded directory: %1").arg(part), true };
         }
         auto child = project.workspace.root->exactDirectory(part, stop);
+        if (child.kind() == NodeKind::Exhausted) {
+            return ProjectOpenError { descriptorLimitMessage() };
+        }
         if (child.kind() == NodeKind::Missing) {
             return {};
         }

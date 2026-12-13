@@ -2,6 +2,7 @@
 #include "Workspace.hpp"
 #include "WorkspaceFilter.hpp"
 
+#include <array>
 #include <map>
 #include <QSet>
 
@@ -50,7 +51,7 @@ public:
         globs = options.globs;
         PreparedGlobs local;
         if (!globs) {
-            const auto error = local.prepare(scope.include, scope.exclude);
+            const auto error = local.prepare(scope.include, scope.exclude, options.stop);
             if (!error.isEmpty()) {
                 return error;
             }
@@ -73,22 +74,59 @@ private:
     int files = 0;
     bool stopped = false;
 
-    void walk(
-        const std::shared_ptr<const WorkspaceNode>& directory,
-        const QStringList& prefix,
-        const Selection& selection,
-        IgnoreRules rules)
+    using Directory = std::shared_ptr<const WorkspaceNode>;
+    std::array<DirectoryIdentity, MAX_PATH_DEPTH> lineage {};
+
+    static bool bufferDirectory(qsizetype depth)
+    {
+#ifdef Q_OS_WIN
+        Q_UNUSED(depth)
+        return false; // Windows handles also prevent renames during descent.
+#else
+        return depth >= 2;
+#endif
+    }
+
+    Directory reopen(const QStringList& prefix)
+    {
+        auto current = workspace.root;
+        for (qsizetype i = 0; i < prefix.size(); ++i) {
+            if (options.stop && options.stop()) {
+                stopped = true;
+                return {};
+            }
+            auto next = current->exactDirectory(prefix.at(i), options.stop);
+            if (next.directoryIdentity() != lineage[static_cast<size_t>(i)]) {
+                report(
+                    prefix.join('/'),
+                    next.kind() == NodeKind::Exhausted
+                        ? descriptorLimitMessage()
+                        : QStringLiteral("Cannot verify workspace directory after descent"),
+                    ScanFailure::Scope);
+                return {};
+            }
+            current = std::make_shared<WorkspaceNode>(std::move(next));
+        }
+        return current;
+    }
+
+    void walk(Directory directory, const QStringList& prefix, const Selection& selection, IgnoreRules rules)
     {
         const QString directoryPath = prefix.isEmpty() ? QStringLiteral(".") : prefix.join('/');
         const auto baseOffset = prefix.isEmpty() ? 0 : directoryPath.toUtf8().size() + 1;
+        const bool single = !selection.all && selection.children.size() == 1;
+        ListedChild hint;
+        if (single) {
+            hint.name = selection.children.begin()->first;
+        }
         SearchProfile::Timer ignoreRead(SearchProfile::Phase::IgnoreRead);
-        const QString error = rules.extend(*directory, baseOffset, options.stop);
+        const QString error = rules.extend(*directory, baseOffset, options.stop, single ? &hint : nullptr);
         ignoreRead.finish();
         if (!error.isEmpty()) {
             report(directoryPath, error, ScanFailure::Scope);
             return;
         }
-        if (!selection.all && selection.children.size() == 1) {
+        if (single) {
             if (options.stop && options.stop()) {
                 stopped = true;
                 return;
@@ -96,41 +134,32 @@ private:
             const auto& [name, child] = *selection.children.begin();
             auto parts = prefix;
             parts.append(name);
-            if (process(directory, parts, child, rules, std::nullopt, true)) {
+            // An ignore-file fallback may already have seen the exact spelling.
+            // Apply the rules before opening it, just as for a normal listing.
+            if (process(directory, parts, child, rules, hint.kind, !hint.kind)) {
                 return;
             }
             // Resolve an ambiguous direct lookup using the same bounded traversal as sibling selectors.
         }
         QSet<QString> found;
         bool reportedName = false;
-        SearchProfile::Timer list(SearchProfile::Phase::List);
-        const bool listed = directory->list([&](const QString& name, NodeKind kind) {
-            const SearchProfile::Timer visitor(SearchProfile::Phase::ListVisitor);
-            if (options.stop && options.stop()) {
-                stopped = true;
-                return false;
-            }
-            SearchProfile::count(SearchProfile::Phase::DirectoryEntries);
-            if (++entries > MAX_DIRECTORY_ENTRIES) {
-                report(directoryPath, QStringLiteral("Directory entry limit exceeded"), ScanFailure::Scope);
-                stopped = true;
-                return false;
-            }
+        const bool buffered = bufferDirectory(prefix.size());
+        QList<std::pair<QString, NodeKind>> pending;
+        const auto select = [&](const QString& name, NodeKind kind) {
             const auto explicitChild = selection.children.find(name);
-            if (!selection.all && explicitChild == selection.children.end()) {
-                return true;
-            }
             if (explicitChild != selection.children.end()) {
                 found.insert(name);
             }
-            const bool visible = !name.startsWith('.');
-            if (visible && !validComponent(name)) {
+            if (!validComponent(name)) {
                 SearchProfile::count(SearchProfile::Phase::InvalidNames);
                 if (!reportedName && kind != NodeKind::Excluded) {
                     report(directoryPath, QStringLiteral("Skipped entries with unsupported names"), ScanFailure::Scope);
                     reportedName = true;
                 }
-            } else if (visible) {
+            } else {
+                if (!directory && !(directory = reopen(prefix))) {
+                    return false;
+                }
                 static const Selection ALL { {}, true };
                 const Selection& child = selection.all ? ALL : explicitChild->second;
                 QStringList parts = prefix;
@@ -138,10 +167,59 @@ private:
                 process(directory, parts, child, rules, kind);
             }
             return !stopped && (selection.all || static_cast<size_t>(found.size()) < selection.children.size());
-        });
+        };
+        // Stream shallow directories. Deeper down, close the iterator before
+        // descent and charge all buffered names to the same scan-wide limit.
+        bool limit = false;
+        bool exhausted = false;
+        SearchProfile::Timer list(SearchProfile::Phase::List);
+        const bool listed = directory->list(
+            [&](const QString& name, NodeKind kind) {
+                const SearchProfile::Timer visitor(SearchProfile::Phase::ListVisitor);
+                if (options.stop && options.stop()) {
+                    stopped = true;
+                    return false;
+                }
+                SearchProfile::count(SearchProfile::Phase::DirectoryEntries);
+                if (++entries > MAX_DIRECTORY_ENTRIES) {
+                    limit = true;
+                    return false;
+                }
+                if (!selection.all && !selection.children.contains(name)) {
+                    return true;
+                }
+                if (name.startsWith('.')) {
+                    if (!selection.all) {
+                        found.insert(name);
+                    }
+                    return true;
+                }
+                if (!buffered) {
+                    return select(name, kind);
+                }
+                pending.append({ name, kind });
+                return selection.all || static_cast<size_t>(pending.size() + found.size()) < selection.children.size();
+            },
+            &exhausted);
         list.finish();
+        for (const auto& [name, kind] : std::as_const(pending)) {
+            if (stopped || (options.stop && options.stop())) {
+                stopped = true;
+                return;
+            }
+            if (!select(name, kind)) {
+                return;
+            }
+        }
+        if (limit && !stopped) {
+            report(directoryPath, QStringLiteral("Directory entry limit exceeded"), ScanFailure::Scope);
+            stopped = true;
+        }
         if (!listed) {
-            report(directoryPath, QStringLiteral("Cannot enumerate workspace directory"), ScanFailure::Scope);
+            report(
+                directoryPath,
+                exhausted ? descriptorLimitMessage() : QStringLiteral("Cannot enumerate workspace directory"),
+                ScanFailure::Scope);
         } else if (!stopped && !selection.all) {
             for (const auto& [name, child] : selection.children) {
                 if (!found.contains(name)) {
@@ -155,7 +233,7 @@ private:
     }
 
     bool process(
-        const std::shared_ptr<const WorkspaceNode>& parent,
+        Directory& parent,
         const QStringList& parts,
         const Selection& selection,
         const IgnoreRules& rules,
@@ -270,6 +348,17 @@ private:
         }
         if (node.kind() == NodeKind::Directory) {
             if (!(scope.singleFile && selection.all) && !excludeDirectory()) {
+#ifndef Q_OS_WIN
+                const auto identity = node.directoryIdentity();
+                if (!identity) {
+                    report(path, QStringLiteral("Cannot verify workspace directory"), ScanFailure::Scope);
+                    return true;
+                }
+                lineage[static_cast<size_t>(parts.size() - 1)] = *identity;
+                if (direct || bufferDirectory(parts.size() - 1)) {
+                    parent.reset();
+                }
+#endif
                 walk(std::make_shared<WorkspaceNode>(std::move(node)), parts, selection, rules);
             }
             return true;
@@ -280,7 +369,8 @@ private:
         if (node.kind() != NodeKind::File || !selection.all) {
             report(
                 path,
-                QStringLiteral("Cannot open selected workspace entry"),
+                node.kind() == NodeKind::Exhausted ? descriptorLimitMessage()
+                                                   : QStringLiteral("Cannot open selected workspace entry"),
                 kind == NodeKind::File ? ScanFailure::File : ScanFailure::Scope);
             return true;
         }
@@ -301,10 +391,16 @@ private:
 
 } // namespace
 
-QString PreparedGlobs::prepare(const QStringList& filePatterns, const QStringList& exclusions)
+QString PreparedGlobs::prepare(
+    const QStringList& filePatterns,
+    const QStringList& exclusions,
+    const std::function<bool()>& stop)
 {
-    const auto prepare = [](const QStringList& patterns, QList<WorkspaceGlob>& output) {
+    const auto prepare = [&](const QStringList& patterns, QList<WorkspaceGlob>& output) {
         for (const auto& pattern : patterns) {
+            if (stop && stop()) {
+                return true;
+            }
             auto glob = WorkspaceGlob::compile(pattern);
             if (!glob) {
                 return false;

@@ -145,7 +145,8 @@ WorkspaceNode WorkspaceNode::child(const QString& component) const
 void WorkspaceNode::exactChildren(
     std::span<ExactChildLookup> children,
     const std::function<bool()>&,
-    bool directoriesOnly) const
+    bool directoriesOnly,
+    ListedChild*) const
 {
     // child validates the normalized handle name on Windows.
     for (auto& lookup : children) {
@@ -241,7 +242,7 @@ WorkspaceNode
     return WorkspaceNode(openedKind, reinterpret_cast<qintptr>(handle));
 }
 
-bool WorkspaceNode::list(const EntryVisitor& visit) const
+bool WorkspaceNode::list(const EntryVisitor& visit, bool*) const
 {
     // Independent open file descriptions keep concurrent walks from sharing a cursor.
     HANDLE directory = nullptr;

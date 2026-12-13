@@ -1,6 +1,9 @@
 #include "IgnorePattern.hpp"
+#include "WorkspaceNode.hpp"
 
+#include <algorithm>
 #include <locale>
+#include <QVarLengthArray>
 
 namespace treemcp {
 namespace {
@@ -163,7 +166,8 @@ bool IgnorePattern::matches(
 
     // reachable[i] means the tokens processed so far match the first i bytes.
     // Each token updates one row in place, without recursive wildcard backtracking.
-    QByteArray reachable(path.size() + 1, 0);
+    QVarLengthArray<char, MAX_PATH_BYTES + 1> reachable(path.size() + 1);
+    std::fill(reachable.begin(), reachable.end(), 0);
     char* row = reachable.data();
     row[0] = 1;
     for (const Token& token : tokens) {

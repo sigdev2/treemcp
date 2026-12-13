@@ -114,8 +114,14 @@ function Install-TreeMcpOpenCodeSkill([string]$Package, [string]$Version, [strin
     }
 
     $options = @()
+    $seen = @{}
     foreach ($base in $roots) {
         if (![IO.Directory]::Exists($base)) { continue }
+        # USERPROFILE and the working directory can use different 8.3 spellings.
+        # Normalize the existing parent even when 'skills' has yet to be created.
+        $base = [IO.Path]::GetFullPath($base)
+        if ($seen.ContainsKey($base)) { continue }
+        $seen[$base] = $true
         $skills = Join-Path $base 'skills'
         # Only create a missing skills directory for OpenCode itself.
         if (![IO.Directory]::Exists($skills)) {

@@ -29,6 +29,11 @@ constexpr int DIRECTORY_FLAGS = O_SEARCH | O_DIRECTORY;
 constexpr int DIRECTORY_FLAGS = O_RDONLY | O_DIRECTORY;
 #endif
 
+bool descriptorLimit()
+{
+    return errno == EMFILE || errno == ENFILE;
+}
+
 int openRegular(int parent, const QByteArray& name, [[maybe_unused]] const struct stat& expected)
 {
 #ifdef Q_OS_LINUX
@@ -47,7 +52,9 @@ int openRegular(int parent, const QByteArray& name, [[maybe_unused]] const struc
     // Only a kernel fd link may upgrade the pinned object to a readable descriptor.
     const int proc = open("/proc/self/fd", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (proc < 0) {
-        errno = EIO;
+        if (!descriptorLimit()) {
+            errno = EIO;
+        }
         return -1;
     }
     const auto releaseProc = qScopeGuard([proc] { close(proc); });
@@ -114,7 +121,10 @@ WorkspaceNode WorkspaceNode::openRoot(const QString& path)
     if (fd >= 0) {
         return WorkspaceNode(NodeKind::Directory, fd);
     }
-    return WorkspaceNode(errno == ENOENT || errno == ENOTDIR || errno == ELOOP ? NodeKind::Missing : NodeKind::Error);
+    return WorkspaceNode(
+        descriptorLimit()                                           ? NodeKind::Exhausted
+            : errno == ENOENT || errno == ENOTDIR || errno == ELOOP ? NodeKind::Missing
+                                                                    : NodeKind::Error);
 }
 
 WorkspaceNode WorkspaceNode::child(const QString& component) const
@@ -125,7 +135,8 @@ WorkspaceNode WorkspaceNode::child(const QString& component) const
 void WorkspaceNode::exactChildren(
     std::span<ExactChildLookup> children,
     const std::function<bool()>& stop,
-    bool directoriesOnly) const
+    bool directoriesOnly,
+    ListedChild* hint) const
 {
     size_t unresolved = 0;
     for (auto& lookup : children) {
@@ -138,25 +149,32 @@ void WorkspaceNode::exactChildren(
     int entries = 0;
     SearchProfile::count(SearchProfile::Phase::ExactLookupFallbacks);
     bool interrupted = false;
-    const bool listed = list([&](const QString& name, NodeKind) {
-        SearchProfile::count(SearchProfile::Phase::ExactLookupEntries);
-        interrupted = ++entries > MAX_DIRECTORY_ENTRIES || (stop && stop());
-        if (interrupted) {
-            return false;
-        }
-        for (auto& lookup : children) {
-            if (lookup.result->kind() == NodeKind::Unknown && lookup.name == name) {
-                lookup.result.emplace(openChild(name, {}, false, directoriesOnly));
-                --unresolved;
+    bool exhausted = false;
+    const bool listed = list(
+        [&](const QString& name, NodeKind kind) {
+            SearchProfile::count(SearchProfile::Phase::ExactLookupEntries);
+            interrupted = ++entries > MAX_DIRECTORY_ENTRIES || (stop && stop());
+            if (interrupted) {
+                return false;
             }
-        }
-        return unresolved != 0;
-    });
+            if (hint && name == hint->name) {
+                hint->kind = kind;
+            }
+            for (auto& lookup : children) {
+                if (lookup.result->kind() == NodeKind::Unknown && lookup.name == name) {
+                    lookup.result.emplace(openChild(name, {}, false, directoriesOnly));
+                    --unresolved;
+                }
+            }
+            return unresolved != 0;
+        },
+        &exhausted);
     for (auto& lookup : children) {
         if (lookup.result->kind() == NodeKind::Unknown) {
-            const auto kind = directoriesOnly && entries > MAX_DIRECTORY_ENTRIES ? NodeKind::Limit
-                : listed && !interrupted                                         ? NodeKind::Missing
-                                                                                 : NodeKind::Error;
+            const auto kind = exhausted                              ? NodeKind::Exhausted
+                : directoriesOnly && entries > MAX_DIRECTORY_ENTRIES ? NodeKind::Limit
+                : listed && !interrupted                             ? NodeKind::Missing
+                                                                     : NodeKind::Error;
             lookup.result.emplace(WorkspaceNode(kind));
         }
     }
@@ -194,7 +212,10 @@ WorkspaceNode
     const int fd = directory ? openat(parent, name.constData(), DIRECTORY_FLAGS | O_NOFOLLOW | O_CLOEXEC)
                              : openRegular(parent, name, entry);
     if (fd < 0) {
-        return WorkspaceNode(errno == ENOENT ? NodeKind::Missing : NodeKind::Error);
+        return WorkspaceNode(
+            descriptorLimit()     ? NodeKind::Exhausted
+                : errno == ENOENT ? NodeKind::Missing
+                                  : NodeKind::Error);
     }
     struct stat opened {};
     if (fstat(fd, &opened) < 0 || opened.st_dev != entry.st_dev || opened.st_ino != entry.st_ino ||
@@ -206,15 +227,21 @@ WorkspaceNode
     return WorkspaceNode(S_ISDIR(opened.st_mode) ? NodeKind::Directory : NodeKind::File, fd, opened.st_size);
 }
 
-bool WorkspaceNode::list(const EntryVisitor& visit) const
+bool WorkspaceNode::list(const EntryVisitor& visit, bool* exhausted) const
 {
     // A new open file description gives this iterator an independent offset.
     const int fd = openat(static_cast<int>(native), ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
+        if (exhausted) {
+            *exhausted = descriptorLimit();
+        }
         return false;
     }
     DIR* directory = fdopendir(fd);
     if (!directory) {
+        if (exhausted) {
+            *exhausted = descriptorLimit();
+        }
         close(fd);
         return false;
     }

@@ -16,6 +16,20 @@ bool checkFrames()
         return true;
     };
     const QByteArray limit(treemcp::Framer::MAX_FRAME_BYTES, 'x');
+    // The protocol counts every byte before LF, including the optional CR.
+    for (int delta : { -1, 0, 1 }) {
+        const auto payload = QByteArray("{}").leftJustified(limit.size() + delta, ' ');
+        for (bool split : { false, true }) {
+            records.clear();
+            if (!framer.feed(payload + "\n", collect) || !framer.feed(payload, collect) ||
+                !(split ? framer.feed("\r", collect) && framer.feed("\n", collect) : framer.feed("\r\n", collect)) ||
+                !framer.feed("ok\n", collect) ||
+                records != QList<QByteArray> { delta <= 0 ? payload : QByteArray {}, delta < 0 ? payload : QByteArray {}, "ok" }) {
+                return false;
+            }
+        }
+    }
+    records.clear();
     treemcp::Framer interrupted;
     if (interrupted.feed(
             "first\nsecond\n",

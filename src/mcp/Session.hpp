@@ -31,7 +31,8 @@ public:
         int maxBatchQueries = Tools::DEFAULT_BATCH_QUERIES,
         std::function<void()> onTransportFailure = {},
         std::function<void(const QJsonValue&)> beforeCompletionPost = {},
-        WorkspaceMode mode = WorkspaceMode::Project);
+        WorkspaceMode mode = WorkspaceMode::Project,
+        std::function<qsizetype()> availableOutput = {});
     ~Session() override;
     void shutdown();
     std::optional<QJsonObject> handle(QByteArrayView frame, std::chrono::steady_clock::time_point inputArrived = {});
@@ -49,6 +50,8 @@ private:
         Clock::time_point deadline;
         Clock::time_point checkStarted;
         int cost;
+        qsizetype outputBytes;
+        int descriptors;
         FileJobs files;
         std::thread* coordinator = nullptr;
         bool deadlineSignalled = false;
@@ -69,7 +72,6 @@ private:
         const QJsonValue& id,
         const QString& name,
         const QJsonObject& args,
-        const PreparedGlobs& globs,
         Clock::time_point received,
         qsizetype frameBytes);
     void cancel(const QJsonValue& id);
@@ -88,6 +90,9 @@ private:
     const Tools::Catalog catalog;
     const int maxRequests;
     ReplyWriter publish;
+    std::function<qsizetype()> outputCapacity;
+    qsizetype reservedOutput = 0;
+    qsizetype availableDescriptors = 1024;
     std::function<void()> failTransport;
     std::function<void(const QJsonValue&)> beforePost;
     Scheduler scheduler;

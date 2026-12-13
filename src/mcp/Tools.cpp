@@ -1,7 +1,6 @@
 #include "Tools.hpp"
 #include "SearchProfile.hpp"
 #include "Workspace.hpp"
-#include "WorkspaceFilter.hpp"
 
 #include "BatchSearch.hpp"
 #include "JsonRpc.hpp"
@@ -280,7 +279,6 @@ QJsonObject execute(
     const SearchStop& stop,
     Scheduler& scheduler,
     FileJobs* files,
-    const PreparedGlobs& globs,
     QByteArray* prepared)
 {
     const SearchProfile::Request profile(id, name);
@@ -294,7 +292,7 @@ QJsonObject execute(
     if (!batch && stop.requested()) {
         return respond(deadlineReply(id));
     }
-    const auto result = batch ? batchSearch(id, arguments, workspace, stop, scheduler, *files, globs)
+    const auto result = batch ? batchSearch(id, arguments, workspace, stop, scheduler, *files)
                               : SingleFile::run(name, arguments, workspace, stop, scheduler, files);
     if (stop.cancelled.load()) {
         return {};
@@ -306,7 +304,6 @@ QJsonObject execute(
         return respond(toolError(id, *failure));
     }
     const auto reply = dataReply(id, std::get<QJsonObject>(result));
-    constexpr qsizetype MAX_RESPONSE_BYTES = 1024 * 1024;
     if (prepared) {
         *prepared = wireLine(reply, true);
         const auto limit = batch ? arguments.value("maxResponseBytes").toInt() : MAX_RESPONSE_BYTES;
@@ -366,9 +363,8 @@ std::optional<QJsonObject> Catalog::call(const QJsonValue& id, const QJsonObject
                 return toolError(id, QStringLiteral("Missing argument: workspaceId"));
             }
         }
-        PreparedGlobs globs;
         if (name == "batch_search") {
-            const QString problem = validateBatch(args, globs);
+            const QString problem = validateBatch(args);
             if (!problem.isEmpty()) {
                 return toolError(id, problem);
             }
@@ -376,7 +372,7 @@ std::optional<QJsonObject> Catalog::call(const QJsonValue& id, const QJsonObject
         if (name == "languages") {
             return dataReply(id, languageList());
         }
-        return run(name.toString(), args, globs);
+        return run(name.toString(), args);
     }
     return JsonRpc::error(id, -32602, QStringLiteral("Unknown tool"));
 }

@@ -2,12 +2,15 @@
 #include "SearchProfile.hpp"
 
 #include "Tools.hpp"
-#include "WorkspaceFilter.hpp"
 
 #include <algorithm>
 #include <QJsonArray>
 #include <QScopeGuard>
 #include <QUuid>
+
+#ifndef Q_OS_WIN
+#include <sys/resource.h>
+#endif
 
 #include "treemcp/Version.hpp"
 
@@ -41,16 +44,26 @@ Session::Session(
     int maxBatchQueries,
     std::function<void()> onTransportFailure,
     std::function<void(const QJsonValue&)> beforeCompletionPost,
-    WorkspaceMode mode) :
+    WorkspaceMode mode,
+    std::function<qsizetype()> availableOutput) :
         workspace(searchWorkspace),
         workspaceMode(mode),
         catalog(maxBatchQueries, mode),
         maxRequests(std::max(32, 4 * workers) + workers),
         publish(std::move(writer)),
+        outputCapacity(std::move(availableOutput)),
         failTransport(std::move(onTransportFailure)),
         beforePost(std::move(beforeCompletionPost)),
         scheduler(workers)
 {
+#ifndef Q_OS_WIN
+    struct rlimit limit {};
+    if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur < 1024) {
+        // Leave room for stdio, Qt, the startup root and a file/parent pair
+        // per shared file worker. Each request accounts for its own walk.
+        availableDescriptors = static_cast<qsizetype>(limit.rlim_cur) - 16 - 2 * workers;
+    }
+#endif
     expiryIds.reserve(static_cast<size_t>(maxRequests));
     deadlines.setSingleShot(true);
     deadlines.setTimerType(Qt::PreciseTimer);
@@ -102,6 +115,8 @@ void Session::forget(const QJsonValue& id)
 {
     if (const auto work = active.take(id)) {
         admittedCost -= work->cost;
+        reservedOutput -= work->outputBytes;
+        availableDescriptors += work->descriptors;
     }
     if (active.isEmpty()) {
         deadlines.stop();
@@ -165,6 +180,7 @@ void Session::complete(const QJsonValue& id)
         // Keep the batch admission slot until publication. Drop the old line before
         // a worker serializes the retained matches with their final flags.
         wire.clear();
+        work->coordinator = nullptr;
         work->finalizingDeadline = true;
         try {
             scheduler.submit(id, [this, id, work, data = std::move(batchData)]() mutable {
@@ -311,7 +327,7 @@ void Session::expire()
             next = std::min(next, work->deadline);
             continue;
         }
-        if (!work->cancelled.load() && !work->deadlineSignalled) {
+        if (!work->cancelled.load() && !work->deadlineSignalled && !work->finalizingDeadline) {
             work->deadlineSignalled = true;
 #ifdef TREEMCP_SEARCH_PROFILE
             SearchProfile::event(id, "deadline", now);
@@ -343,7 +359,6 @@ std::optional<QJsonObject> Session::schedule(
     const QJsonValue& id,
     const QString& name,
     const QJsonObject& args,
-    const PreparedGlobs& globs,
     Clock::time_point received,
     qsizetype frameBytes)
 {
@@ -368,16 +383,25 @@ std::optional<QJsonObject> Session::schedule(
     // Charge retained input, recursive scope and batch fan-out before capturing the request.
     const int cost = 1 + static_cast<int>(frameBytes / 65536) + (args.contains("paths") ? 3 : 0) +
         static_cast<int>(args.value("queries").toArray().size());
-    // A batch can still be preparing its expired reply after its coordinator has joined.
-    const bool batchBusy = batch && std::any_of(active.cbegin(), active.cend(), [&](const auto& request) {
-                               return request->coordinator == &batchCoordinator;
-                           });
-    if (closed || active.size() >= maxRequests || cost + admittedCost > 4 * maxRequests || batchBusy) {
+    const qsizetype outputBytes = batch ? args.value("maxResponseBytes").toInt()
+        : checking                      ? 64 * 1024
+                                        : Tools::MAX_RESPONSE_BYTES;
+    // Two streaming levels, a pinned project, the current directory, rule
+    // files and transient descriptors for checked opens or a read retry.
+    const int descriptors = checking ? 5 : args.contains("paths") || args.contains("path") ? 12 : 0;
+    if (descriptors && projects.size() + descriptors > availableDescriptors) {
+        return JsonRpc::error(id, -32001, QStringLiteral("Workspace file descriptor budget at capacity"));
+    }
+    if (closed || active.size() >= maxRequests || cost + admittedCost > 4 * maxRequests ||
+        (outputCapacity && reservedOutput + outputBytes > outputCapacity()))
+    {
         return JsonRpc::error(id, -32001, QStringLiteral("Search scheduler at capacity"));
     }
     auto work = std::make_shared<Work>();
     work->deadline = deadline;
     work->cost = cost;
+    work->outputBytes = outputBytes;
+    work->descriptors = descriptors;
     const auto check = [this, args, work] {
         const SearchStop stop { work->cancelled, work->deadline };
         work->checkStarted = Clock::now();
@@ -385,7 +409,7 @@ std::optional<QJsonObject> Session::schedule(
             return stop.requested();
         });
     };
-    const auto execute = [this, id, name, args, globs, work, project, workspaceId](
+    const auto execute = [this, id, name, args, work, project, workspaceId](
                              FileJobs* files,
                              QString& staleId,
                              QByteArray* wire) -> QJsonObject {
@@ -410,16 +434,7 @@ std::optional<QJsonObject> Session::schedule(
                 return error;
             }
         }
-        return Tools::execute(
-            id,
-            name,
-            args,
-            project ? project->workspace : workspace,
-            stop,
-            scheduler,
-            files,
-            globs,
-            wire);
+        return Tools::execute(id, name, args, project ? project->workspace : workspace, stop, scheduler, files, wire);
     };
     if (!publish) {
         try {
@@ -438,6 +453,8 @@ std::optional<QJsonObject> Session::schedule(
     }
     active.insert(id, work);
     admittedCost += cost;
+    reservedOutput += outputBytes;
+    availableDescriptors -= descriptors;
     const auto remaining = std::max(
         std::chrono::milliseconds::zero(),
         std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now()));
@@ -618,12 +635,26 @@ std::optional<QJsonObject>
     if (phase != Phase::Ready) {
         return JsonRpc::error(id, -32002, QStringLiteral("Complete initialization first"));
     }
+    if ((request.method == "tools/list" || request.method == "tools/call") && outputCapacity &&
+        reservedOutput + 64 * 1024 > outputCapacity())
+    {
+        return JsonRpc::error(id, -32001, QStringLiteral("Output queue at capacity"));
+    }
     if (request.method == "tools/list") {
         return catalog.list(id, params);
     }
     if (request.method == "tools/call") {
-        return catalog.call(id, params, [&](const QString& name, const QJsonObject& args, const PreparedGlobs& globs) {
-            return schedule(id, name, args, globs, received, frameBytes);
+        // Reject a second batch before walking its argument arrays. The slot
+        // stays occupied while a worker encodes the final deadline flags.
+        if (params.value("name") == "batch_search" &&
+            std::any_of(active.cbegin(), active.cend(), [&](const auto& requestWork) {
+                return requestWork->coordinator == &batchCoordinator || requestWork->finalizingDeadline;
+            }))
+        {
+            return JsonRpc::error(id, -32001, QStringLiteral("Search scheduler at capacity"));
+        }
+        return catalog.call(id, params, [&](const QString& name, const QJsonObject& args) {
+            return schedule(id, name, args, received, frameBytes);
         });
     }
     return JsonRpc::error(id, -32601, QStringLiteral("Method not found"));

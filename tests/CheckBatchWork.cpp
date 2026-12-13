@@ -163,7 +163,7 @@ int main()
             .call(
                 1,
                 { { "name", "batch_search" }, { "arguments", args } },
-                [&](const QString& name, const QJsonObject& admitted, const treemcp::PreparedGlobs& globs) {
+                [&](const QString& name, const QJsonObject& admitted) {
                     treemcp::FileJobs files;
                     return treemcp::Tools::execute(
                         1,
@@ -172,8 +172,7 @@ int main()
                         workspace,
                         { cancelled, deadline },
                         scheduler,
-                        &files,
-                        globs);
+                        &files);
                 })
             ->value("result")
             .toObject();
@@ -275,9 +274,9 @@ int main()
         auto operation = std::async(std::launch::async, [&] {
             syntheticEntry = 0;
             return catalog.call(1, {{ "name", "batch_search" }, { "arguments", args }},
-                [&](const QString& name, const QJsonObject& admitted, const treemcp::PreparedGlobs& globs) {
+                [&](const QString& name, const QJsonObject& admitted) {
                     return treemcp::Tools::execute(1, name, admitted, workspace,
-                        { cancelled, Clock::time_point::max() }, pool, &files, globs);
+                        { cancelled, Clock::time_point::max() }, pool, &files);
                 });
         });
         const auto until = Clock::now() + std::chrono::seconds(2);
