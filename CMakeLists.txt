@@ -67,6 +67,12 @@ target_link_libraries(treemcp_core PRIVATE yyjson Threads::Threads)
 treemcp_set_warnings(treemcp_core)
 
 add_executable(treemcp src/main.cpp)
+if(WIN32)
+    target_sources(treemcp PRIVATE assets/treemcp.rc)
+    set_source_files_properties(assets/treemcp.rc PROPERTIES
+        INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/assets"
+        OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/assets/TreeMCP-icon.ico")
+endif()
 set(tool_descriptors schemas/languages.json schemas/query_validate.json schemas/syntax_tree.json
     schemas/structural_search.json schemas/batch_search.json schemas/check_workspace.json schemas/release_workspace.json)
 qt_add_resources(treemcp "tool_catalog" PREFIX "/" FILES ${tool_descriptors})
@@ -83,6 +89,7 @@ endif()
 include(cmake/Deployment.cmake)
 install(FILES README.md LICENSE .clang-format
     DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+install(FILES assets/TreeMCP-logo.png DESTINATION "${CMAKE_INSTALL_DOCDIR}/assets")
 install(FILES docs/README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
 install(DIRECTORY docs/user docs/development DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
 install(DIRECTORY tests/fixtures/opencode DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")

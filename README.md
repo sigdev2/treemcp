@@ -1,4 +1,6 @@
-# TreeMCP
+<h1 align="center">
+  <img src="assets/TreeMCP-logo.png" alt="TreeMCP" width="480">
+</h1>
 
 TreeMCP finds code by its syntax. From an MCP client or the terminal, you can
 find Python function definitions, C++ calls or several patterns across the same
