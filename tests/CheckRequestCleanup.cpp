@@ -54,10 +54,13 @@ int main()
     {
         return 1;
     }
-    for (const auto& name : { QStringLiteral("structural_search"), QStringLiteral("batch_search") }) {
+    for (const auto& name :
+         { QStringLiteral("structural_search"), QStringLiteral("batch_search"), QStringLiteral("file_skeleton") })
+    {
         // Warm Qt resource and thread-local initialization before observing the next request.
         for (const bool measure : { false, true }) {
-            const QByteArray source = measure ? "expected" : "warmup";
+            const QByteArray identifier = measure ? "expected" : "warmup";
+            const QByteArray source = name == "file_skeleton" ? "def " + identifier + "(): pass" : identifier;
             if (!file.open(QIODevice::WriteOnly) || file.write(source) != source.size()) {
                 return 1;
             }
@@ -71,7 +74,11 @@ int main()
             } else {
                 args = query;
             }
-            args.insert("paths", QJsonArray { "." });
+            if (name == "file_skeleton") {
+                args = { { "language", "python" }, { "path", "source.py" } };
+            } else {
+                args.insert("paths", QJsonArray { "." });
+            }
             const QJsonObject params { { "name", name }, { "arguments", args } };
             {
                 std::lock_guard lock(mutex);
@@ -98,9 +105,14 @@ int main()
                 if (name == "batch_search") {
                     data = data.value("items").toArray().at(0).toObject();
                 }
-                const auto match = data.value("matches").toArray().at(0).toObject();
-                const auto capture = match.value("captures").toArray().at(0).toObject();
-                if (capture.value("text").toString() != QString::fromLatin1(source)) {
+                QJsonValue actual;
+                if (name == "file_skeleton") {
+                    actual = data.value("entries").toArray().at(0).toObject().value("name");
+                } else {
+                    const auto match = data.value("matches").toArray().at(0).toObject();
+                    actual = match.value("captures").toArray().at(0).toObject().value("text");
+                }
+                if (actual.toString() != QString::fromLatin1(identifier)) {
                     return 1;
                 }
                 std::lock_guard lock(mutex);

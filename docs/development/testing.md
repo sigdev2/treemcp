@@ -16,6 +16,7 @@ ASan/UBSan, TSan and fuzz jobs. CI checks formatting with clang-format 15.
 | Wire protocol | Handshake and schemas match the pin. Correlate 1,000 interleaved IDs. Recover from malformed input, cancel queued and running work, suppress unpublished replies and shut down with work outstanding. | `protocol.decoder`, `protocol.stdio`, `scheduler.stdio`, `scheduler.publication`, `search.cli`, SDK 1.26.0 |
 | Filesystem boundary | Reject escaping paths and swapped links/junctions. Validate opened handles, retry one changed read, check ignore rules, hidden/binary files, overlapping paths and traversal bounds. | `workspace.stdio`, `workspace.entry-replacement`, `workspace.changed-read`, `workspace.ignore`, Git fixture comparison, Linux `workspace.traversal-limits` |
 | Batch results | Compare 16 queries over 1,000 files and two over 10,000 with independent singles and known captures. Verify one read per unique file and one parse per file/grammar, even with overlapping paths. Invalid request structures fail before reads and invalid items leave valid items usable. | `batch.corpus`, `batch.correctness`, Linux `batch.shared-work` |
+| File skeletons | Compare both transports to hand-labelled Python and C++ declarations, signatures and ranges. Verify nesting, overloads, body omission, freshness and independent output, extraction and syntax flags. | `search.skeleton`, [token measurements](#file-skeleton-token-cost) |
 | Budgets and scheduling | Require identical bounded selection at 1/2/4/8 workers. Check partial results, full wire bytes, deadlines, cancellation, cleanup, overload recovery and interactive progress. | `batch.correctness`, `scheduler.workers`, `scheduler.stdio`, Linux `search.parallel-order` |
 | Client integration | Discover the skill, call the intended tools, verify locations and handle partial results, rejected paths and fallback. | `search.queries` for shipped queries, [OpenCode scenarios](#opencode) for real-client calls |
 | Hardening, performance and supply chain | Run sanitizers, seeded fuzzing and the short Linux soak. Compare equal search workloads against a correctness oracle. Verify the archive inventory, provider notices, threat review, signature and package in a clean runtime. | [Benchmarks](search-performance.md), [dependency audit](dependencies.md), [security review](security.md#release-package-review), [publication](publication.md) |
@@ -40,6 +41,31 @@ Run from the checkout with the binary's runtime libraries available.
 | Ignore behavior | Run `python -B tests/check_ignore.py <binary> --git`. The committed fixtures also run offline in CTest. |
 | Process trace | Run `python -B tests/check_process_trace.py <binary> <new-output-dir>`. Linux needs strace and setpriv for root. Windows needs `--nttrace <path-to-NtTrace64.exe>` and the matching NtTrace.cfg beside it. [NtTrace 1.1](https://github.com/rogerorr/NtTrace/releases/tag/v1.1) |
 | Coverage | Configure a fresh Debug tree with `-DCMAKE_CXX_FLAGS=--coverage -fprofile-update=atomic` as one CMake argument. Build, run all CTest suites, then run `python scripts/test-coverage.py <build-dir> --missed` with matching gcov. Platform and compiler affect the denominator. |
+
+## File skeleton token cost
+
+Run `python -B scripts/measure-skeleton.py <binary> <gemma.gguf>` with
+`llama-tokenize` on PATH or supply `--tokenizer <path>`. This optional
+developer measurement uses local files. It compares LF source bytes with
+the compact JSON payload in MCP text content, identical to CLI stdout
+without the final LF. It excludes the duplicate structured object, RPC
+envelope, tool definitions, prompt and chat template.
+
+Windows Release, 2026-12-14. Gemma 4 26B A4B IT QAT UD-Q4_K_XL GGUF SHA-256
+`a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891`,
+llama.cpp b13016 (`fac2b1567`), binary input with `--no-bos --no-escape --no-parse-special`.
+
+| File | Source bytes | JSON bytes | Source tokens | JSON tokens |
+| --- | ---: | ---: | ---: | ---: |
+| OpenCode `worker.py` | 50 | 527 | 14 | 149 |
+| OpenCode `widget.cpp` | 122 | 290 | 36 | 81 |
+| Generated `long.py` | 15,805 | 323 | 11,681 | 93 |
+| Generated `long.cpp` | 16,313 | 313 | 12,193 | 88 |
+
+Each generated function contains 512 arithmetic assignments. Locations
+and JSON keys cost more than the two short sources. Omitting the generated
+bodies saved over 99% of source tokens in both examples. End-to-end agent
+cost and tool choice require separate trials in stage 8.4.
 
 ## OpenCode
 

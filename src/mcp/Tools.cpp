@@ -110,8 +110,16 @@ QString validateArguments(const QJsonObject& schema, QJsonObject& arguments)
                 arguments.insert(key, validated);
             }
         } else if (spec.value("type") == "string") {
-            if (!value.isString() || (spec.contains("enum") && !spec.value("enum").toArray().contains(value))) {
+            if (!value.isString()) {
                 return QStringLiteral("Invalid value for %1").arg(key);
+            }
+            const auto allowed = spec.value("enum").toArray();
+            if (!allowed.isEmpty() && !allowed.contains(value)) {
+                QStringList choices;
+                for (const auto choice : allowed) {
+                    choices.append(choice.toString());
+                }
+                return QStringLiteral("Invalid value for %1. Expected one of %2").arg(key, choices.join(", "));
             }
             if (spec.contains("x-maxUtf8Bytes")) {
                 const qsizetype bytes = value.toString().toUtf8().size();
@@ -169,6 +177,7 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode) :
     for (const QString& name : { QStringLiteral("languages"),
                                  QStringLiteral("query_validate"),
                                  QStringLiteral("syntax_tree"),
+                                 QStringLiteral("file_skeleton"),
                                  QStringLiteral("structural_search"),
                                  QStringLiteral("batch_search"),
                                  QStringLiteral("check_workspace"),

@@ -117,6 +117,7 @@ def check(executable, root, workers):
         for name, args in (
             ("languages", {}),
             ("query_validate", {**language, "query": function}),
+            ("file_skeleton", {**language, "path": example}),
             ("syntax_tree", {**language, "path": example, "maxDepth": 2}),
             ("structural_search", {**language, "source": "def inline(): pass\n", "query": function}),
             ("structural_search", single),

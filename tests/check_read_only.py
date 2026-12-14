@@ -82,6 +82,8 @@ def exercise(program, prefix=()):
                 rejected = request("tools/call", {"name": "syntax_tree", "arguments": {
                     "language": "python", "path": source.name, "workspaceId": "foreign-session"}})
                 check_invalid_workspace(rejected)
+                outline = call("file_skeleton", language="python", path=source.name, **selection)
+                assert outline["entries"] == [] and not outline["incomplete"]
                 tree = call("syntax_tree", language="python", path=source.name, **selection)
                 assert tree["nodes"][0]["type"] == "module" and not tree["hasSyntaxErrors"]
                 for _ in range(2):

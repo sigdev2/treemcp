@@ -1,0 +1,57 @@
+{
+  "name": "file_skeleton",
+  "description": "Outline one Python (python) or C++ (cpp) file in source order, without function bodies. For MCP, pass the workspaceId from check_workspace. Use qualifiedName and range.startByte to distinguish nested declarations and overloads.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "language": {"type": "string", "enum": ["python", "cpp"]},
+      "path": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
+      "workspaceId": {"type": "string", "minLength": 1, "maxLength": 64, "x-maxUtf8Bytes": 64},
+      "maxEntries": {"type": "integer", "minimum": 1, "maximum": 1024, "default": 256},
+      "maxSignatureBytes": {"type": "integer", "minimum": 1, "maximum": 2048, "default": 512},
+      "deadlineMs": {"type": "integer", "minimum": 1, "maximum": 300000, "default": 30000}
+    },
+    "required": ["language", "path"],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "entries": {
+        "type": "array",
+        "maxItems": 1024,
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {"type": "string", "enum": ["namespace", "class", "struct", "union", "enum", "alias", "function", "prototype", "field", "variable"]},
+            "name": {"type": "string", "minLength": 1, "maxLength": 1024},
+            "qualifiedName": {"type": "string", "minLength": 1, "maxLength": 1024},
+            "parent": {"type": ["integer", "null"], "minimum": 0, "maximum": 1022, "description": "Index of the lexical enclosing declaration, null at file scope."},
+            "signature": {"type": "string", "maxLength": 2048},
+            "signatureTruncated": {"type": "boolean"},
+            "range": {
+              "type": "object",
+              "properties": {
+                "startByte": {"type": "integer", "minimum": 0},
+                "endByte": {"type": "integer", "minimum": 0},
+                "startRow": {"type": "integer", "minimum": 0},
+                "startColumn": {"type": "integer", "minimum": 0},
+                "endRow": {"type": "integer", "minimum": 0},
+                "endColumn": {"type": "integer", "minimum": 0}
+              },
+              "required": ["startByte", "endByte", "startRow", "startColumn", "endRow", "endColumn"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["kind", "name", "qualifiedName", "parent", "signature", "signatureTruncated", "range"],
+          "additionalProperties": false
+        }
+      },
+      "truncated": {"type": "boolean"},
+      "incomplete": {"type": "boolean"},
+      "hasSyntaxErrors": {"type": "boolean"}
+    },
+    "required": ["entries", "truncated", "incomplete", "hasSyntaxErrors"],
+    "additionalProperties": false
+  }
+}

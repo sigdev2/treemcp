@@ -87,10 +87,27 @@ completed replies. Limit pending output to 16 MiB including the current record.
 Overflow or one second without a completed write during the EOF drain fails
 the transport. The session keeps up to 16,384 admitted IDs to reject reuse.
 
+## File skeletons
+
+`file_skeleton` uses the single-input admission path, workspace reader and
+one request-local parse. The descriptor's language enum advertises Python
+and C++. The extractor follows declaration fields and walks header tokens
+up to the grammar's body boundary. It visits Python blocks for nested
+definitions and C++ declaration lists for members. A scope carries the
+parent entry index and qualified spelling. A template or decorator wrapper
+supplies the range start. No symbol table survives the call.
+
+Bound traversal, name resolution and signature walks to 96 levels each.
+Skip names that cannot be represented within 1,024 UTF-8 bytes and mark
+extraction incomplete. Limit signature buffers while appending complete
+UTF-8 characters. Reuse the 240 KiB serialized entry budget and final 1 MiB
+wire check. Cancellation and deadline expiry follow the single-call policy.
+[Result contract](../user/tools.md#outline-a-file)
+
 ## Decisions for post-MVP tools
 
-The following decisions are binding for stages 8–10. They describe the
-intended architecture, not a claim that the planned tools are already shipped. (do update this doc after realization)
+The following decisions apply to stages 8–10. See the [roadmap](roadmap.md)
+for implementation status.
 
 ### Scope and request-local analysis
 

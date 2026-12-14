@@ -49,7 +49,7 @@ def linux_trace(directory, sizes):
                 writes.append(int(line.rsplit(" = ", 1)[1]))
             else:
                 raise AssertionError(line)
-    assert images == 1 and reads == 5 and writes == sizes, (images, reads, writes, sizes)
+    assert images == 1 and reads == 6 and writes == sizes, (images, reads, writes, sizes)
 
 
 def windows_trace(path, sizes):
@@ -103,7 +103,7 @@ def windows_trace(path, sizes):
         elif call.startswith("Nt") and call.endswith("File"):
             assert call.startswith("NtQuery"), line
     # Match every native write on one handle to the frames received through the stdout pipe.
-    assert reads == 5 and len(output_handles) == 1 and writes == sizes, (reads, writes, sizes)
+    assert reads == 6 and len(output_handles) == 1 and writes == sizes, (reads, writes, sizes)
 
 
 def main():
@@ -128,7 +128,7 @@ def main():
         windows_trace(path, sizes)
     else:
         linux_trace(directory, sizes)
-    print(f"{os.name}: one server, five fixture reads, {len(sizes)} protocol writes, "
+    print(f"{os.name}: one server, six fixture reads, {len(sizes)} protocol writes, "
           "zero filesystem mutations, child processes or network activity in trace")
 
 

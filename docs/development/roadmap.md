@@ -20,21 +20,22 @@ root a call graph.
 
 ### 8.1 Extract a file skeleton
 
-- [ ] Introduce `file_skeleton` with an explicit grammar and one workspace-relative
+- [x] Introduce `file_skeleton` with an explicit grammar and one workspace-relative
   file. Return declarations in source order with kind, name, enclosing declaration,
   compact signature and source range. Use the existing zero-based rows and UTF-8
   byte coordinates. Include enough information to select one overload or nested
   definition in a subsequent request.
-- [ ] Extract signatures from grammar fields. Cover multiline signatures, return
+- [x] Extract signatures from grammar fields. Cover multiline signatures, return
   types, Python decorators and nested definitions, C++ namespaces, class members,
   templates, declarations and out-of-line definitions. Omit executable bodies and
   docstrings. Bound signature length, entry count and serialized response bytes.
   Surface clipping, unfinished extraction and syntax errors separately.
-- [ ] Publish strict schemas and route MCP and `treemcp call file_skeleton` through
+- [x] Publish strict schemas and route MCP and `treemcp call file_skeleton` through
   the same runner. Compare both results to hand-authored outlines on Windows and
   Linux, including empty files, non-ASCII names and a unique sentinel inside a
   body that must never appear in the response. Measure the serialized result
   with the Gemma tokenizer on short files and files dominated by function bodies.
+  [Tool contract](../user/tools.md#outline-a-file) · [Token measurements](testing.md#file-skeleton-token-cost)
 
 ### 8.2 Trace callers and callees
 

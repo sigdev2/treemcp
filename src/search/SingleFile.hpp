@@ -13,6 +13,11 @@ class FileJobs;
 
 namespace treemcp::SingleFile {
 
+// Allow three copies (structured, text and escaping) plus the envelope and ID.
+inline constexpr qsizetype ENTRY_BUDGET = 240 * 1024;
+
+bool appendEntry(QJsonArray& entries, const QJsonObject& entry, qsizetype& remaining);
+
 using Result = std::variant<QJsonObject, QString>;
 
 // Arguments have been validated against the descriptor and optional defaults applied.

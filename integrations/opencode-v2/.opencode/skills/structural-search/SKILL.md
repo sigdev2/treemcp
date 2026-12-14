@@ -9,7 +9,7 @@ Get the absolute project root from the editor, even when the shell is in a
 subdirectory. If several projects could own the task or only a nested working
 directory is known, ask which root to use before reading files.
 
-Before `syntax_tree(path)`, `structural_search(path or paths)` or `batch_search`,
+Before `file_skeleton`, `syntax_tree(path)`, `structural_search(path or paths)` or `batch_search`,
 call `check_workspace` with that absolute `projectRoot`. Wait for its result.
 
 | Result | Next action |
@@ -46,6 +46,17 @@ for several queries over the same files. Inline source, `languages` and
 `query_validate` need no workspace check or ID.
 
 Discover the grammar IDs and suffixes with `languages`. For a shared `.h` suffix, select `c` or `cpp` from the project's language or the user's request. If the distinction matters and the language is unknown, ask or report both interpretations separately.
+
+| Question | First action | Follow-up |
+| --- | --- | --- |
+| What API does this Python or C++ file expose? | Use `file_skeleton` with the confirmed ID, one relative `path` and `language` (`python` or `cpp`). | Stop if signatures suffice. For implementation details inspect the selected range or use a focused capture. |
+
+For example, call `file_skeleton` with
+`{"language":"python","path":"src/worker.py","workspaceId":"<confirmed ID>"}`.
+If the tool is absent, follow the CLI guide above. Keep `qualifiedName` and
+`range.startByte` together to distinguish overloads. Report `truncated`,
+`incomplete` and `hasSyntaxErrors` when set. The outline can include private
+and nested declarations.
 
 Use a shallow `syntax_tree` on a representative snippet or file when node names are uncertain. Check unfamiliar queries with `query_validate`. Its diagnostic offset counts UTF-8 bytes. After a query error, inspect the node or correct the query before retrying. Capture the smallest node that answers the question.
 

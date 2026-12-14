@@ -4,7 +4,8 @@
 
 TreeMCP finds code by its syntax. From an MCP client or the terminal, you can
 find Python function definitions, C++ calls or several patterns across the same
-files. Each match includes its location in the current source. Searches run
+files. You can also [outline a Python or C++ file](docs/user/tools.md#outline-a-file)
+to see signatures and locations without reading function bodies. Searches run
 locally and pick up edits on the next call.
 
 Supported languages are C, C++, Rust, Python, JavaScript (including JSX),

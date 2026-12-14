@@ -1,5 +1,6 @@
 #include "SingleFile.hpp"
 
+#include "FileSkeleton.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
 #include "Scheduler.hpp"
@@ -15,11 +16,7 @@
 #include <future>
 
 namespace treemcp::SingleFile {
-namespace {
 
-// Up to three serialized copies of an entry fit in the wire budget (structured JSON,
-// its compact text, and escaping that text). Leave room for the envelope and request ID.
-constexpr qsizetype ENTRY_BUDGET = 240 * 1024;
 bool appendEntry(QJsonArray& entries, const QJsonObject& entry, qsizetype& remaining)
 {
     const qsizetype bytes = SearchProfile::compactJson(QJsonDocument(entry)).size() + 1;
@@ -30,6 +27,8 @@ bool appendEntry(QJsonArray& entries, const QJsonObject& entry, qsizetype& remai
     entries.append(entry);
     return true;
 }
+
+namespace {
 
 QJsonObject dumpTree(TSNode root, int maxDepth, int maxNodes, const SearchStop& stop)
 {
@@ -109,12 +108,11 @@ struct SearchResults {
     }
 };
 
-Result parseSource(
+QString searchSource(
     const QByteArray& source,
     const TSLanguage* language,
     const CompiledQuery& compiled,
     const QJsonObject& arguments,
-    bool treeMode,
     const QString& path,
     SearchResults& results,
     const SearchStop& stop)
@@ -124,12 +122,9 @@ Result parseSource(
         return QStringLiteral("Cannot parse source");
     }
     const TSNode root = ts_tree_root_node(tree.get());
-    if (treeMode) {
-        return dumpTree(root, arguments.value("maxDepth").toInt(), arguments.value("maxNodes").toInt(), stop);
-    }
     results.syntaxErrors |= ts_node_has_error(root);
     const auto maxMatches = static_cast<size_t>(arguments.value("maxMatches").toInt());
-    const QString error = visitMatches(
+    return visitMatches(
         root,
         source,
         compiled,
@@ -151,10 +146,6 @@ Result parseSource(
         },
         results.incomplete,
         stop);
-    if (!error.isEmpty()) {
-        return error;
-    }
-    return QJsonObject {};
 }
 
 QStringList strings(const QJsonValue& value)
@@ -207,11 +198,7 @@ Result searchScope(
                 return *problem;
             }
             if (const auto* source = std::get_if<QByteArray>(&read); source && !observer.requested()) {
-                const auto parsed =
-                    parseSource(*source, grammar.language, compiled, arguments, false, path, into, observer);
-                if (const auto* problem = std::get_if<QString>(&parsed)) {
-                    return *problem;
-                }
+                return searchSource(*source, grammar.language, compiled, arguments, path, into, observer);
             }
             return QString {};
         };
@@ -352,7 +339,7 @@ Result
         return QStringLiteral("Unknown language");
     }
     CompiledQuery compiled;
-    if (name != "syntax_tree") {
+    if (name == "structural_search" || name == "query_validate") {
         const auto compilation = compiled.compile(grammar->language, arguments.value("query").toString(), stop);
         if (const auto* diagnostic = std::get_if<QueryDiagnostic>(&compilation)) {
             if (name == "query_validate") {
@@ -387,18 +374,22 @@ Result
     } else {
         source = arguments.value("source").toString().toUtf8();
     }
+    if (name == "syntax_tree" || name == "file_skeleton") {
+        const Tree tree = parseTree(source, grammar->language, stop);
+        if (!tree) {
+            return QStringLiteral("Cannot parse source");
+        }
+        const TSNode root = ts_tree_root_node(tree.get());
+        if (name == "file_skeleton") {
+            return fileSkeleton(root, source, arguments, stop);
+        }
+        return dumpTree(root, arguments.value("maxDepth").toInt(), arguments.value("maxNodes").toInt(), stop);
+    }
     SearchResults results;
-    const Result output = parseSource(
-        source,
-        grammar->language,
-        compiled,
-        arguments,
-        name == "syntax_tree",
-        arguments.value("path").toString(),
-        results,
-        stop);
-    if (name == "syntax_tree" || std::holds_alternative<QString>(output)) {
-        return output;
+    const QString error =
+        searchSource(source, grammar->language, compiled, arguments, arguments.value("path").toString(), results, stop);
+    if (!error.isEmpty()) {
+        return error;
     }
     return results.data();
 }

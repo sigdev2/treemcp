@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(treemcp VERSION 1.0.0 LANGUAGES C CXX)
+project(treemcp VERSION 1.1.0 LANGUAGES C CXX)
 
 if(PROJECT_SOURCE_DIR STREQUAL PROJECT_BINARY_DIR)
     message(FATAL_ERROR "Use a separate build directory, for example cmake --preset linux-debug.")
@@ -42,6 +42,7 @@ add_library(treemcp_core STATIC
     src/mcp/StdioServer.cpp
     src/mcp/Tools.cpp
     src/search/BatchSearch.cpp
+    src/search/FileSkeleton.cpp
     src/search/Matches.cpp
     src/search/Query.cpp
     src/search/SingleFile.cpp
@@ -73,7 +74,7 @@ if(WIN32)
         INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/assets"
         OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/assets/TreeMCP-icon.ico")
 endif()
-set(tool_descriptors schemas/languages.json schemas/query_validate.json schemas/syntax_tree.json
+set(tool_descriptors schemas/languages.json schemas/query_validate.json schemas/syntax_tree.json schemas/file_skeleton.json
     schemas/structural_search.json schemas/batch_search.json schemas/check_workspace.json schemas/release_workspace.json)
 qt_add_resources(treemcp "tool_catalog" PREFIX "/" FILES ${tool_descriptors})
 target_link_libraries(treemcp PRIVATE treemcp_core)

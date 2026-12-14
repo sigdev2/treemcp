@@ -11,6 +11,7 @@ workspace mode's requirements and the active batch limit.
 | See which languages and extensions I can search | [languages](../../schemas/languages.json)                 | None                                                                                                |
 | Check a query before searching                  | [query_validate](../../schemas/query_validate.json)       | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset.                          |
 | Learn the node types in a snippet or file       | [syntax_tree](../../schemas/syntax_tree.json)             | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
+| Inspect declarations and signatures in a file  | [file_skeleton](../../schemas/file_skeleton.json)         | `language` (`python` or `cpp`) and one `path`. [Example and limits](#outline-a-file) |
 | Find one syntax pattern                         | [structural_search](../../schemas/structural_search.json) | `language`, `query`, and one of `source`, `path` or `paths`                                         |
 | Find several patterns in the same files         | [batch_search](../../schemas/batch_search.json)           | `paths` and a list of queries, each with its own `id`, `language` and `query`                       |
 | Check whether MCP serves the editor's project   | [check_workspace](../../schemas/check_workspace.json)     | Absolute `projectRoot` in the server's filesystem. Available over MCP.                             |
@@ -20,7 +21,7 @@ workspace mode's requirements and the active batch limit.
 
 Before the first MCP file call, send the editor's absolute `projectRoot` to
 `check_workspace`. When it returns `{"matches":true,"workspaceId":"…"}`, add
-`workspaceId` to the top-level arguments of `syntax_tree` with `path`,
+`workspaceId` to the top-level arguments of `file_skeleton`, `syntax_tree` with `path`,
 `structural_search` with `path` or `paths`, and `batch_search`. A batch uses one
 ID for the entire request. The ID is required in `multi-project` mode and
 optional in the default `project` mode. Inline `source` calls, `languages` and
@@ -183,6 +184,52 @@ get the source range and text for navigation.
 An empty match list with both `truncated` and `incomplete` false means the search
 finished with no matches in eligible inputs. For a batch, check each item's flags and error.
 
+## Outline a file
+
+Use `file_skeleton` to locate a declaration before inspecting its implementation.
+For example, run this command from the checkout in a POSIX shell.
+
+```sh
+treemcp --workspace-root "$PWD/tests/fixtures/opencode" call file_skeleton --args '{"language":"python","path":"src/worker.py"}'
+```
+
+Over MCP use the same arguments with the confirmed `workspaceId`. The grammar
+is explicit even for headers. The tool accepts one relative file path and uses
+the normal workspace exclusions. Discover supported grammars in its
+`tools/list` input schema. Inline source and path lists are unsupported.
+
+The example returns two `entries` in source order. The first represents
+`class Worker:` with `parent: null`. The second has `name: "refresh"`,
+`qualifiedName: "Worker.refresh"`, `parent: 0` and `signature: "def refresh(self):"`.
+The parent is the zero-based index of the enclosing declaration in this
+result. Keep the language, path, `qualifiedName` and `range.startByte`
+together to select an overload or repeated nested name. Recheck after edits.
+Rows, byte columns and absolute UTF-8 byte offsets start at zero. Ends are
+exclusive. Ranges cover the declaration including its body, decorators or
+template header. C++ declarations sharing a type prefix use the individual
+declarator ranges so each start is distinct.
+
+| Grammar | Entries and qualification |
+| --- | --- |
+| Python | `class` and `function`, including methods, async functions, decorated and nested definitions. Dots separate lexical scopes. Assignments and imports are omitted. |
+| C++ | `namespace`, `class`, `struct`, `union`, `enum`, `alias`, `field`, `variable`, `prototype` and `function`. Prototypes and definitions include methods. Keep explicit qualification and template arguments, e.g. `lib::Box<T>::get`. An out-of-line definition's parent is its lexical container. Unnamed scopes use `(anonymous)`. Local declarations inside functions and individual enumerators are omitted. |
+
+Signatures compact whitespace between tokens and omit comments, docstrings,
+function bodies and member initializers. Lambdas in defaults appear as `...`.
+Default arguments and decorators can contain literal values. The outline
+includes private declarations and can show multiple preprocessor branches.
+It does not evaluate macros, resolve types or decide visibility.
+
+| Field | How to interpret it |
+| --- | --- |
+| `truncated` | The entry count, serialized entry budget or a signature length limit clipped the result. Check each `signatureTruncated`. `maxEntries` defaults to 256 (1–1,024) and `maxSignatureBytes` to 512 (1–2,048 UTF-8 bytes). |
+| `incomplete` | Extraction could not finish part of the tree, e.g. at 96 traversal levels, an unreadable declarator or a qualified name over 1,024 UTF-8 bytes. A missing declaration may still exist. |
+| `hasSyntaxErrors` | Tree-sitter recovered from a syntax error anywhere in the file. Check the source before relying on affected entries. |
+
+The bundled C++ grammar can report recovery on a valid braced default such
+as `Config options = {}`. The signature retains the braces and following
+parameters. Treat the flag as a parser diagnostic.
+
 ## Batch search
 
 Pass these arguments to `batch_search` to find Python functions and classes in
@@ -233,7 +280,7 @@ file/grammar parses and `queryExecutions` counts item/file searches.
 | Tree output             | `maxDepth` defaults to 8 (0–64), `maxNodes` to 256 (1–2,048)                                                                                                                                                                                                                       |
 | Single search           | `maxMatches` defaults to 100 (1–1,000). Up to 64 captures per match and 1,024 UTF-8 bytes of text per capture.                                                                                                                                                                     |
 | Complex queries         | Three capture bindings per query step, 256 in-progress matches. A query with a repeated capture accepts trees of up to 21,845 nodes.                                                                                                                                               |
-| Single response         | 240 KiB for node or match entries, 1 MiB for the wire reply. Incoming MCP records can contain 1 MiB before the newline.                                                                                                                                                            |
+| Single response         | 240 KiB for node, skeleton or match entries, 1 MiB for the wire reply. Incoming MCP records can contain 1 MiB before the newline. |
 
 All tools except `languages` accept `deadlineMs` (1–300,000 ms, default
 30,000). Over stdio, timing starts when the server reads the chunk containing

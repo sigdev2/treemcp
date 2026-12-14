@@ -35,6 +35,8 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                     {"language": "python", "query": "(unknown_node)"},
                 ],
                 "syntax_tree": [{"language": "python", "source": source}, {"language": "python", "path": "example.py"}],
+                "file_skeleton": [{"language": "python", "path": "example.py"},
+                                  {"language": "cpp", "path": "example.h"}],
                 "structural_search": [
                     {"language": "python", "source": source, "query": query},
                     {"language": "python", "path": "example.py", "query": query},
@@ -116,6 +118,7 @@ if __name__ == "__main__":
         workspace = Path(directory) / "project"
         workspace.mkdir()
         (workspace / "example.py").write_text("def answer():\n    return 42\n", encoding="utf-8")
+        (workspace / "example.h").write_text("struct Box { int get() const; };\n", encoding="utf-8")
         for mode in ("project", "multi-project"):
             asyncio.run(check(Path(sys.argv[1]), workspace, mode))
     print(f"MCP Python SDK {version('mcp')}: discovery and schemas for all tools in both workspace modes passed")

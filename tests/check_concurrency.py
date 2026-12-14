@@ -29,10 +29,14 @@ def check_deadlines(executable, root):
         capture = content["matches"][0]["captures"][0]
         assert capture["text"] == "\u03c0" and capture["range"]["startByte"] == 65535
         for name, arguments in [("structural_search", search(path="big.py")["arguments"]),
+                                ("file_skeleton", {"language": "python", "path": "big.py"}),
                                 ("syntax_tree", {"language": "python", "path": "big.py"})]:
             result = request("tools/call", {"name": name, "arguments": {**arguments, "deadlineMs": 5}})
             assert result["isError"] and "deadline" in result["content"][0]["text"]
 
+        skeleton = send("tools/call", {"name": "file_skeleton", "arguments": {"language": "python", "path": "big.py"}})
+        assert request("ping", {}) == {}
+        cancel(send, skeleton)
         running = send("tools/call", search(path="big.py"))
         result = request("tools/call", {"name": "query_validate", "arguments": {
             "language": "cpp", "query": "(identifier)", "deadlineMs": 20}})

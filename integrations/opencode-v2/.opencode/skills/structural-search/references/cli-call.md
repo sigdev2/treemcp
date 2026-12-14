@@ -50,6 +50,15 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 '@ | & $treemcp --workspace-root "$projectRoot" call structural_search --args -
 ```
 
+## File outline in a POSIX shell
+
+```sh
+project_root='/home/dev/Проект B'
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call file_skeleton --args - <<'JSON'
+{"language":"python","path":"src/worker.py"}
+JSON
+```
+
 ## Batch search in a POSIX shell
 
 ```sh
