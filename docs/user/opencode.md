@@ -19,14 +19,19 @@ as the server's workspace and defaults to `project` mode.
 opencode run --standalone --format json "Use the structural-search skill. Find Python functions and classes in src."
 ```
 
-In the session trace, look for `treemcp_check_workspace` before the first file
-call, then `treemcp_structural_search` for one query or `treemcp_batch_search`
-for several over the same files. If the server returns a negative match,
-is unavailable or is too old to advertise the check, the skill reads its CLI
-guide and uses OpenCode's shell permission to run the installed executable with
-the editor's project root. A failed check or rejected file path is reported.
-Capture rows start at zero. Add one to get the editor line number.
-[CLI guide](../../integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md)
+In the trace, look for `treemcp_check_workspace` before the first file call.
+The example above uses `treemcp_batch_search` for two patterns over the same
+files. One pattern uses `treemcp_structural_search`. For an API overview,
+expect `treemcp_file_skeleton`. To trace a method chosen from the outline,
+the skill passes its qualified name and starting byte to `treemcp_call_graph`.
+Rows start at zero. Add one to get the editor line number.
+[Worked MCP examples](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
+
+If the server serves another project, disconnects or lacks a required tool,
+the skill reads its [CLI guide](../../integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md)
+and uses OpenCode's shell permission to run the configured executable with
+the editor's project root. Check errors, rejected paths, query diagnostics
+and partial results stay on the current transport.
 
 On Windows, set `OPENCODE_GIT_BASH_PATH` to the full path of Git Bash
 when using the Bash examples with OpenCode.

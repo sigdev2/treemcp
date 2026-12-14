@@ -16,6 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = "structural-search"
 REFERENCE = f".opencode/skills/{SKILL}/references/cli-call.md"
+WORKFLOWS = f".opencode/skills/{SKILL}/references/workflows.md"
 
 
 def scenario(cli, workspace, env, prompt, *, fallback=False, cwd=None, ambiguous=False):
@@ -35,7 +36,9 @@ def scenario(cli, workspace, env, prompt, *, fallback=False, cwd=None, ambiguous
                and call["state"]["status"] == "completed" and body in call["state"]["output"].replace("\r\n", "\n")
                for call in calls), (calls, answer)
     allowed = {"skill", "read", "shell"} if fallback else {"skill"}
-    assert all(c["tool"] in allowed or c["tool"].startswith("treemcp_") for c in calls), calls
+    assert all(c["tool"] in allowed or c["tool"].startswith("treemcp_") or
+               (c["tool"] == "read" and Path(c["state"]["input"]["path"]) == workspace / WORKFLOWS)
+               for c in calls), calls
     print([(c["tool"], c["state"]["status"]) for c in calls], answer, flush=True)
     return calls, answer
 
@@ -346,7 +349,7 @@ def main():
         if args.package_root and args.server.resolve() != (args.package_root / "bin" / args.server.name).resolve():
             parser.error("server must be the executable in the extracted package's bin directory")
         shutil.copytree(source / "integrations/opencode-v2", workspace)
-        shutil.copytree(source / "tests/fixtures/opencode/src", workspace / "src")
+        shutil.copytree(source / "tests/fixtures/opencode", workspace, dirs_exist_ok=True)
         (workspace / "modules").mkdir()
         subprocess.run(["git", "init", "-q"], cwd=workspace, check=True)
         env = dict(os.environ, TREEMCP_EXECUTABLE=args.server.resolve().as_posix(), OPENCODE_TEST_HOME=str(root / "home"))
@@ -367,6 +370,7 @@ def main():
         config["permissions"] = [
             {"action": "*", "resource": "*", "effect": "deny"},
             {"action": "skill", "resource": SKILL, "effect": "allow"},
+            {"action": "read", "resource": f"*{WORKFLOWS}", "effect": "allow"},
             {"action": "treemcp_*", "resource": "*", "effect": "allow"},
         ]
         (workspace / "opencode.json").write_text(json.dumps(config), encoding="utf-8")

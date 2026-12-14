@@ -19,7 +19,7 @@ ASan/UBSan, TSan and fuzz jobs. CI checks formatting with clang-format 15.
 | File skeletons | Compare both transports to hand-labelled Python and C++ declarations, signatures and ranges. Verify nesting, overloads, body omission, freshness and independent output, extraction and syntax flags. | `search.skeleton`, [token measurements](#file-skeleton-token-cost) |
 | Call graphs | Check direct and multi-hop calls, identical names, recursion, diamonds, dynamic and ambiguous sites, cancellation, freshness and limits. Compare both transports on all nine grammars. | `search.graph`, `scheduler.stdio`, Linux `batch.shared-work`, [incoming search measurements](#incoming-call-graph) |
 | Budgets and scheduling | Require identical bounded selection at 1/2/4/8 workers. Check partial results, full wire bytes, deadlines, cancellation, cleanup, overload recovery and interactive progress. | `batch.correctness`, `scheduler.workers`, `scheduler.stdio`, Linux `search.parallel-order` |
-| Client integration | Discover the skill, call the intended tools, verify locations and handle partial results, rejected paths and fallback. | `search.queries` for shipped queries, [OpenCode scenarios](#opencode) for real-client calls |
+| Client integration | Discover the skill, call the intended tools, verify locations and handle partial results, rejected paths and fallback. | `search.queries` for the paired MCP and CLI examples, `search.cli` for shell syntax, [OpenCode scenarios](#opencode) for real-client calls |
 | Hardening, performance and supply chain | Run sanitizers, seeded fuzzing and the short Linux soak. Compare equal search workloads against a correctness oracle. Verify the archive inventory, provider notices, threat review, signature and package in a clean runtime. | [Benchmarks](search-performance.md), [dependency audit](dependencies.md), [security review](security.md#release-package-review), [publication](publication.md) |
 
 Before tagging, require the [local performance checks](search-performance.md#check-a-release-candidate)
@@ -93,6 +93,13 @@ bodies saved over 99% of source tokens in both examples. End-to-end agent
 cost and tool choice require separate trials in stage 8.4.
 
 ## OpenCode
+
+`search.queries` runs the [skill examples](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
+against the [fixture](../../tests/fixtures/opencode) over multi-project MCP
+and compares each result with its CLI equivalent. It checks the selected
+method's byte offset, a file limit, unresolved dispatch and a two-hop path.
+This verifies the calls and their evidence. Testing how a model chooses
+among them requires a client run.
 
 Use Python 3, Git, OpenCode 2.1.4, a tool-capable local OpenAI-compatible endpoint
 and POSIX shell syntax (Git Bash on Windows). Run the scenario driver against

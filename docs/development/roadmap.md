@@ -71,13 +71,14 @@ root a call graph.
 
 ### 8.3 Teach the installed skill to choose and combine tools
 
-- [ ] Add the decision table below to the shipped skill as each capability becomes
+- [x] Add the decision table below to the shipped skill as each capability becomes
   available. Put worked MCP and equivalent CLI calls in its references. Use the
   advertised capabilities and the configured workspace. Use the CLI fallback on
   connection loss or absent MCP tools as described in the existing guide. Handle
   rejected paths, query diagnostics and partial results in the active transport.
   [Structural-search skill](../../integrations/opencode-v2/.opencode/skills/structural-search/SKILL.md)
-  and [CLI reference](../../integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md)
+  · [MCP examples](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
+  · [CLI reference](../../integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md)
 
 | User's question                                                | First action                                                                          | When to take another step                                                                                                                                           |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -87,12 +88,13 @@ root a call graph.
 | Who calls this method? What does it call?                      | Run `call_graph` in the requested direction at depth one.                             | If the root is ambiguous, select it from the skeleton first. Inspect a reported call site before attributing an ambiguous target.                                   |
 | How does execution reach another function?                     | Request a bounded multi-hop graph from the known endpoint, in the relevant direction. | Follow supported edges until the question is answered or the evidence runs out. Widen scope or depth only when a reported boundary affects the answer.              |
 
-- [ ] Include an end-to-end example starting with an unfamiliar class, selecting
+- [x] Include an end-to-end example starting with an unfamiliar class, selecting
   one method from its skeleton, then tracing its callers. Pass the returned
   location into the graph request. Keep dependent steps sequential.
   `batch_search` accepts Tree-sitter queries over a shared scope. Skeleton and
   graph calls use their own tool schemas. Show how to report an incomplete scan,
   unresolved dispatch and zero-based rows in the final answer.
+  [Example checks](testing.md#opencode)
 
 ### 8.4 Verify tool selection and token cost with Gemma
 

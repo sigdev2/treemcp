@@ -4,10 +4,11 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 
-from check_workspace import session, write
+from check_workspace import checked_project, session, wire_session, write
 
 
 def hit(*captures, pattern=0):
@@ -248,14 +249,47 @@ def check_languages(call, root):
 
 def check_skill_examples(executable):
     repo = Path(__file__).resolve().parents[1]
-    skill = repo / "integrations/opencode-v2/.opencode/skills/structural-search/SKILL.md"
-    examples = re.findall(r"^```json\n(.*?)\n```$", skill.read_text(encoding="utf-8"), re.M | re.S)
-    qt, python_batch = map(json.loads, examples)
-    with session(executable, repo / "tests/fixtures/opencode") as call:
-        match, = call(**qt)["matches"]
+    root = repo / "tests/fixtures/opencode"
+    guides = repo / "integrations/opencode-v2/.opencode/skills/structural-search/references"
+    workflows = (guides / "workflows.md").read_text(encoding="utf-8")
+    cli = (guides / "cli-call.md").read_text(encoding="utf-8")
+    examples = [json.loads(block) for block in re.findall(r"^```json\n(.*?)\n```$", workflows, re.M | re.S)]
+    commands = re.findall(r"call (\w+) --args - <<'JSON'\n(.*?)\nJSON$", cli, re.M | re.S)
+    with wire_session(executable, root.parent, "--workspace-mode", "multi-project") as (_, _, request):
+        workspace_id = checked_project(request, root)
+
+        def example(name):
+            params = examples.pop(0)
+            tool, stdin = commands.pop(0)
+            assert tool == params["name"] == name, (tool, params)
+            args = params["arguments"]
+            expected = json.loads(stdin)
+            if "path" in expected or "paths" in expected:
+                assert args == dict(expected, workspaceId="<id>"), params
+                args["workspaceId"] = workspace_id
+            else:
+                assert args == expected, params
+            reply = request("tools/call", params)
+            assert not reply.get("isError"), reply
+            run = subprocess.run([executable, "--workspace-root", root, "call", tool, "--args", "-"],
+                                 input=stdin.encode(), cwd=root.parent, capture_output=True, timeout=10, check=True)
+            assert not run.stderr and json.loads(run.stdout) == reply["structuredContent"], (run, reply)
+            return args, reply["structuredContent"]
+
+        single, result = example("structural_search")
+        match, = result["matches"]
+        capture, = match["captures"]
+        assert (match["path"], capture["text"], capture["range"]["startRow"]) == ("src/worker.py", "refresh", 1)
+        _, tree = example("syntax_tree")
+        named = [n["type"] for n in tree["nodes"] if n["named"]]
+        assert named[:3] == ["module", "function_definition", "identifier"], tree
+        validation, result = example("query_validate")
+        assert validation["query"] == single["query"] and result["valid"], result
+        qt, result = example("structural_search")
+        match, = result["matches"]
         assert [c["text"] for c in match["captures"]] == ["QObject", "connect"], match
-        assert match["path"] == qt["path"]
-        batch = call("batch_search", **python_batch)
+        assert match["path"] == qt["path"] and match["captures"][0]["range"]["startRow"] == 1, match
+        python_batch, batch = example("batch_search")
         assert not batch["incomplete"] and not batch["truncated"] and batch["stats"]["treeBuilds"] == 2, batch
         actual = {item["id"]: sorted((m["path"], m["captures"][0]["text"]) for m in item["matches"])
                   for item in batch["items"]}
@@ -263,11 +297,35 @@ def check_skill_examples(executable):
                           "classes": [("src/worker.py", "Worker")]}, actual
         python_batch["queries"][1]["query"] = "(missing_node)"
         python_batch["maxTotalMatches"] = 1
-        partial = call("batch_search", **python_batch)
+        partial = request("tools/call", {"name": "batch_search", "arguments": python_batch})["structuredContent"]
         functions, classes = partial["items"]
         assert partial["truncated"] and partial["incomplete"], partial
         assert functions["truncated"] and len(functions["matches"]) == 1, functions
         assert classes["incomplete"] and classes["error"]["byteOffset"] == 1 and not classes["matches"], classes
+
+        source, outline = example("file_skeleton")
+        assert [e["signature"] for e in outline["entries"]] == ["class Cache", "static int size()", "static void clear()"]
+        method = outline["entries"][2]
+        assert method["range"]["startRow"] == 7 and method["range"]["startByte"] == 79, method
+        incoming, graph = example("call_graph")
+        assert incoming == dict(source, qualifiedName=method["qualifiedName"], startByte=method["range"]["startByte"],
+                                direction="callers", depth=1, paths=["navigation"], maxFiles=2), incoming
+        assert graph["incomplete"] and graph["truncated"] and not graph["ambiguous"], graph
+        assert graph["scope"]["files"] == ["navigation/cache.h", "navigation/jobs.cpp"], graph
+        assert graph["diagnostics"][0]["path"] == "navigation/start.cpp", graph
+        assert [n["qualifiedName"] for n in graph["nodes"]] == ["Cache::clear", "reset"], graph
+        edge, = graph["edges"]
+        assert (edge["caller"], edge["callee"], edge["range"]["startRow"]) == (1, 0, 4), edge
+        site, = graph["unresolved"]
+        assert (site["spelling"], site["reason"], site["range"]["startRow"]) == ("other.clear", "dynamic", 10), site
+
+        _, chain = example("call_graph")
+        assert chain["direction"] == "callees" and chain["depth"] == 2, chain
+        assert not chain["incomplete"] and not chain["truncated"], chain
+        assert [n["qualifiedName"] for n in chain["nodes"]] == ["main", "reset", "Cache::clear"], chain
+        assert [(e["caller"], e["callee"], e["range"]["startRow"]) for e in chain["edges"]] == [
+            (0, 1, 4), (1, 2, 4)], chain
+        assert not examples and not commands, (examples, commands)
 
 
 if __name__ == "__main__":

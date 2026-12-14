@@ -17,8 +17,10 @@ def check(root, image):
     skill = integration / ".opencode/skills/structural-search"
     config = json.loads((integration / "opencode.json").read_bytes())["mcp"]["servers"]["treemcp"]
     guide = "references/cli-call.md"
+    workflows = "references/workflows.md"
     body = (skill / "SKILL.md").read_text(encoding="utf-8")
-    if (f"]({guide})" not in body or "name: structural-search" not in body or "`check_workspace`" not in body or
+    if (any(f"]({ref})" not in body or not (skill / ref).is_file() for ref in (guide, workflows)) or
+            "name: structural-search" not in body or "`check_workspace`" not in body or
             config["command"] != ["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "."] or config["cwd"] != "."):
         raise ValueError("Packaged OpenCode skill or server configuration mismatch")
     example = re.search(r"call structural_search --args - <<'JSON'\n([^\n]+)\nJSON",
