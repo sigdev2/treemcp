@@ -39,34 +39,35 @@ root a call graph.
 
 ### 8.2 Trace callers and callees
 
-- [ ] Introduce `call_graph` for a root definition selected by language, path and
+- [x] Introduce `call_graph` for a root definition selected by language, path and
   declaration location. Accept the location from a skeleton and check the expected
   qualified name against the current file. Return a diagnostic for a stale or
   ambiguous selection. Allow a known root to be queried directly. Start with
   direct callers or callees at depth one. Accept explicit workspace paths and
   existing traversal filters to bound cross-file lookup.
-- [ ] Collect definitions and call sites within one request using the existing
+- [x] Collect definitions and call sites within one request using the existing
   workspace reader. Reuse each file/grammar parse and release all workspace-derived
   data at completion or cancellation. Resolve supported direct calls using lexical
   scope and explicit qualification or imports. Represent ambiguous candidates and
   unresolved sites separately, with the spelling, location and reason. Cover
   overloads, shadowed names, indirect calls and dynamic dispatch. Define which
-  edges can be followed in each grammar. [Request-local state](architecture.md)
-- [ ] Return a directed node/edge list with caller, callee and call-site evidence.
+  edges can be followed in each grammar. [Request-local state](architecture.md#call-graphs)
+- [x] Return a directed node/edge list with caller, callee and call-site evidence.
   Add bounded multi-hop traversal for call trees, deduplicate nodes, preserve
   distinct call sites and stop expanding cycles. Choose deterministic ordering
   and documented depth, file, node, edge, response and deadline limits. Report
   scanned scope, truncation and incomplete scans so an empty incoming result can
   be interpreted within the examined files and supported resolution rules.
-- [ ] Compare MCP and CLI with hand-labelled graphs for both directions, including
+- [x] Compare MCP and CLI with hand-labelled graphs for both directions, including
   a cross-file chain, unrelated functions with the same name, a diamond, recursion
   and a dynamic call. Assert exact sites and resolution status, fresh results
   after edits/deletion, deterministic limits, ignore rules and cancellation.
   Measure reads, parses, memory and latency for an incoming workspace search.
-- [ ] Extend the support matrix to C, Rust, JavaScript, TypeScript, TSX, Go and
+- [x] Extend the support matrix to C, Rust, JavaScript, TypeScript, TSX, Go and
   Java as their fixtures pass. Expose per-language skeleton and graph support
   through discovery and return an actionable error for unsupported combinations.
   Exercise explicit C/C++ selection for shared headers.
+  [Tool contract and grammar rules](../user/tools.md#trace-callers-and-callees) · [Incoming search measurements](testing.md#incoming-call-graph)
 
 ### 8.3 Teach the installed skill to choose and combine tools
 

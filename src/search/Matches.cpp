@@ -19,9 +19,19 @@ QJsonObject range(uint32_t start, uint32_t end, TSPoint first, TSPoint last)
 
 } // namespace
 
+TSRange sourceRange(TSNode node)
+{
+    return { ts_node_start_point(node), ts_node_end_point(node), ts_node_start_byte(node), ts_node_end_byte(node) };
+}
+
+QJsonObject nodeRange(const TSRange& span)
+{
+    return range(span.start_byte, span.end_byte, span.start_point, span.end_point);
+}
+
 QJsonObject nodeRange(TSNode node)
 {
-    return range(ts_node_start_byte(node), ts_node_end_byte(node), ts_node_start_point(node), ts_node_end_point(node));
+    return nodeRange(sourceRange(node));
 }
 
 Tree parseTree(const QByteArray& source, const TSLanguage* language, const SearchStop& stop)

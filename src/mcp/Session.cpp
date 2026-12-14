@@ -370,6 +370,10 @@ std::optional<QJsonObject> Session::schedule(
         return Tools::dataReply(id, { { "released", true } });
     }
     const bool batch = name == "batch_search";
+    const bool graph = name == "call_graph";
+    if (graph && std::any_of(active.cbegin(), active.cend(), [](const auto& work) { return work->graph; })) {
+        return JsonRpc::error(id, -32001, QStringLiteral("Call graph already at capacity"));
+    }
     const bool checking = name == "check_workspace";
     const auto deadline =
         received + (checking ? WORKSPACE_CHECK_BUDGET : std::chrono::milliseconds(args.value("deadlineMs").toInt()));
@@ -399,6 +403,7 @@ std::optional<QJsonObject> Session::schedule(
     }
     auto work = std::make_shared<Work>();
     work->deadline = deadline;
+    work->graph = graph;
     work->cost = cost;
     work->outputBytes = outputBytes;
     work->descriptors = descriptors;

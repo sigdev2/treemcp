@@ -2,6 +2,7 @@
 #include "Workspace.hpp"
 #include "WorkspaceFilter.hpp"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <QSet>
@@ -143,7 +144,7 @@ private:
         }
         QSet<QString> found;
         bool reportedName = false;
-        const bool buffered = bufferDirectory(prefix.size());
+        const bool buffered = options.ordered || bufferDirectory(prefix.size());
         QList<std::pair<QString, NodeKind>> pending;
         const auto select = [&](const QString& name, NodeKind kind) {
             const auto explicitChild = selection.children.find(name);
@@ -202,6 +203,13 @@ private:
             },
             &exhausted);
         list.finish();
+        if (options.ordered) {
+            // Do not choose a filesystem-dependent prefix of an oversized directory.
+            if (limit) {
+                pending.clear();
+            }
+            std::sort(pending.begin(), pending.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        }
         for (const auto& [name, kind] : std::as_const(pending)) {
             if (stopped || (options.stop && options.stop())) {
                 stopped = true;

@@ -106,7 +106,7 @@ def check(program, root, request, sizes):
         assert SENTINEL not in json.dumps(result) and SENTINEL.encode() not in cli.stdout + cli.stderr
         if reject:
             assert result.get("isError") and cli.returncode == 1 and not cli.stdout and cli.stderr, (args, result, cli)
-            if args.get("language") == "c":
+            if args.get("language") == "unknown":
                 assert "python, cpp" in result["content"][0]["text"] and b"python, cpp" in cli.stderr
             return
         assert not result.get("isError") and cli.returncode == 0 and not cli.stderr, (args, result, cli)
@@ -132,7 +132,7 @@ def check(program, root, request, sizes):
         target.unlink()
         call(args, reject=True)
     write(root, path, "def café(): pass\n")
-    for bad in [{}, {"language": "cpp"}, {"path": path}, dict(base, language="c"), dict(base, source="pass"),
+    for bad in [{}, {"language": "cpp"}, {"path": path}, dict(base, language="unknown"), dict(base, source="pass"),
                 dict(base, paths=["."]), dict(base, path="../up"), dict(base, path=str(root / path)),
                 dict(base, maxEntries=0), dict(base, maxEntries=1025), dict(base, maxSignatureBytes=0),
                 dict(base, maxSignatureBytes=2049), dict(base, maxSignatureBytes=3.5), dict(base, extra=True)]:

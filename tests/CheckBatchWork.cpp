@@ -158,11 +158,11 @@ int main()
     const treemcp::Tools::Catalog catalog;
     treemcp::Scheduler scheduler(4);
     auto deadline = Clock::now() + std::chrono::seconds(30);
-    const auto call = [&] {
+    const auto call = [&](const QString& tool = QStringLiteral("batch_search")) {
         return catalog
             .call(
                 1,
-                { { "name", "batch_search" }, { "arguments", args } },
+                { { "name", tool }, { "arguments", args } },
                 [&](const QString& name, const QJsonObject& admitted) {
                     treemcp::FileJobs files;
                     return treemcp::Tools::execute(
@@ -303,6 +303,28 @@ int main()
         if (!ran) {
             return 1;
         }
+    }
+    // Check the graph independently of its reported counters. The root also
+    // occurs in both selectors, and each tree must die before the next read.
+    for (const auto& name : { "a.py", "b.py" }) {
+        QFile file(directory.filePath(QString::fromLatin1(name)));
+        const QByteArray source = *name == 'a' ? "def leaf(): pass" : "from a import leaf\ndef run(): leaf()";
+        if (!file.open(QIODevice::WriteOnly) || file.write(source) != source.size()) {
+            return 1;
+        }
+    }
+    args = { { "language", "python" }, { "path", "a.py" }, { "paths", QJsonArray { ".", "a.py" } },
+             { "qualifiedName", "leaf" }, { "direction", "callers" } };
+    deadline = Clock::now() + std::chrono::seconds(10);
+    reads = builds = 0;
+    const auto graph = call("call_graph").value("structuredContent").toObject();
+    if (graph.value("edges").toArray().size() != 1 || reads != 2 || builds != 2 || liveTrees != 0 || ownershipError) {
+        return 1;
+    }
+    cancelOnTreeRelease = &cancelled;
+    const auto abandoned = call("call_graph");
+    if (!cancelled || !abandoned.isEmpty() || reads != 3 || builds != 3 || liveTrees != 0 || ownershipError) {
+        return 1;
     }
     return 0;
 }

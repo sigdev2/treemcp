@@ -80,6 +80,9 @@ def check(root, image):
             mcp_result = call(5, "structural_search", dict(args, workspaceId=match["workspaceId"]))
             outline_args = {"language": "python", "path": "src/worker.py"}
             outline = call(6, "file_skeleton", dict(outline_args, workspaceId=match["workspaceId"]))
+            method = outline["entries"][1]
+            graph_args = dict(outline_args, qualifiedName=method["qualifiedName"], startByte=method["range"]["startByte"])
+            graph = call(8, "call_graph", dict(graph_args, workspaceId=match["workspaceId"]))
             if call(7, "release_workspace", {"workspaceId": match["workspaceId"]}) != {"released": True}:
                 raise ValueError("Packaged workspace release failed")
         finally:
@@ -88,13 +91,13 @@ def check(root, image):
             watchdog.cancel()
         if status or process.stderr.read() or process.stdout.read():
             raise ValueError("Unexpected output or exit from packaged MCP server")
-    expected = {"languages", "syntax_tree", "file_skeleton", "query_validate", "structural_search", "batch_search",
+    expected = {"languages", "syntax_tree", "file_skeleton", "call_graph", "query_validate", "structural_search", "batch_search",
                 "check_workspace", "release_workspace"}
     names = [tool["name"] for tool in catalog["result"]["tools"]]
     if (init["id"] != 1 or init["result"]["protocolVersion"] != "2025-11-25" or
             catalog["id"] != 2 or set(names) != expected or len(names) != len(expected)):
         raise ValueError("Unexpected packaged MCP catalog or handshake")
-    for name in ("check_workspace", "release_workspace", "file_skeleton"):
+    for name in ("check_workspace", "release_workspace", "file_skeleton", "call_graph"):
         schema = json.loads((root / doc / f"schemas/{name}.json").read_bytes())
         if schema != next(tool for tool in catalog["result"]["tools"] if tool["name"] == name):
             raise ValueError(f"Packaged {name} schema disagrees with tools/list")
@@ -102,6 +105,10 @@ def check(root, image):
                                  data=json.dumps(outline_args)))
     if cli_outline != outline or [e["qualifiedName"] for e in outline["entries"]] != ["Worker", "Worker.refresh"]:
         raise ValueError(f"Unexpected packaged skeleton: {outline}")
+    cli_graph = json.loads(run("--workspace-root", str(workspace), "call", "call_graph", "--args", "-",
+                               data=json.dumps(graph_args)))
+    if graph != cli_graph or graph["nodes"][0]["qualifiedName"] != "Worker.refresh":
+        raise ValueError(f"Unexpected packaged graph: {graph}")
     result = json.loads(run("--workspace-root", str(workspace), "call", "structural_search", "--args", "-",
                             data=json.dumps(args)))
     match, = result["matches"]
@@ -109,7 +116,7 @@ def check(root, image):
     if (result != mcp_result or match["path"] != "src/worker.py" or capture["text"] != "refresh" or capture["textTruncated"] or
             match["capturesTruncated"] or any(result[k] for k in ("truncated", "incomplete", "hasSyntaxErrors"))):
         raise ValueError(f"Unexpected packaged CLI result: {result}")
-    print("Self-check, MCP catalog, project selection and release, file skeleton and CLI capture 'refresh' passed.")
+    print("Self-check, MCP catalog, project selection and release, file skeleton, call graph and CLI capture 'refresh' passed.")
 
 
 if __name__ == "__main__":

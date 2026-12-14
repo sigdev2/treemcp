@@ -141,8 +141,10 @@ QJsonObject languageList()
 {
     QJsonArray languages;
     for (const LanguageDefinition& language : LanguageRegistry::getLanguages()) {
-        languages.append(
-            QJsonObject { { "id", language.id }, { "extensions", QJsonArray::fromStringList(language.extensions) } });
+        languages.append(QJsonObject { { "id", language.id },
+                                       { "extensions", QJsonArray::fromStringList(language.extensions) },
+                                       { "file_skeleton", true },
+                                       { "call_graph", true } });
     }
     return { { "languages", languages } };
 }
@@ -178,6 +180,7 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode) :
                                  QStringLiteral("query_validate"),
                                  QStringLiteral("syntax_tree"),
                                  QStringLiteral("file_skeleton"),
+                                 QStringLiteral("call_graph"),
                                  QStringLiteral("structural_search"),
                                  QStringLiteral("batch_search"),
                                  QStringLiteral("check_workspace"),

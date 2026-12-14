@@ -1,6 +1,6 @@
 {
   "name": "languages",
-  "description": "List the compiled language IDs and their registered file extensions.",
+  "description": "List the compiled language IDs and their registered file extensions and navigation capabilities.",
   "inputSchema": {
     "type": "object",
     "properties": {},
@@ -15,9 +15,11 @@
           "type": "object",
           "properties": {
             "id": { "type": "string" },
+            "file_skeleton": {"type": "boolean"},
+            "call_graph": {"type": "boolean"},
             "extensions": { "type": "array", "items": { "type": "string" } }
           },
-          "required": ["id", "extensions"],
+          "required": ["id", "extensions", "file_skeleton", "call_graph"],
           "additionalProperties": false
         }
       }

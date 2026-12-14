@@ -40,6 +40,8 @@ SearchMatch copyMatch(
     QByteArrayView source,
     const QString& path,
     const QByteArray& pathBytes);
+TSRange sourceRange(TSNode node);
+QJsonObject nodeRange(const TSRange& span);
 QJsonObject nodeRange(TSNode node);
 QString visitMatches(
     TSNode root,

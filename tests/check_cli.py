@@ -118,6 +118,7 @@ def check(executable, root, workers):
             ("languages", {}),
             ("query_validate", {**language, "query": function}),
             ("file_skeleton", {**language, "path": example}),
+            ("call_graph", {**language, "path": example, "qualifiedName": "caf\u00e9", "paths": ["."]}),
             ("syntax_tree", {**language, "path": example, "maxDepth": 2}),
             ("structural_search", {**language, "source": "def inline(): pass\n", "query": function}),
             ("structural_search", single),

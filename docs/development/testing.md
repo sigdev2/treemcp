@@ -17,6 +17,7 @@ ASan/UBSan, TSan and fuzz jobs. CI checks formatting with clang-format 15.
 | Filesystem boundary | Reject escaping paths and swapped links/junctions. Validate opened handles, retry one changed read, check ignore rules, hidden/binary files, overlapping paths and traversal bounds. | `workspace.stdio`, `workspace.entry-replacement`, `workspace.changed-read`, `workspace.ignore`, Git fixture comparison, Linux `workspace.traversal-limits` |
 | Batch results | Compare 16 queries over 1,000 files and two over 10,000 with independent singles and known captures. Verify one read per unique file and one parse per file/grammar, even with overlapping paths. Invalid request structures fail before reads and invalid items leave valid items usable. | `batch.corpus`, `batch.correctness`, Linux `batch.shared-work` |
 | File skeletons | Compare both transports to hand-labelled Python and C++ declarations, signatures and ranges. Verify nesting, overloads, body omission, freshness and independent output, extraction and syntax flags. | `search.skeleton`, [token measurements](#file-skeleton-token-cost) |
+| Call graphs | Check direct and multi-hop calls, identical names, recursion, diamonds, dynamic and ambiguous sites, cancellation, freshness and limits. Compare both transports on all nine grammars. | `search.graph`, `scheduler.stdio`, Linux `batch.shared-work`, [incoming search measurements](#incoming-call-graph) |
 | Budgets and scheduling | Require identical bounded selection at 1/2/4/8 workers. Check partial results, full wire bytes, deadlines, cancellation, cleanup, overload recovery and interactive progress. | `batch.correctness`, `scheduler.workers`, `scheduler.stdio`, Linux `search.parallel-order` |
 | Client integration | Discover the skill, call the intended tools, verify locations and handle partial results, rejected paths and fallback. | `search.queries` for shipped queries, [OpenCode scenarios](#opencode) for real-client calls |
 | Hardening, performance and supply chain | Run sanitizers, seeded fuzzing and the short Linux soak. Compare equal search workloads against a correctness oracle. Verify the archive inventory, provider notices, threat review, signature and package in a clean runtime. | [Benchmarks](search-performance.md), [dependency audit](dependencies.md), [security review](security.md#release-package-review), [publication](publication.md) |
@@ -41,6 +42,30 @@ Run from the checkout with the binary's runtime libraries available.
 | Ignore behavior | Run `python -B tests/check_ignore.py <binary> --git`. The committed fixtures also run offline in CTest. |
 | Process trace | Run `python -B tests/check_process_trace.py <binary> <new-output-dir>`. Linux needs strace and setpriv for root. Windows needs `--nttrace <path-to-NtTrace64.exe>` and the matching NtTrace.cfg beside it. [NtTrace 1.1](https://github.com/rogerorr/NtTrace/releases/tag/v1.1) |
 | Coverage | Configure a fresh Debug tree with `-DCMAKE_CXX_FLAGS=--coverage -fprofile-update=atomic` as one CMake argument. Build, run all CTest suites, then run `python scripts/test-coverage.py <build-dir> --missed` with matching gcov. Platform and compiler affect the denominator. |
+
+## Incoming call graph
+
+Run `python -B scripts/measure-graph.py <release-binary>` from the checkout.
+The Windows measurement needs psutil. Linux reads the process high-water
+mark from `/proc`. Repeat with a separate build configured with
+`-DTREEMCP_SEARCH_PROFILE=ON` and pass `--profile` to check the instrumented
+read and parse phases independently of the response counters.
+
+One persistent single-worker server searches a temporary directory of
+1,000 Python files with 8,992 definitions. The root appears in overlapping
+selectors. Each request must find exactly 100 incoming calls with no partial
+results. Discard the warm-up and time ten calls through receipt and JSON
+decoding. Peak memory includes the entire server process and warm-up.
+On 2026-12-14 both profiling builds recorded 1,000 reads and 1,000 parses
+per request. The local Release measurements below use profiling disabled.
+
+| System | Median round trip | Peak resident memory |
+| --- | ---: | ---: |
+| Windows | 215.45 ms | 17.40 MiB |
+| Linux under WSL2 | 73.85 ms | 18.36 MiB |
+
+These measurements describe this fixture and local filesystems. Use the
+[performance procedure](search-performance.md) for release thresholds.
 
 ## File skeleton token cost
 

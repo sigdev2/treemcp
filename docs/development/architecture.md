@@ -90,8 +90,8 @@ the transport. The session keeps up to 16,384 admitted IDs to reject reuse.
 ## File skeletons
 
 `file_skeleton` uses the single-input admission path, workspace reader and
-one request-local parse. The descriptor's language enum advertises Python
-and C++. The extractor follows declaration fields and walks header tokens
+one request-local parse. All nine grammars expose skeleton and graph
+support through discovery. The extractor follows declaration fields and walks header tokens
 up to the grammar's body boundary. It visits Python blocks for nested
 definitions and C++ declaration lists for members. A scope carries the
 parent entry index and qualified spelling. A template or decorator wrapper
@@ -103,6 +103,30 @@ extraction incomplete. Limit signature buffers while appending complete
 UTF-8 characters. Reuse the 240 KiB serialized entry budget and final 1 MiB
 wire check. Cancellation and deadline expiry follow the single-call policy.
 [Result contract](../user/tools.md#outline-a-file)
+
+## Call graphs
+
+`call_graph` occupies one worker and one graph slot until publication or
+cleanup. It uses the same deadline, cancellation and wire checks as a single
+search. The scanner orders directory entries for graphs only, within the
+existing scan-wide entry limit. Read the root first and skip that exact
+relative path in the optional filtered traversal.
+
+For each parse, the skeleton walker passes function locations and body handles
+to the collector. A second walk of that tree records scopes, bindings and
+call expressions. Release the source and tree before reading the next file.
+Only bounded strings, ranges and indices survive into resolution. Cap the
+index at 16,384 definitions, 65,536 sites and an 8 MiB accounting budget
+charging 128 bytes per definition, binding or site plus its UTF-16 text.
+This budget excludes container overhead, paths and the current parse. The
+[calibration work](roadmap.md#85-qualify-post-mvp-runtime-limits) covers
+aggregate memory reservations.
+
+Group candidates by lexical owner, file, module or package. Resolve once,
+then scan sites in stable order for each breadth-first level. A node index
+also marks a visited definition. Incoming and outgoing traversals share
+the same directed edges and never follow unresolved or ambiguous sites.
+All analysis data belongs to this request. [Resolution and limits](../user/tools.md#trace-callers-and-callees)
 
 ## Decisions for post-MVP tools
 

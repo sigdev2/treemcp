@@ -59,6 +59,18 @@ project_root='/home/dev/Проект B'
 JSON
 ```
 
+## Incoming calls in a POSIX shell
+
+For a unique definition, use the same path and qualified name. For
+overloads add `startByte` from the selected skeleton entry's range.
+
+```sh
+project_root='/home/dev/?????? B'
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call call_graph --args - <<'JSON'
+{"language":"python","path":"src/worker.py","qualifiedName":"Worker.refresh","direction":"callers","paths":["src"]}
+JSON
+```
+
 ## Batch search in a POSIX shell
 
 ```sh

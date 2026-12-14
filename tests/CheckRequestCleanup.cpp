@@ -54,13 +54,17 @@ int main()
     {
         return 1;
     }
-    for (const auto& name :
-         { QStringLiteral("structural_search"), QStringLiteral("batch_search"), QStringLiteral("file_skeleton") })
+    for (const auto& name : { QStringLiteral("structural_search"),
+                              QStringLiteral("batch_search"),
+                              QStringLiteral("file_skeleton"),
+                              QStringLiteral("call_graph") })
     {
         // Warm Qt resource and thread-local initialization before observing the next request.
         for (const bool measure : { false, true }) {
             const QByteArray identifier = measure ? "expected" : "warmup";
-            const QByteArray source = name == "file_skeleton" ? "def " + identifier + "(): pass" : identifier;
+            const QByteArray source = (name == "file_skeleton" || name == "call_graph")
+                ? "def " + identifier + "(): " + identifier + "()"
+                : identifier;
             if (!file.open(QIODevice::WriteOnly) || file.write(source) != source.size()) {
                 return 1;
             }
@@ -74,7 +78,12 @@ int main()
             } else {
                 args = query;
             }
-            if (name == "file_skeleton") {
+            if (name == "call_graph") {
+                args = { { "language", "python" },
+                         { "path", "source.py" },
+                         { "paths", QJsonArray { "." } },
+                         { "qualifiedName", QString::fromLatin1(identifier) } };
+            } else if (name == "file_skeleton") {
                 args = { { "language", "python" }, { "path", "source.py" } };
             } else {
                 args.insert("paths", QJsonArray { "." });
@@ -106,7 +115,9 @@ int main()
                     data = data.value("items").toArray().at(0).toObject();
                 }
                 QJsonValue actual;
-                if (name == "file_skeleton") {
+                if (name == "call_graph") {
+                    actual = data.value("edges").toArray().at(0).toObject().value("spelling");
+                } else if (name == "file_skeleton") {
                     actual = data.value("entries").toArray().at(0).toObject().value("name");
                 } else {
                     const auto match = data.value("matches").toArray().at(0).toObject();

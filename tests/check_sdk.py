@@ -37,6 +37,8 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                 "syntax_tree": [{"language": "python", "source": source}, {"language": "python", "path": "example.py"}],
                 "file_skeleton": [{"language": "python", "path": "example.py"},
                                   {"language": "cpp", "path": "example.h"}],
+                "call_graph": [{"language": "python", "path": "example.py", "qualifiedName": "answer",
+                                "startByte": 0, "direction": "callers", "paths": ["."]}],
                 "structural_search": [
                     {"language": "python", "source": source, "query": query},
                     {"language": "python", "path": "example.py", "query": query},

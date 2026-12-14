@@ -1,5 +1,6 @@
 #include "SingleFile.hpp"
 
+#include "CallGraph.hpp"
 #include "FileSkeleton.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
@@ -337,6 +338,13 @@ Result
     const auto* grammar = LanguageRegistry::getLanguage(arguments.value("language").toString());
     if (!grammar) {
         return QStringLiteral("Unknown language");
+    }
+    if (name == "call_graph") {
+        const FileScope scope { strings(arguments.value("paths")),
+                                strings(arguments.value("include")),
+                                strings(arguments.value("exclude")),
+                                grammar->extensions };
+        return callGraph(arguments, workspace, scope, *grammar, stop);
     }
     CompiledQuery compiled;
     if (name == "structural_search" || name == "query_validate") {

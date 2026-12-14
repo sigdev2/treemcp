@@ -2,9 +2,9 @@
 
 #include "Matches.hpp"
 #include "SingleFile.hpp"
+#include "Syntax.hpp"
 
 #include <QJsonArray>
-#include <QScopeGuard>
 
 #include <algorithm>
 #include <optional>
@@ -16,31 +16,7 @@ namespace {
 constexpr int MAX_DEPTH = 96;
 constexpr qsizetype MAX_NAME_BYTES = 1024;
 
-std::string_view typeOf(TSNode node)
-{
-    return ts_node_is_null(node) ? "" : ts_node_type(node);
-}
-
-TSNode field(TSNode node, std::string_view key)
-{
-    return ts_node_child_by_field_name(node, key.data(), static_cast<uint32_t>(key.size()));
-}
-
-// A cursor keeps walks over wide modules and parameter lists linear.
-template<class Visitor>
-void children(TSNode node, const Visitor& visit)
-{
-    TSTreeCursor cursor = ts_tree_cursor_new(node);
-    const auto guard = qScopeGuard([&cursor] { ts_tree_cursor_delete(&cursor); });
-    if (ts_tree_cursor_goto_first_child(&cursor)) {
-        do {
-            const char* key = ts_tree_cursor_current_field_name(&cursor);
-            if (!visit(ts_tree_cursor_current_node(&cursor), std::string_view(key ? key : ""))) {
-                break;
-            }
-        } while (ts_tree_cursor_goto_next_sibling(&cursor));
-    }
-}
+using namespace Syntax;
 
 struct Text {
     QByteArray bytes;
@@ -115,10 +91,18 @@ Declarator declarator(TSNode node)
 
 class Outline {
 public:
-    Outline(QByteArrayView sourceBytes, const QJsonObject& options, const SearchStop& observer) :
+    Outline(
+        QByteArrayView sourceBytes,
+        const QJsonObject& options,
+        const SearchStop& observer,
+        const FunctionVisitor* visitor = nullptr) :
             source(sourceBytes),
             stop(observer),
-            python(options.value("language") == "python"),
+            language(options.value("language").toString()),
+            python(language == "python"),
+            native(language == "cpp" || language == "c"),
+            separator(native || language == "rust" ? "::" : "."),
+            visit(visitor),
             maxEntries(options.value("maxEntries").toInt()),
             maxSignature(options.value("maxSignatureBytes").toInt())
     {
@@ -136,7 +120,11 @@ public:
 private:
     const QByteArrayView source;
     const SearchStop& stop;
+    const QString language;
     const bool python;
+    const bool native;
+    const QString separator;
+    const FunctionVisitor* const visit;
     const int maxEntries;
     const int maxSignature;
     QJsonArray entries;
@@ -163,7 +151,10 @@ private:
             return;
         }
         if (type == "compound_statement" || type == "block" || type == "field_declaration_list" ||
-            type == "enumerator_list" || type == "lambda" || type == "lambda_expression")
+            type == "enumerator_list" || type == "lambda" || type == "lambda_expression" || type == "statement_block" ||
+            type == "class_body" ||
+            ((type == "arrow_function" || type == "function_expression") && ts_node_end_byte(node) <= end) ||
+            type == "func_literal")
         {
             text.append(node, "...", limit);
             return;
@@ -185,7 +176,7 @@ private:
     std::optional<Scope>
         add(const Scope& parent, const QString& kind, TSNode nameNode, TSNode range, const Text& signature)
     {
-        if (entries.size() == maxEntries) {
+        if (!visit && entries.size() == maxEntries) {
             full = truncated = true;
             return {};
         }
@@ -231,11 +222,14 @@ private:
         if (qualified.startsWith("::")) {
             qualified.remove(0, 2);
         } else if (!parent.qualified.isEmpty()) {
-            qualified.prepend(parent.qualified + (python ? "." : "::"));
+            qualified.prepend(parent.qualified + separator);
         }
         if (name.isEmpty() || qualified.isEmpty() || qualified.toUtf8().size() > MAX_NAME_BYTES) {
             incomplete = true;
             return {};
+        }
+        if (visit) {
+            return Scope { qualified, QJsonValue::Null, kind == "class" || kind == "struct" || kind == "union" };
         }
         const QJsonObject entry { { "kind", kind },
                                   { "name", name },
@@ -256,8 +250,11 @@ private:
     {
         const TSNode body = field(node, "body");
         TSNode name = field(node, "name");
-        if (!python && kind == "function") {
+        if (native && kind == "function") {
             name = declarator(field(node, "declarator")).name;
+        }
+        if (kind == "impl") {
+            name = field(node, "type");
         }
         if ((python && ts_node_is_null(body)) ||
             ((python || kind == "function" || kind == "alias") && ts_node_is_null(name)))
@@ -267,9 +264,34 @@ private:
         }
         Text signature;
         const auto end = ts_node_is_null(body) ? ts_node_end_byte(node) : ts_node_start_byte(body);
-        render(signature, outer, end, maxSignature);
-        const auto scope = add(parent, kind, name, outer, signature);
-        if (scope && !ts_node_is_null(body) && (python || (kind != "function" && kind != "enum"))) {
+        if (!visit) {
+            render(signature, outer, end, maxSignature);
+        }
+        Scope container = parent;
+        if (language == "go" && typeOf(node) == "method_declaration") {
+            const auto receiver = field(node, "receiver");
+            if (!ts_node_is_null(receiver)) {
+                auto type = field(ts_node_named_child(receiver, 0), "type");
+                if (typeOf(type) == "pointer_type") {
+                    type = ts_node_named_child(type, 0);
+                }
+                if (!ts_node_is_null(type)) {
+                    Text text;
+                    render(text, type, ts_node_end_byte(type), MAX_NAME_BYTES);
+                    container.qualified = QString::fromUtf8(text.bytes);
+                    container.member = true;
+                }
+            }
+        }
+        const auto scope = add(container, kind, name, outer, signature);
+        if (!scope || ts_node_is_null(body)) {
+            return;
+        }
+        if (visit && kind == "function" && !(*visit)(scope->qualified, outer, node, body, container.member)) {
+            full = true;
+            return;
+        }
+        if (kind != "enum" && (!native || kind != "function")) {
             walk(body, *scope, depth + 1);
         }
     }
@@ -323,6 +345,77 @@ private:
         });
     }
 
+    void otherDefinition(TSNode node, TSNode outer, const Scope& parent, int depth)
+    {
+        const auto type = typeOf(node);
+        QString kind;
+        if (type == "function_declaration" || type == "generator_function_declaration" || type == "function_item" ||
+            type == "method_definition" || type == "method_declaration" || type == "constructor_declaration")
+        {
+            kind = ts_node_is_null(field(node, "body")) ? "prototype" : "function";
+        } else if (type == "function_signature" || type == "function_signature_item" || type == "method_signature") {
+            kind = "prototype";
+        } else if (type == "class_declaration" || type == "abstract_class_declaration" || type == "record_declaration")
+        {
+            kind = "class";
+        } else if (type == "interface_declaration") {
+            kind = "interface";
+        } else if (type == "impl_item") {
+            kind = "impl";
+        } else if (type == "mod_item") {
+            kind = "module";
+        } else if (type == "trait_item") {
+            kind = "trait";
+        } else if (type == "enum_declaration" || type == "enum_item") {
+            kind = "enum";
+        } else if (type == "struct_item") {
+            kind = "struct";
+        } else if (type == "type_spec" || type == "type_alias_declaration" || type == "type_item") {
+            kind = "type";
+        } else if (type == "variable_declarator") {
+            const auto value = field(node, "value");
+            if ((typeOf(value) == "arrow_function" || typeOf(value) == "function_expression") &&
+                typeOf(field(node, "name")) == "identifier")
+            {
+                const auto body = field(value, "body");
+                if (ts_node_is_null(body)) {
+                    incomplete = true;
+                    return;
+                }
+                Text signature;
+                if (!visit) {
+                    render(signature, node, ts_node_start_byte(body), maxSignature);
+                }
+                auto scope = add(parent, "function", field(node, "name"), node, signature);
+                if (scope) {
+                    if (visit && !(*visit)(scope->qualified, node, value, body, false)) {
+                        full = true;
+                        return;
+                    }
+                    walk(body, *scope, depth + 1);
+                }
+            }
+            return;
+        }
+        if (!kind.isEmpty()) {
+            definition(node, outer, parent, depth, kind);
+            return;
+        }
+        if (type != "program" && type != "source_file" && type != "class_body" && type != "interface_body" &&
+            type != "declaration_list" && type != "block" && type != "statement_block" && type != "constructor_body" &&
+            type != "type_declaration" && type != "export_statement" && type != "lexical_declaration" &&
+            type != "variable_declaration" && type != "statement_list" && !type.ends_with("_statement"))
+        {
+            return;
+        }
+        children(node, [&](TSNode child, std::string_view) {
+            if (ts_node_is_named(child) && !ts_node_is_extra(child)) {
+                walk(child, parent, depth + 1, type == "export_statement" ? node : TSNode {});
+            }
+            return !full && !stop.requested();
+        });
+    }
+
     void walk(TSNode node, const Scope& parent, int depth, TSNode wrapper = TSNode {})
     {
         if (depth >= MAX_DEPTH) {
@@ -331,6 +424,10 @@ private:
         }
         const auto type = typeOf(node);
         const TSNode outer = ts_node_is_null(wrapper) ? node : wrapper;
+        if (!python && !native) {
+            otherDefinition(node, outer, parent, depth);
+            return;
+        }
         if (type == "function_definition") {
             definition(node, outer, parent, depth, QStringLiteral("function"));
             return;
@@ -355,7 +452,14 @@ private:
             }
         } else {
             if (type == "declaration" || type == "field_declaration" || type == "type_definition") {
-                declaration(node, outer, parent, depth);
+                if (!visit) {
+                    declaration(node, outer, parent, depth);
+                } else {
+                    const TSNode inner = field(node, "type");
+                    if (!ts_node_is_null(field(inner, "body"))) {
+                        walk(inner, parent, depth + 1);
+                    }
+                }
                 return;
             }
             if (type == "namespace_definition" || type == "class_specifier" || type == "struct_specifier" ||
@@ -387,6 +491,17 @@ private:
 };
 
 } // namespace
+
+bool visitFunctions(
+    TSNode root,
+    QByteArrayView source,
+    const QJsonObject& arguments,
+    const SearchStop& stop,
+    const FunctionVisitor& visit)
+{
+    const auto result = Outline(source, arguments, stop, &visit).extract(root);
+    return !result.value("incomplete").toBool();
+}
 
 QJsonObject fileSkeleton(TSNode root, QByteArrayView source, const QJsonObject& arguments, const SearchStop& stop)
 {

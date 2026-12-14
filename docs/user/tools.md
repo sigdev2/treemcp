@@ -11,7 +11,8 @@ workspace mode's requirements and the active batch limit.
 | See which languages and extensions I can search | [languages](../../schemas/languages.json)                 | None                                                                                                |
 | Check a query before searching                  | [query_validate](../../schemas/query_validate.json)       | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset.                          |
 | Learn the node types in a snippet or file       | [syntax_tree](../../schemas/syntax_tree.json)             | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
-| Inspect declarations and signatures in a file  | [file_skeleton](../../schemas/file_skeleton.json)         | `language` (`python` or `cpp`) and one `path`. [Example and limits](#outline-a-file) |
+| Inspect declarations and signatures in a file  | [file_skeleton](../../schemas/file_skeleton.json)         | `language` and one `path`. [Example and limits](#outline-a-file) |
+| Find callers or callees | [call_graph](../../schemas/call_graph.json) | `language`, `path`, `qualifiedName`, optional `startByte` and `paths`. [Rules and limits](#trace-callers-and-callees) |
 | Find one syntax pattern                         | [structural_search](../../schemas/structural_search.json) | `language`, `query`, and one of `source`, `path` or `paths`                                         |
 | Find several patterns in the same files         | [batch_search](../../schemas/batch_search.json)           | `paths` and a list of queries, each with its own `id`, `language` and `query`                       |
 | Check whether MCP serves the editor's project   | [check_workspace](../../schemas/check_workspace.json)     | Absolute `projectRoot` in the server's filesystem. Available over MCP.                             |
@@ -21,7 +22,7 @@ workspace mode's requirements and the active batch limit.
 
 Before the first MCP file call, send the editor's absolute `projectRoot` to
 `check_workspace`. When it returns `{"matches":true,"workspaceId":"…"}`, add
-`workspaceId` to the top-level arguments of `file_skeleton`, `syntax_tree` with `path`,
+`workspaceId` to the top-level arguments of `file_skeleton`, `call_graph`, `syntax_tree` with `path`,
 `structural_search` with `path` or `paths`, and `batch_search`. A batch uses one
 ID for the entire request. The ID is required in `multi-project` mode and
 optional in the default `project` mode. Inline `source` calls, `languages` and
@@ -195,8 +196,8 @@ treemcp --workspace-root "$PWD/tests/fixtures/opencode" call file_skeleton --arg
 
 Over MCP use the same arguments with the confirmed `workspaceId`. The grammar
 is explicit even for headers. The tool accepts one relative file path and uses
-the normal workspace exclusions. Discover supported grammars in its
-`tools/list` input schema. Inline source and path lists are unsupported.
+the normal workspace exclusions. Check the `file_skeleton` and `call_graph` flags for each grammar in
+`languages`, or inspect each tool's `tools/list` input schema. Inline source and path lists are unsupported.
 
 The example returns two `entries` in source order. The first represents
 `class Worker:` with `parent: null`. The second has `name: "refresh"`,
@@ -213,6 +214,11 @@ declarator ranges so each start is distinct.
 | --- | --- |
 | Python | `class` and `function`, including methods, async functions, decorated and nested definitions. Dots separate lexical scopes. Assignments and imports are omitted. |
 | C++ | `namespace`, `class`, `struct`, `union`, `enum`, `alias`, `field`, `variable`, `prototype` and `function`. Prototypes and definitions include methods. Keep explicit qualification and template arguments, e.g. `lib::Box<T>::get`. An out-of-line definition's parent is its lexical container. Unnamed scopes use `(anonymous)`. Local declarations inside functions and individual enumerators are omitted. |
+| C | Functions, prototypes, variables, typedefs, structs, unions, enums and fields. Choose `c` or `cpp` explicitly for a shared header. |
+| Rust | Modules, types, structs, enums, traits, implementations and functions. Qualification uses `::` and the implemented type. |
+| JavaScript, TypeScript, TSX | Classes, functions, methods and variable-bound arrows and function expressions. TypeScript and TSX also include interfaces, aliases and signatures. |
+| Go | Type declarations, functions and methods. Receiver names qualify methods, e.g. `Box.Run`. |
+| Java | Classes, interfaces, records, enums, constructors and methods. Class names qualify methods, e.g. `Main.run`. |
 
 Signatures compact whitespace between tokens and omit comments, docstrings,
 function bodies and member initializers. Lambdas in defaults appear as `...`.
@@ -229,6 +235,90 @@ It does not evaluate macros, resolve types or decide visibility.
 The bundled C++ grammar can report recovery on a valid braced default such
 as `Config options = {}`. The signature retains the braces and following
 parameters. Treat the flag as a parser diagnostic.
+
+## Trace callers and callees
+
+Choose a `function` entry from `file_skeleton`. Copy its `qualifiedName` and
+`range.startByte` into `qualifiedName` and `startByte`, keeping the same
+`language` and `path`. For a unique name you can omit `startByte` and go
+straight to the graph. For example, from the checkout run
+
+```sh
+treemcp --workspace-root "$PWD/tests/fixtures/opencode" call call_graph --args '{"language":"python","path":"src/worker.py","qualifiedName":"Worker.refresh","direction":"callers","paths":["src"]}'
+```
+
+Over MCP add the confirmed `workspaceId`. A mismatched offset or name,
+a prototype without a definition at that location, or a duplicate name
+without a location produces a tool error. Refresh the skeleton after edits.
+The offset and name cannot detect a replacement that preserves both.
+
+The root file is always read first under the single-file rules. By default
+it is the entire scope. Add `paths` for cross-file lookup in either direction.
+The same grammar applies to every file. The normal extension, directory,
+ignore, `include` and `exclude` filters apply to this additional scope. Paths
+may overlap. Imports only select among definitions in the scanned files.
+
+### Read a graph
+
+- `direction` defaults to `callees`. Use `callers` to follow incoming edges.
+  `nodes[0]` is the root. Each node has a path, qualified name and declaration
+  range. The zero-based `caller` and `callee` indices in `edges` always point
+  in the direction of the call. `spelling` names the expression being called.
+  The edge's `range` spans the call including arguments in the caller's file.
+- Each level visits the root file first, then other files in depth-first
+  order with case-sensitive UTF-16 filename sorting. Sites within a file
+  follow syntax tree order, outer call first. Each definition expands once.
+  Repeated calls, recursion and edges back to an earlier level remain visible.
+- `ambiguous` lists sites with multiple matching definitions and up to eight
+  candidate locations. `unresolved` reports `shadowed` names, `indirect`
+  expressions, `dynamic` dispatch or `notFound`. Complex targets such as
+  immediately invoked lambdas use `(expression)` to omit their bodies.
+  Both lists include the caller location. Incoming searches show ambiguous
+  sites containing a current target and unresolved sites with a matching
+  final name. These are leads for inspection. Neither list expands the graph.
+- Check `scope.files`, `filesRead`, `treeBuilds`, `diagnostics` and the flags.
+  `incomplete` means a scan, parse or extraction could not finish reliably,
+  including syntax recovery (`hasSyntaxErrors`). `truncated` means a limit
+  clipped the scan or output. `filesTruncated` and `candidatesTruncated`
+  identify clipped lists. An empty incoming result means no supported
+  caller was found within the examined scope. Indirect calls, aliases and
+  code outside that scope can still invoke the target.
+
+### Resolution rules
+
+TreeMCP follows direct calls inside named function bodies when the syntax
+identifies a single candidate. Parameters and recognized assignments or
+local declarations conservatively shadow a name throughout their function.
+It does not infer types, evaluate build configuration or imports, choose
+overloads by argument types, or model control flow. Top-level execution,
+default arguments and anonymous callback bodies are outside the graph.
+
+| Grammar | Supported lookup and boundaries |
+| --- | --- |
+| Python | Nested functions, file-level definitions, explicit class qualification, `import` and `from ? import` with aliases. Absolute module names start at the workspace root. Relative imports start at the file's directory. Instance calls such as `self.run()` are dynamic. |
+| C | Direct identifiers across selected files. File-local static definitions take priority in their own file. Function pointers are indirect or shadowed. |
+| C++ | As for C, plus lexical class and namespace prefixes and explicit `::` qualification. Receiver calls and definitions marked `virtual` are dynamic. No preprocessing, header inclusion, inherited lookup or template instantiation. A virtual declaration elsewhere may be invisible. |
+| Rust | Nested functions, lexical modules, qualified functions in the same file and `modname::function` in a sibling `modname.rs`. `crate::` starts at the current file's top level. No crate loading, traits, `use` expansion or receiver dispatch. |
+| JavaScript, TypeScript, TSX | Lexical functions, variable-bound arrows and function expressions, qualified static methods and named imports from relative modules with explicit exports. Each grammar searches its own extensions. No package resolution or re-export traversal. |
+| Go | Direct functions in the same directory and package. Receiver methods can be roots. Selector calls stay dynamic. |
+| Java | Lexical classes and explicit class qualification within one package. Follow static, private and final methods. Instance dispatch and external imports are outside the supported rules. |
+
+### Graph limits
+
+| Argument | Default | Range |
+| --- | ---: | ---: |
+| `depth` in hops | 1 | 1?8 |
+| `maxFiles` including the root | 256 | 1?2,048 |
+| `maxNodes` including the root | 128 | 1?512 |
+| `maxEdges` across resolved, ambiguous and unresolved sites | 256 | 1?1,024 |
+| `deadlineMs` | 30,000 | 1?300,000 |
+
+Reaching the requested depth completes the requested traversal. The graph
+entry budget is 240 KiB. The file list has a separate 32 KiB path budget,
+diagnostics have 16 KiB and 16 entries, and the full reply has 1 MiB.
+The [request-local index](../development/architecture.md#call-graphs)
+also has fixed limits. An expired request returns a deadline error.
+One MCP session admits one graph at a time.
 
 ## Batch search
 

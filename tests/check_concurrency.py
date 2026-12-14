@@ -29,11 +29,20 @@ def check_deadlines(executable, root):
         capture = content["matches"][0]["captures"][0]
         assert capture["text"] == "\u03c0" and capture["range"]["startByte"] == 65535
         for name, arguments in [("structural_search", search(path="big.py")["arguments"]),
+                                ("call_graph", {"language": "python", "path": "big.py", "qualifiedName": "root"}),
                                 ("file_skeleton", {"language": "python", "path": "big.py"}),
                                 ("syntax_tree", {"language": "python", "path": "big.py"})]:
             result = request("tools/call", {"name": name, "arguments": {**arguments, "deadlineMs": 5}})
             assert result["isError"] and "deadline" in result["content"][0]["text"]
 
+        graph = send("tools/call", {"name": "call_graph", "arguments": {
+            "language": "python", "path": "root.py", "paths": ["."], "direction": "callers", "qualifiedName": "root"}})
+        assert request("ping", {}) == {}
+        duplicate = send("tools/call", {"name": "call_graph", "arguments": {
+            "language": "python", "path": "root.py", "qualifiedName": "root"}})
+        rejected, _ = receive()
+        assert rejected["id"] == duplicate and rejected["error"]["code"] == -32001, rejected
+        cancel(send, graph)
         skeleton = send("tools/call", {"name": "file_skeleton", "arguments": {"language": "python", "path": "big.py"}})
         assert request("ping", {}) == {}
         cancel(send, skeleton)
@@ -383,6 +392,7 @@ def check_project_registry(executable, root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         workspace = Path(temp) / "workspace"
+        write(workspace, "root.py", "def root(): pass\n")
         write(workspace, "big.py", b"a=b\n" * 450000)
         program = str(Path(sys.argv[1]).resolve())
         check_deadlines(program, workspace)

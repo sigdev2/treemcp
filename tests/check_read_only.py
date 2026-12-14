@@ -54,7 +54,7 @@ def exercise(program, prefix=()):
         outside = cwd / "project-probe-existing"
         outside.mkdir()
         source = root / "acceptance_fixture.py"
-        contents = b"expected = 1\n"
+        contents = b"def expected(): pass\n"
         source.write_bytes(contents)
         with read_only(cwd, root, source):
             for probe, mode in ((cwd / "probe", "xb"), (root / "probe", "xb"), (source, "ab")):
@@ -83,7 +83,10 @@ def exercise(program, prefix=()):
                     "language": "python", "path": source.name, "workspaceId": "foreign-session"}})
                 check_invalid_workspace(rejected)
                 outline = call("file_skeleton", language="python", path=source.name, **selection)
-                assert outline["entries"] == [] and not outline["incomplete"]
+                assert outline["entries"][0]["name"] == "expected" and not outline["incomplete"]
+                graph = call("call_graph", language="python", path=source.name, qualifiedName="expected",
+                             paths=["."], direction="callers", **selection)
+                assert graph["scope"]["filesRead"] == 1 and graph["edges"] == [] and not graph["incomplete"]
                 tree = call("syntax_tree", language="python", path=source.name, **selection)
                 assert tree["nodes"][0]["type"] == "module" and not tree["hasSyntaxErrors"]
                 for _ in range(2):

@@ -147,6 +147,7 @@ void checkTools(QProcess& server, const QString& schemaPath)
                               "query_validate",
                               "syntax_tree",
                               "file_skeleton",
+                              "call_graph",
                               "structural_search",
                               "batch_search",
                               "check_workspace",
@@ -192,7 +193,8 @@ void checkTools(QProcess& server, const QString& schemaPath)
     const auto checkLanguage = [](const QJsonObject& entry, const QString& id, const QJsonArray& expected) {
         const auto extensions = entry.value("extensions").toArray();
         require(
-            entry.size() == 2 && entry.value("id") == id &&
+            entry.size() == 4 && entry.value("file_skeleton") == true && entry.value("call_graph") == true &&
+                entry.value("id") == id &&
                 std::is_permutation(extensions.begin(), extensions.end(), expected.begin(), expected.end()),
             "Unexpected grammar ID or file extensions");
     };

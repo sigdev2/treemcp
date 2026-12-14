@@ -72,6 +72,7 @@ struct ScanOptions {
     int maxFiles = 10000;
     std::function<bool()> stop;
     const PreparedGlobs* globs = nullptr;
+    bool ordered = false;
 };
 
 struct SelectedFile {

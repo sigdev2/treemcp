@@ -40,7 +40,7 @@ def linux_trace(directory, sizes):
                 # Exact-name lookup reads the workspace directory's casefold flag.
                 assert re.match(r"ioctl\(\d+<[^>]+/workspace>, FS_IOC_GETFLAGS, ", line), line
             elif call == "read":
-                if re.match(r"read\(\d+<[^>]+/acceptance_fixture\.py>", line) and line.endswith(" = 13"):
+                if re.match(r"read\(\d+<[^>]+/acceptance_fixture\.py>", line) and line.endswith(" = 21"):
                     reads += 1
             elif call == "write":
                 if re.match(r"write\(\d+<anon_inode:\[eventfd\]>", line):
@@ -49,7 +49,7 @@ def linux_trace(directory, sizes):
                 writes.append(int(line.rsplit(" = ", 1)[1]))
             else:
                 raise AssertionError(line)
-    assert images == 1 and reads == 6 and writes == sizes, (images, reads, writes, sizes)
+    assert images == 1 and reads == 7 and writes == sizes, (images, reads, writes, sizes)
 
 
 def windows_trace(path, sizes):
@@ -85,7 +85,7 @@ def windows_trace(path, sizes):
             fixture_handles.discard(re.search(r"Handle=(\w+)", line)[1])
         elif call == "NtReadFile":
             handle = re.search(r"FileHandle=(\w+)", line)[1]
-            if handle in fixture_handles and "[0/0xd]" in line and line.endswith(" => 0"):
+            if handle in fixture_handles and "[0/0x15]" in line and line.endswith(" => 0"):
                 reads += 1
         elif call == "NtWriteFile":
             output_handles.add(re.search(r"FileHandle=(\w+)", line)[1])
@@ -103,7 +103,7 @@ def windows_trace(path, sizes):
         elif call.startswith("Nt") and call.endswith("File"):
             assert call.startswith("NtQuery"), line
     # Match every native write on one handle to the frames received through the stdout pipe.
-    assert reads == 6 and len(output_handles) == 1 and writes == sizes, (reads, writes, sizes)
+    assert reads == 7 and len(output_handles) == 1 and writes == sizes, (reads, writes, sizes)
 
 
 def main():
@@ -128,7 +128,7 @@ def main():
         windows_trace(path, sizes)
     else:
         linux_trace(directory, sizes)
-    print(f"{os.name}: one server, six fixture reads, {len(sizes)} protocol writes, "
+    print(f"{os.name}: one server, seven fixture reads, {len(sizes)} protocol writes, "
           "zero filesystem mutations, child processes or network activity in trace")
 
 
