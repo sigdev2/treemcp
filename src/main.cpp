@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
@@ -20,15 +21,62 @@
 #include <chrono>
 #include <cstdio>
 #include <system_error>
+#include <utility>
 
 #ifdef Q_OS_WIN
 #include <fcntl.h>
 #include <io.h>
+#include <QScopeGuard>
+#include <qt_windows.h>
+#include <shellapi.h>
 #else
 #include <csignal>
+#include <QStringDecoder>
 #endif
 
 namespace {
+
+// Qt 6.4 interprets a leading U+FEFF in a separate argument as a byte order
+// mark. Directory names must match the filesystem spelling, as in --option=NAME.
+QString restoreDirectoryNames(QStringList& args, const QStringList& options, [[maybe_unused]] char** argv)
+{
+#ifdef Q_OS_WIN
+    const QStringView command(GetCommandLineW());
+    if (!command.contains(QChar::ByteOrderMark) && !command.contains(QChar::ByteOrderSwapped)) {
+        return {};
+    }
+    int count = 0;
+    auto** wide = CommandLineToArgvW(GetCommandLineW(), &count);
+    const auto cleanup = qScopeGuard([wide] { LocalFree(wide); });
+    if (wide == nullptr || count != args.size()) {
+        return QStringLiteral("Cannot read directory names from the command line.");
+    }
+#endif
+    for (qsizetype i = 1; i < args.size(); ++i) {
+        const bool separate = i > 1 && options.contains(args.at(i - 1));
+#ifdef Q_OS_WIN
+        if (separate) {
+            args[i] = QStringView(wide[i]).toString();
+        }
+#else
+        const auto& arg = args.at(i);
+        if (!separate && !(arg.startsWith("--") && arg.contains('=') && options.contains(arg.section('=', 0, 0)))) {
+            continue;
+        }
+        QStringDecoder decoder(
+            QStringDecoder::Utf8,
+            QStringDecoder::Flag::ConvertInitialBom | QStringDecoder::Flag::Stateless);
+        args[i] = decoder.decode(QByteArrayView(argv[i]));
+        if (decoder.hasError()) {
+            // NUL cannot occur in argv and fails validComponent. Let the parser
+            // associate the value with its option, even when a name looks like a flag.
+            args[i].append(QChar::Null);
+            return QStringLiteral("Expected UTF-8 command-line arguments.");
+        }
+#endif
+    }
+    return {};
+}
 
 int runCall(
     const QString& tool,
@@ -167,13 +215,32 @@ int main(int argc, char* argv[])
     arguments.addOption(toolArgsOption);
     const QStringList defaultIgnored { "docs",         "cmake",      "build", "target",   "venv",
                                        "node_modules", "CMakeFiles", "dist",  "coverage", "__pycache__" };
-    QCommandLineOption ignoreDirOption(
+    const QCommandLineOption ignoreDirOption(
         QStringLiteral("ignore-dir"),
-        QStringLiteral("Skip this exact directory name in recursive searches. Repeatable. Replaces the defaults (%1).")
-            .arg(defaultIgnored.join(QStringLiteral(", "))),
-        QStringLiteral("name"));
-    ignoreDirOption.setDefaultValues(defaultIgnored);
-    arguments.addOption(ignoreDirOption);
+        QStringLiteral("Replace the default directory exclusions with these names. Repeatable. Matches exact, "
+                       "case-sensitive directory names at any depth in scoped searches and multi-project selection."),
+        QStringLiteral("NAME"));
+    const QCommandLineOption addIgnoreDirOption(
+        QStringLiteral("add-ignore-dir"),
+        QStringLiteral("Add a directory name after choosing the default, empty, or replacement set. Repeatable."),
+        QStringLiteral("NAME"));
+    const QCommandLineOption removeIgnoreDirOption(
+        QStringLiteral("remove-ignore-dir"),
+        QStringLiteral("Remove a directory name after all additions, regardless of argument order. Repeatable."),
+        QStringLiteral("NAME"));
+    const QCommandLineOption noDefaultIgnoreOption(
+        QStringLiteral("no-default-ignore"),
+        QStringLiteral(
+            "Start with an empty directory exclusion set unless --ignore-dir is supplied. Default names: %1. "
+            "Other workspace filters still apply.")
+            .arg(defaultIgnored.join(QStringLiteral(", "))));
+    const auto directoryOptions = { &ignoreDirOption, &addIgnoreDirOption, &removeIgnoreDirOption };
+    QStringList directoryFlags;
+    for (const auto* option : directoryOptions) {
+        arguments.addOption(*option);
+        directoryFlags.append("--" + option->names().constFirst());
+    }
+    arguments.addOption(noDefaultIgnoreOption);
     const int defaultWorkers = std::clamp(QThread::idealThreadCount(), 1, 8);
     const QCommandLineOption workersOption(
         QStringList { QStringLiteral("workers"), QStringLiteral("batch-workers") },
@@ -191,7 +258,9 @@ int main(int argc, char* argv[])
     arguments.addOption(batchQueriesOption);
 
     QTextStream diagnostics(stderr);
-    if (!arguments.parse(application.arguments())) {
+    auto commandLine = application.arguments();
+    const auto directoryError = restoreDirectoryNames(commandLine, directoryFlags, argv);
+    if (!arguments.parse(commandLine)) {
         diagnostics << arguments.errorText() << '\n';
         return 2;
     }
@@ -202,6 +271,17 @@ int main(int argc, char* argv[])
     if (arguments.isSet(versionOption)) {
         diagnostics << "treemcp " << treemcp::VERSION << '\n';
         return 0;
+    }
+    for (const auto* option : directoryOptions) {
+        const auto names = arguments.values(*option);
+        if (!std::all_of(names.cbegin(), names.cend(), treemcp::validComponent)) {
+            diagnostics << "Expected a single directory name for --" << option->names().constFirst() << ".\n";
+            return 2;
+        }
+    }
+    if (!directoryError.isEmpty()) {
+        diagnostics << directoryError << '\n';
+        return 2;
     }
     const auto positional = arguments.positionalArguments();
     const bool call = !positional.isEmpty() && positional.first() == "call";
@@ -253,14 +333,21 @@ int main(int argc, char* argv[])
         diagnostics << "Expected --max-batch-queries between 1 and " << treemcp::Tools::MAX_BATCH_QUERIES << ".\n";
         return 2;
     }
-    const QStringList ignoredDirectories = arguments.values(ignoreDirOption);
-    if (!std::all_of(ignoredDirectories.begin(), ignoredDirectories.end(), treemcp::validComponent)) {
-        diagnostics << "Expected a single directory name for --ignore-dir.\n";
-        return 2;
-    }
     if (!arguments.isSet(selfCheckOption)) {
-        const treemcp::Workspace workspace { arguments.value(workspaceOption),
-                                             { ignoredDirectories.begin(), ignoredDirectories.end() } };
+        QStringList baseNames;
+        if (arguments.isSet(ignoreDirOption)) {
+            baseNames = arguments.values(ignoreDirOption);
+        } else if (!arguments.isSet(noDefaultIgnoreOption)) {
+            baseNames = defaultIgnored;
+        }
+        QSet<QString> ignoredDirectories(baseNames.cbegin(), baseNames.cend());
+        for (const auto& name : arguments.values(addIgnoreDirOption)) {
+            ignoredDirectories.insert(name);
+        }
+        for (const auto& name : arguments.values(removeIgnoreDirOption)) {
+            ignoredDirectories.remove(name);
+        }
+        const treemcp::Workspace workspace { arguments.value(workspaceOption), std::move(ignoredDirectories) };
         if (workspace.root->kind() != treemcp::NodeKind::Directory) {
             diagnostics << "Cannot open workspace root directory.\n";
             return 2;

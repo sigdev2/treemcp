@@ -94,10 +94,47 @@ On Linux, reading workspace files requires the system procfs at `/proc/self/fd`.
 | `path`   | One regular file, using your explicit grammar regardless of extension. A rejected read is a tool error.                                                                                                                                                                         |
 | `paths`  | Files or directories, recursively. Overlapping paths count once. Extensions come from `languages` and are case-sensitive. `cpp` selects `.C`, `c` selects `.c`, and both select `.h`. Use `javascript` for `.jsx`, `typescript` for `.ts`, `.cts`, `.mts`, or `tsx` for `.tsx`. |
 
-**Directories.** Scoped searches skip `docs`, `cmake`, `build`, `target`, `venv`, `node_modules`, `CMakeFiles`,
-`dist`, `coverage` and `__pycache__` anywhere in the tree, even when selected
-explicitly. At startup, repeat `--ignore-dir NAME` to replace the default
-list. A single-file `path` can still open a file inside these directories.
+### Directory exclusions
+
+Scoped searches skip `docs`, `cmake`, `build`, `target`, `venv`, `node_modules`,
+`CMakeFiles`, `dist`, `coverage` and `__pycache__` by default. Directory names
+match exactly and case-sensitively on every platform, at any depth. The
+exclusions apply even when `paths` names an excluded directory or a file
+inside it. A single-file `path` can open a file inside an excluded directory
+when the other workspace rules allow it.
+
+| Startup option | Effect |
+| --- | --- |
+| `--ignore-dir NAME` | Replace the entire default set with the supplied names. Repeatable. |
+| `--add-ignore-dir NAME` | Add a name to the set. Repeatable. |
+| `--remove-ignore-dir NAME` | Remove a name from the set if present. Repeatable. |
+| `--no-default-ignore` | Start with an empty set unless `--ignore-dir` supplies a replacement. |
+
+Pass one directory name per option. Commas are literal characters, and names
+follow the workspace component rules above. On POSIX, encode names in UTF-8.
+TreeMCP validates every name, even one that a later removal would cancel.
+An invalid name prints a diagnostic to stderr and exits with code 2.
+
+TreeMCP starts with the default or empty set, applies any replacement, then
+applies additions and finally removals. Argument order and duplicate names
+have no effect on the result. Removing an absent name does nothing.
+
+For example, start the stdio server with either command below.
+
+```sh
+# Allow docs and cmake while keeping the other defaults
+treemcp --remove-ignore-dir docs --remove-ignore-dir cmake
+# Allow docs and skip vendor in addition to the remaining defaults
+treemcp --remove-ignore-dir docs --add-ignore-dir vendor
+```
+
+The set is configured once per process and applies to stdio and CLI `call`.
+A `multi-project` server uses one set for every selected project and checks
+the same names in project paths under the shared root. All other filters and
+workspace boundary checks still apply when the set is empty or a name is
+removed. Ignore-file negation applies only to ignore-file rules.
+
+### Globs and ignore files
 
 **Filters.** With `paths`, `include` selects files and `exclude` skips files
 or directories. Globs are case-sensitive. A bare name matches anywhere, a

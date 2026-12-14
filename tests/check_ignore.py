@@ -13,18 +13,41 @@ from check_workspace import captures, session, write
 QUERY = {"id": "names", "language": "python", "query": "(identifier) @name"}
 
 
-def check_scope(call, selectors, expected, diagnostic=None):
-    single = call(paths=selectors)
-    batch = call("batch_search", paths=selectors, queries=[QUERY])
+def check_scope(call, selectors, expected, diagnostic=None, **filters):
+    single = call(paths=selectors, **filters)
+    batch = call("batch_search", paths=selectors, queries=[QUERY], **filters)
     for response in (single, batch):
         assert response["incomplete"] == bool(diagnostic), response
         assert [item["path"] for item in response["diagnostics"]] == ([diagnostic] if diagnostic else []), response
-    for result in (single, batch["items"][0]):
+    for result in (single, batch, batch["items"][0]):
         assert not result["truncated"], result
+    for result in (single, batch["items"][0]):
         actual = captures(result)
         wanted = sorted((path, "found") for path in expected)
         assert actual == wanted, (actual, wanted, selectors)
     assert batch["stats"]["filesVisited"] == len(expected), batch
+
+
+def check_directory_exclusions(executable, root):
+    query_paths = ["."]
+    path = "docs/a.py"
+    write(root, path, "found\n")
+    git_ignore = write(root, ".gitignore", "docs/\n")
+    local_ignore = write(root, ".ignore", "!docs/\n")
+    with session(executable, root) as call:
+        check_scope(call, query_paths, [])
+        assert captures(call(path=path)) == [(path, "found")]
+    with session(executable, root, "--remove-ignore-dir", "docs") as call:
+        check_scope(call, query_paths, [path])
+        check_scope(call, query_paths, [], exclude=["docs/"])
+        check_scope(call, query_paths, [], include=["src/**"])
+        local_ignore.unlink()
+        check_scope(call, query_paths, [])
+        assert call(path=path).get("isError")
+        git_ignore.unlink()
+        write(root, ".ignore", "docs/\n")
+        check_scope(call, query_paths, [])
+        assert call(path=path).get("isError")
 
 
 def verify_git(root, fixture, paths):
@@ -95,3 +118,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         check_reference(args.executable.resolve(), Path(temp) / "reference", args.git)
         check_limits(args.executable.resolve(), Path(temp) / "limits")
+        check_directory_exclusions(args.executable.resolve(), Path(temp) / "directory-exclusions")

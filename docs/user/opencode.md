@@ -39,9 +39,13 @@ command uses the interpreter's filesystem, so use paths appropriate to its host.
 | Server | `command` |
 | --- | --- |
 | One project using OpenCode's project directory | `["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "."]` |
+| One project that searches `docs` and skips `vendor` | `["{env:TREEMCP_EXECUTABLE}", "--workspace-root", ".", "--remove-ignore-dir", "docs", "--add-ignore-dir", "vendor"]` |
 | Projects under one shared directory | `["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "G:/projects", "--workspace-mode", "multi-project"]` |
 
-Keep `cwd` set to `"."` and `codemode` set to `false` in either entry. The
+Keep `cwd` set to `"."` and `codemode` set to `false` in these entries. The
 shared server can select a directory such as `G:/projects/team/treemcp`.
 The skill checks the root that owns the task when the editor has several
 projects open.
+
+Pass the configured directory exclusion options to each CLI fallback call
+to reproduce the server's settings. [Directory exclusions](tools.md#directory-exclusions)

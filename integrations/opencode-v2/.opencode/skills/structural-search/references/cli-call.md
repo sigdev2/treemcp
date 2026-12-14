@@ -6,7 +6,10 @@ use `treemcp` from PATH if available.
 
 Pass the editor's absolute project root as `--workspace-root`, even if the
 server serves a different project or the shell runs in a subdirectory.
-Copy each configured `--ignore-dir` option.
+Pass each configured `--ignore-dir`, `--add-ignore-dir`, and
+`--remove-ignore-dir` option and the `--no-default-ignore` flag if present.
+Pass these options before `call` so the CLI process uses the same directory
+exclusions as the server.
 Copy an explicit `--workers N` (alias `--batch-workers N`), including for
 `structural_search` with `paths`. For batches, also copy `--max-batch-queries`
 when configured. Matching these settings preserves resource limits. Timing and

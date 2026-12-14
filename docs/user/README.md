@@ -16,6 +16,15 @@ definition and captures just its name. Its byte range starts at 4 and ends
 before 10. To search your own project, replace `"source":"def answer(): pass"`
 with `"paths":["."]` and run the command from the project root.
 
+To include `docs` in a scoped search while keeping the other default exclusions,
+run this from the project root.
+
+```sh
+echo '{"language":"python","query":"(identifier) @name","paths":["docs"]}' | treemcp --remove-ignore-dir docs call structural_search --args -
+```
+
+[Directory exclusions and startup options](tools.md#directory-exclusions)
+
 ### CLI input and output
 
 Use `treemcp [--workspace-root DIR] call TOOL [--args JSON|-]`. The current

@@ -176,7 +176,10 @@ def check_projects(executable, base):
     cwd = b / "modules"
     query = {"language": "python", "query": "(function_definition name: (identifier) @name)"}
     write(a, "src/worker.py", "def alpha(): pass\n")
-    expected = [("modules/local.py", "beta_local"), ("modules/plugin-old/src/worker.py", "neighbor"),
+    write(a, "docs/worker.py", "def alpha_docs(): pass\n")
+    write(a, "build/worker.py", "def excluded(): pass\n")
+    expected = [("modules/docs/worker.py", "beta_docs"), ("modules/local.py", "beta_local"),
+                ("modules/plugin-old/src/worker.py", "neighbor"),
                 ("modules/plugin/src/worker.py", "plugin"), ("src/worker.py", "beta")]
     for path, name in expected:
         write(b, path, f"def {name}(): pass\n")
@@ -191,7 +194,7 @@ def check_projects(executable, base):
     other = base / "projects-old" / "B"
     write(other, "src/worker.py", "def outside(): pass\n")
     junction_or_link(other, shared / "redirect")
-    options = ("--ignore-dir", "generated")
+    options = ("--add-ignore-dir", "generated", "--remove-ignore-dir", "docs")
 
     def search(request, paths, workspace_id=None, **kwargs):
         args = {**query, **kwargs, "paths": paths}
@@ -253,7 +256,14 @@ def check_projects(executable, base):
             check_invalid_workspace(request("tools/call", {"name": "structural_search", "arguments":
                                     dict(query, paths=["."], workspaceId=identifier)}))
 
-    choices = [(["."], expected), (["modules"], expected[:3]), ([".", "modules"], expected)]
+    # A replacement must also lift defaults during project selection and in the selected workspace.
+    replacement = ("--workspace-mode", "multi-project", "--ignore-dir", "generated")
+    with wire_session(executable, shared, *replacement) as (_, _, request):
+        checked_project(request, a / "build")
+        assert request("tools/call", project_params(b / "generated"))["isError"]
+        assert captures(search(request, ["."], checked_project(request, b))) == expected
+
+    choices = [(["."], expected), (["modules"], expected[:-1]), ([".", "modules"], expected)]
     cli_results = {}
     mode = (*options, "--workspace-mode", "multi-project")
     # Exercise the fallback in order, with the shell one level below the editor root.
@@ -304,7 +314,11 @@ def check_projects(executable, base):
             assert checked_project(request, b.as_posix()[0].swapcase() + b.as_posix()[1:]) == b_id
         plugin_id = checked_project(request, plugin)
         assert len({a_id, b_id, plugin_id}) == 3
-        assert captures(search(request, ["."], a_id)) == [("src/worker.py", "alpha")]
+        a_result = search(request, ["."], a_id)
+        assert captures(a_result) == [("docs/worker.py", "alpha_docs"), ("src/worker.py", "alpha")], a_result
+        assert a_result == cli(a, "structural_search", dict(query, paths=["."]))
+        docs_id = checked_project(request, a / "docs")
+        assert captures(search(request, ["."], docs_id)) == [("worker.py", "alpha_docs")]
         assert captures(search(request, ["."], plugin_id)) == [("src/worker.py", "plugin")]
         for paths, wanted in choices:
             result = search(request, paths, b_id)
@@ -325,7 +339,7 @@ def check_projects(executable, base):
         assert request("tools/call", {"name": "structural_search", "arguments": dict(query, paths=["."])})["isError"]
         for path in (shared, other, other / "absent", shared / "missing", shared / "file.py"):
             assert request("tools/call", project_params(path))["structuredContent"] == {"matches": False}, path
-        for path in (shared / "redirect", shared / ".hidden", b / "generated"):
+        for path in (shared / "redirect", shared / ".hidden", a / "build", b / "generated"):
             assert request("tools/call", project_params(path))["isError"], path
         if os.name == "posix" and os.pathconf(shared, "PC_NAME_MAX") == 255:
             too_long = shared / ("\u00e9" * 128)
@@ -631,6 +645,7 @@ def check_filters(call, root, outside):
         import ctypes
         hidden = write(root, "win_hidden.py", "secret\n")
         assert ctypes.windll.kernel32.SetFileAttributesW(str(hidden), 2)
+        assert call(path="win_hidden.py").get("isError")
         with (root / "test.py").open("ab"):
             assert call(path="test.py").get("isError")
             result = call(paths=["."], include=["src/sub/local.py"])
@@ -645,6 +660,7 @@ def check_filters(call, root, outside):
         assert call(path="fifo.py").get("isError")
         print("POSIX: FIFO and Unix socket rejected")
     assert call(path="link/outside.py").get("isError")
+    assert call(path="../outside/outside.py").get("isError")
     for path in ("src/reinclude/bad.py", "blocked/inside.py", ".hidden.py", "src/local.py", "with-nul.py"):
         assert call(path=path).get("isError"), path
     expected = ["src/reinclude/ok.py", "src/skip_keep.py", "src/sub/local.py", "test.py"]
@@ -672,12 +688,13 @@ def check_filters(call, root, outside):
 
 
 def check_search_exclusions(executable, root):
-    defaults = ["docs", "src/cmake", "build", "src/deep/CMakeFiles", "dist", "src/coverage", "src/__pycache__"]
+    defaults = ["docs", "nested/docs", "src/cmake", "build", "src/deep/CMakeFiles", "dist", "src/coverage",
+                "src/__pycache__"]
     custom = ["generated", "src/deep/cache.py"]
     always_visible = ["build_tools/example.py", "src/Docs/example.py", "src/generated_tools/example.py",
                       "cache.py", "src/keep.py", "nested/skip.py"]
     for directory in defaults + custom:
-        write(root, directory + "/example.py", "found")
+        write(root, directory + "/a.py", "found")
     for path in always_visible + [".hidden/example.py", "src/.hidden.py", "src/ignored.py", "src/request.py",
                                   "src/skip.py", "src/artifacts/example.py"]:
         write(root, path, "found")
@@ -697,21 +714,30 @@ def check_search_exclusions(executable, root):
         # Entering this subtree would read the invalid ignore file and mark the search incomplete.
         invalid = write(root, skipped[-1] + "/.gitignore", b"\xff")
         with session(executable, root, *options) as call:
-            expected = sorted(always_visible + [directory + "/example.py" for directory in visible])
-            for paths, wanted in [(["."], expected), ([skipped[0], skipped[-1] + "/example.py"], []),
+            expected = sorted(always_visible + [directory + "/a.py" for directory in visible])
+            for paths, wanted in [(["."], expected), ([skipped[0]], []), ([skipped[0] + "/a.py"], []),
+                                  ([skipped[-1] + "/a.py"], []),
                                   (["src/skip.py", "src/artifacts/example.py"], [])]:
                 scope = {"paths": paths, "exclude": ["request.py"]}
                 single = call(**scope)
                 batch = call("batch_search", queries=[query], **scope)
-                assert not single["incomplete"] and not batch["incomplete"], (single, batch)
+                for response in (single, batch):
+                    assert not response["diagnostics"] and not response["incomplete"] and not response["truncated"], response
                 for result in [single, batch["items"][0]]:
                     assert [path for path, _ in captures(result)] == wanted, result
                 assert batch["stats"]["filesVisited"] == len(wanted), batch
-            path = skipped[0] + "/example.py"
+            path = skipped[0] + "/a.py"
             assert captures(call(path=path)) == [(path, "found")]
             assert call(path="src/skip.py").get("isError")
             assert call(path="src/artifacts/example.py").get("isError")
         invalid.unlink()
+
+    with session(executable, root, "--remove-ignore-dir", "docs") as call:
+        for selector, wanted in (("docs", ["docs/a.py"]), ("docs/a.py", ["docs/a.py"]),
+                                 ("nested/docs", ["nested/docs/a.py"]), ("build", [])):
+            result = call(paths=[selector])
+            assert not result["diagnostics"] and not result["incomplete"] and not result["truncated"], result
+            assert captures(result) == [(path, "found") for path in wanted], result
 
 
 def check_explicit_access(call, root):
@@ -851,6 +877,12 @@ def main():
         root = Path(temp) / "workspace"
         root.mkdir()
         outside = root.parent / "outside"
+        unfiltered = Path(temp) / "without-defaults"
+        marker = write(unfiltered, "docs/a.py", "found\n")
+        with session(executable, unfiltered, "--no-default-ignore") as call:
+            assert captures(call(paths=["."])) == [("docs/a.py", "found")]
+            marker.unlink()
+            check_filters(call, unfiltered, outside)
         with session(executable, root) as call:
             check_inputs(call, root)
             check_freshness(call, root)

@@ -180,9 +180,95 @@ def check(executable, root, workers):
         assert run.returncode == 1 and b"Cannot write tool result to stdout" in run.stderr, run
 
 
+def check_ignore_options(executable, root):
+    defaults = {"docs", "cmake", "build", "target", "venv", "node_modules", "CMakeFiles", "dist", "coverage",
+                "__pycache__"}
+    folders = defaults | {"vendor", "third_party", "generated", "biblioth\u00e8que", "vendor,third_party",
+                          "\ufeffdocs", "\ufffd"}
+    directory_files = {name: {f"{name}/a.py", f"src/{name}/a.py"} for name in folders}
+    always_visible = {"src/a.py", "other/Docs/a.py", "sample.py"}
+    for path in set().union(always_visible, *directory_files.values()):
+        write(root, path, "found\n")
+
+    add, remove, replace, disable = "--add-ignore-dir", "--remove-ignore-dir", "--ignore-dir", "--no-default-ignore"
+    cases = [
+        ([], defaults),
+        ([replace, "vendor"], {"vendor"}),
+        ([replace, "vendor", replace, "third_party"], {"vendor", "third_party"}),
+        ([add, "vendor"], defaults | {"vendor"}),
+        ([add, "vendor", add, "third_party"], defaults | {"vendor", "third_party"}),
+        ([remove, "docs", remove, "cmake"], defaults - {"docs", "cmake"}),
+        ([remove, "unknown"], defaults),
+        ([add, "docs", add, "docs"], defaults),
+        ([remove, "Docs"], defaults),
+        ([remove, "docs", remove, "docs"], defaults - {"docs"}),
+        ([add, "vendor", remove, "vendor"], defaults),
+        ([remove, "vendor", add, "vendor"], defaults),
+        ([replace, "vendor", add, "generated", remove, "vendor"], {"generated"}),
+        ([remove, "vendor", add, "generated", replace, "vendor"], {"generated"}),
+        ([replace, "docs", remove, "docs"], set()),
+        ([disable], set()),
+        ([disable, disable], set()),
+        ([disable, add, "vendor"], {"vendor"}),
+        ([disable, replace, "vendor"], {"vendor"}),
+        ([replace, "vendor", disable], {"vendor"}),
+        ([disable, remove, "docs"], set()),
+        ([remove, "\ufeffdocs"], defaults),
+        ([replace, "\ufeffdocs"], {"\ufeffdocs"}),
+        ([replace + "=\ufeffdocs"], {"\ufeffdocs"}),
+        ([add, "\ufeffdocs", add, "\ufffd"], defaults | {"\ufeffdocs", "\ufffd"}),
+        ([remove, "vendor", add, "vendor", replace, "vendor", disable], set()),
+        ([add, "sample.py", add, "biblioth\u00e8que", add, "vendor,third_party"],
+         defaults | {"biblioth\u00e8que", "vendor,third_party"}),
+    ]
+    query = {"language": "python", "query": "(identifier) @name"}
+    command = [executable, "--workspace-root", root]
+
+    def invoke(options, tool, args):
+        run = subprocess.run([*command, *options, "call", tool, "--args", json.dumps(args)],
+                             capture_output=True, timeout=10)
+        assert run.returncode == 0 and not run.stderr, run
+        return json.loads(run.stdout)
+
+    def check_matches(result, expected, options):
+        assert not result["truncated"] and not result["incomplete"], (options, result)
+        assert captures(result) == expected, (options, captures(result), expected)
+
+    batch_cases = [[], [add, "vendor"], [remove, "docs", remove, "cmake"],
+                   [replace, "vendor", add, "generated", remove, "vendor"], [disable]]
+    for options, excluded in cases:
+        expected = sorted((path, "found") for path in set().union(
+            always_visible, *(directory_files[name] for name in folders - excluded)))
+        result = invoke(options, "structural_search", dict(query, paths=["."]))
+        assert not result["diagnostics"], (options, result)
+        check_matches(result, expected, options)
+        if options in batch_cases:
+            batch = invoke(options, "batch_search", {"paths": ["."], "queries": [dict(query, id="names")]})
+            assert not batch["diagnostics"] and not batch["incomplete"] and not batch["truncated"], (options, batch)
+            assert batch["stats"]["filesVisited"] == len(expected), (options, batch)
+            item, = batch["items"]
+            check_matches(item, expected, options)
+
+    invalid = ["", ".", "..", "a/b", r"a\b", str(root.resolve()), "*", "a\x1fb", "NUL"]
+    for option in (replace, add, remove):
+        for value in invalid:
+            run = subprocess.run([*command, option, value], input=b"", capture_output=True, timeout=5)
+            assert run.returncode == 2 and not run.stdout and option.encode() in run.stderr, run
+        if os.name == "posix":
+            for flags in ([option, b"\xff"], [option.encode() + b"=\xc3"],
+                          [replace, add, option.encode() + b"=\xff"]):
+                for mode in ([], ["call", "languages"]):
+                    run = subprocess.run([*command, *flags, *mode], input=b"", capture_output=True, timeout=5)
+                    assert run.returncode == 2 and not run.stdout and option.encode() in run.stderr, run
+    run = subprocess.run([*command, add, "a/b", remove, "a/b"], capture_output=True, timeout=5)
+    assert run.returncode == 2 and not run.stdout and add.encode() in run.stderr, run
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        check_guide_shell(Path(sys.argv[1]).resolve(), Path(temp))
+        executable = Path(sys.argv[1]).resolve()
+        check_guide_shell(executable, Path(temp))
         for workers in (1, 8):
             root = Path(temp) / f"workspace with spaces {workers}"
-            check(Path(sys.argv[1]).resolve(), root, workers)
+            check(executable, root, workers)
+        check_ignore_options(executable, Path(temp) / "ignore options")
