@@ -86,3 +86,73 @@ At EOF, close admission, cancel unfinished work, join workers and drain
 completed replies. Limit pending output to 16 MiB including the current record.
 Overflow or one second without a completed write during the EOF drain fails
 the transport. The session keeps up to 16,384 admitted IDs to reject reuse.
+
+## Decisions for post-MVP tools
+
+The following decisions are binding for stages 8–10. They describe the
+intended architecture, not a claim that the planned tools are already shipped. (do update this doc after realization)
+
+### Scope and request-local analysis
+
+- Keep the production executable read-only and Tree-sitter-based. Do not add
+  compiler or LSP backends, source rewriting or renaming. External processes
+  and network access remain prohibited. New runtime dependencies require a
+  separate architecture review.
+- Do not persist source, trees, symbol tables, graph data, results or workload
+  statistics across requests. Reuse reads, parses and analysis structures
+  within a request when possible; release them on completion or cancellation.
+  Immutable grammar metadata and bundled templates are not workspace caches.
+- Use the same runner, workspace checks and strict argument schemas in MCP and
+  CLI. Preserve existing public contracts and zero-based UTF-8 byte positions.
+  Advertise supported tool/grammar combinations and reject unsupported ones.
+- Resolve call edges using syntax, lexical scope, explicit qualification and
+  supported import rules. Do not infer compiler-level binding, overload
+  resolution or runtime dispatch from spelling alone. Distinguish supported
+  resolutions, ambiguous candidates and unresolved call sites; report scope
+  and completeness. Document the rules per grammar.
+- Bundle versioned, reviewed `symbol_search` templates with the executable.
+  Select templates by grammar and symbol kind; bind names as data rather than
+  interpolating arbitrary query fragments. Do not load user-supplied templates.
+- Compute `file_metrics` and `query_explain` deterministically. Document
+  grammar-specific metrics and unsupported cases. Query explanations use the
+  existing query compiler and predicate contract, not an LLM or a compiler
+  for the source language. Static complexity warnings are heuristic.
+
+### Admission and resource accounting
+
+Retain the existing worker pool, coordinator model, admission limits and
+fairness policy. Extend the current cost formula with fixed, reviewed workload
+classes instead of introducing another scheduler. Classify a request by its
+actual arguments and declared bounds, not just its tool name.
+
+| Workload | Examples |
+| --- | --- |
+| Catalog/control | `languages` (retain existing control handling) |
+| Query-only | `query_validate`, `query_explain` |
+| Single input | `syntax_tree`, `node_at`, `file_skeleton`, single-file metrics and searches |
+| Scoped scan | Scoped `structural_search`, `symbol_search`, `file_metrics` |
+| Heavy aggregation | `batch_search`, `call_graph` |
+
+Choose numeric weights, batch costs and memory reservations from the
+[calibration procedure](search-performance.md#calibrate-admission-and-memory-budgets).
+Keep values fixed in the implementation for a given release; do not add
+adaptive scheduling, per-user weight settings or persistent profiling.
+
+Bound both individual requests and concurrent aggregate work. Account for
+source buffers, parser allocations, retained results and pending output; a
+serialized response limit alone is not a memory budget. Reserve capacity before
+admitting or expanding expensive work. Use deterministic caps on intermediate
+graph definitions, call sites, nodes, edges and bytes, with bounded concurrent
+coordinators and cancellation-aware cleanup. Keep short requests and protocol
+control responsive under heavy load. Report overload or partial work using the
+appropriate existing error and completion semantics. A larger operator-selected
+file limit must be included in the same resource accounting.
+
+### Result limits instead of pagination
+
+Do not implement offset-based pagination, continuation cursors or server-side
+snapshots. Repeated calls examine current files, not an earlier result set.
+Clients narrow scope, names, grammar, filters or graph depth, or partition the
+search into independent requests. Each new tool must define its ordering and
+limits and distinguish clipped output from unfinished work and syntax recovery.
+Do not claim that an empty or partial result proves project-wide absence.

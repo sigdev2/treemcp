@@ -9,6 +9,6 @@
 | Choose checks, reproduce failures or qualify a release | [Testing and acceptance](testing.md) · [Release evidence](release-evidence.md) |
 | Measure performance or calibrate regression thresholds | [Benchmarks](search-performance.md) |
 | Promote a branch, sign and publish a version | [Publication](publication.md) |
-| Find planned work and open decisions | [Roadmap](roadmap.md) |
+| Find planned work and upcoming stages | [Roadmap](roadmap.md) |
 
 The [user guide](../user/README.md) owns the public tool arguments, result semantics and client setup.

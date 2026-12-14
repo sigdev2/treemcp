@@ -122,3 +122,38 @@ workload or sampling configuration requires a new calibration. A breached
 same-binary holdout is evidence of noise to investigate before adopting that
 limit for releases. Dedicated-runner calibration and enforcement are planned
 [after 1.0.0](roadmap.md#after-the-100-release).
+
+## Calibrate admission and memory budgets
+
+Keep the existing same-binary calibration and regression gates. Extend the
+workload matrix before changing scheduler weights or enabling a higher input
+limit. Profiling is test-build instrumentation only; use uninstrumented Release
+binaries to qualify production latency and memory.
+
+- At 1, 2, 4 and 8 workers, exercise query-only, single-file, scoped, batch and
+  graph workloads as they become available. Include mixed short/long requests,
+  competing coordinators, saturated queues, cancellation and a slow reader.
+- Vary scope size, file size, syntax-tree density, match density, query count,
+  retained result size and graph fan-out. For the proposed large-file opt-in,
+  compare 8, 16 and 32 MiB cases, including inputs near and above the active cap.
+- Record request/queue latency, short-request p95, throughput, read/parse counts,
+  peak and steady-state RSS or working set, retained bytes where measurable,
+  outstanding descriptors/handles, rejection counts and cancellation-to-cleanup
+  time. Measure graph intermediate storage separately from reply size.
+- Use repeated reference and candidate runs on the same runner, toolchain,
+  workload and cache conditions. Verify correctness and deterministic retained
+  results across worker counts for equivalent completed scopes. Document any
+  deadline- or traversal-dependent differences.
+- Select fixed costs and per-class/concurrent memory caps from the measured
+  worst relevant workloads with documented headroom. Confirm they protect
+  interactive progress and bound work without avoidable rejection of ordinary
+  requests. A cost unit is an admission estimate, not a byte reservation.
+- Freeze candidate constants and thresholds before independent holdout runs.
+  Reject regressions, leaks, starvation or unqualified larger input ceilings.
+  Record the accepted values, environment and raw evidence in the release record.
+  Do not enable adaptive weights or retain production workload statistics.
+
+For each new tool also benchmark its own representative workloads and compare
+model-visible schema, skill and response tokens in the OpenCode scenarios.
+Use the established Gemma configuration and record the exact model/runtime
+revision. Do not substitute token savings for correctness or resource bounds.

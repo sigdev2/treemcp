@@ -96,3 +96,29 @@ hash, round counts, latency, RSS and shutdown records. Acceptance requires
 clean shutdowns and a final `end` event with `passed: true` after at least
 18,000 seconds.
 [Post-release work](roadmap.md#after-the-100-release)
+
+## Post-MVP acceptance
+
+Apply these gates to each stage before release. Planned capabilities are not
+part of the published tool contract until their implementation and acceptance
+checks pass. Update the test inventory, user reference, tool discovery and
+OpenCode skill as each capability ships. Preserve the existing release gates.
+
+| Area | Required checks |
+| --- | --- |
+| All new tools | Strict schemas, MCP/CLI parity, explicit grammar coverage, zero-based UTF-8 ranges, fresh results after edit/delete, read-only execution, unsupported combinations, bounded output, deadlines, cancellation and request cleanup. |
+| `file_skeleton` / `call_graph` | Hand-labelled outlines and graphs; overloads, nesting, qualification, imports, cycles, ambiguity, unresolved calls, stale roots, bounded expansion and no leakage of omitted bodies. |
+| `node_at` | Hand-labelled positions in nested nodes, punctuation, whitespace, empty inputs, UTF-8 multibyte boundaries, EOF, malformed source and invalid coordinates; bounded parent/child context. |
+| `symbol_search` | Per-grammar and symbol-kind fixtures, exact names and qualification rules, negative matches, template coverage, safe literal binding, traversal filters and consistent clipping/partial flags. |
+| `file_metrics` | Hand-calculated values for empty and mixed-line-ending files, multiline comments, nested declarations, branches, syntax errors and unsupported metrics; deterministic aggregation without double-counting overlapping paths. |
+| `query_explain` | Shared validation outcomes, pattern/capture/predicate metadata, unsupported predicates and invalid queries, deterministic warnings, bounded output, and no source reads or query execution in static explanation mode. |
+| Resource policy | Mixed workload and overload recovery at supported worker counts, admission release, bounded intermediate results, memory/handle cleanup, short-call progress and slow-reader behavior. Follow the [calibration procedure](search-performance.md#calibrate-admission-and-memory-budgets). |
+| Large source opt-in | Default and configured boundary tests, invalid startup values, identical MCP/CLI policy, unchanged other input limits, retries, concurrent large parses, cancellation and high-density trees. Keep the existing ceiling unless the larger range passes resource qualification. |
+| Isolation | Test the packaged Linux reference profile with read-only source, network denial, restricted filesystem access and configured resource ceilings. Verify procfs-dependent reads and normal stdio shutdown. Check the actual guarantees before declaring a Windows isolation profile supported. |
+| Agent integration | Extend task-only OpenCode scenarios for each tool and CLI fallback. Verify routing, arguments, evidence, handling of ambiguity and partial results, correctness relative to baseline, latency and model-visible token cost. |
+
+Retain reproducible fixture expectations and candidate evidence. A passing
+syntax parse does not establish semantic call resolution, and a passing normal
+run does not establish sandbox enforcement. Keep these claims separate in the
+release record. See [architecture](architecture.md#decisions-for-post-mvp-tools)
+and [security](security.md#runtime-isolation-policy).

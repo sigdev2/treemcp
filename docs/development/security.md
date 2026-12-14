@@ -116,3 +116,56 @@ expected repository, workflow, ref and commit. A modified archive, substituted
 inventory or signature from another ref fails that procedure.
 [Dependency audit](dependencies.md#reference-package-audit)
 and [verification procedure](../user/install.md#verify-downloaded-packages).
+
+## Runtime isolation policy
+
+Keep OS-level sandboxing outside the executable. The internal workspace
+boundary and resource limits remain mandatory in every deployment; they are
+not a substitute for an operating-system security boundary.
+
+| Deployment profile | Policy |
+| --- | --- |
+| Standard (default) | Run under a least-privilege account with only the required source and runtime access. No additional sandbox is required for supported normal operation. |
+| Isolated (opt-in) | The operator supplies a container or OS policy with read-only source exposure, minimal filesystem access, network denial and process/memory limits. Deny child process creation where the platform profile supports it. |
+
+Provide and test a Linux container reference profile for release packages.
+Run without elevated privileges, drop unnecessary capabilities, prevent
+privilege escalation, restrict writable paths and preserve stdin, stdout,
+stderr and the required `/proc/self/fd` access. Do not mount host secrets, the
+Docker socket or unrelated project trees. Size the external resource ceilings
+for the selected worker count and input limits. Do not claim that the reference
+container configuration alone enforces every possible OS restriction.
+
+For Windows, document least-privilege execution and restrictive ACLs first.
+A stronger Windows isolation profile may be called supported only after
+platform-specific tests demonstrate its guarantees. Keep deployment helpers
+separate from the runtime executable; no sandbox libraries or platform-specific
+sandbox engine are required in TreeMCP itself. Publish the exact restrictions
+and limitations of any supported profile and link its release evidence.
+
+These are release and deployment requirements, not evidence that the isolated
+profile has already been delivered or verified.
+
+## Source-file size policy
+
+The existing 8 MiB source-file limit remains the default and the active limit
+until the opt-in is implemented and validated. The approved design is a
+startup-only `--max-file-size BYTES` option shared by MCP and one-shot CLI.
+The proposed upper bound is 32 MiB (33554432 bytes), subject to resource
+qualification; 8 MiB is 8388608 bytes. Do not ship a higher limit unless tests
+show that concurrent reads and parsing remain bounded. If qualification fails,
+retain the 8 MiB hard limit until the issue is resolved.
+
+Reject invalid, overflowing and out-of-range startup values. An operator may
+raise the ceiling at startup; a tool call must not raise it, disable it or
+trigger an automatic increase. Apply the effective source-file limit uniformly
+to existing and future workspace-source tools, on every read and changed-read
+retry. Do not change the separate inline-source, ignore-file, query, transport
+or response limits. Preserve workspace checks and deadline/cancellation behavior.
+
+Reserve memory conservatively for source buffers and parse/analysis data. Test
+adversarial high-node-density inputs, concurrent work and cancellation, not
+only typical large source files. Tree size is not bounded by source bytes alone.
+Document the accepted option range in the user guide only when it ships.
+See [resource accounting](architecture.md#admission-and-resource-accounting)
+and [release acceptance](testing.md#post-mvp-acceptance).

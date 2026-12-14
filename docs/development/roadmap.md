@@ -16,12 +16,6 @@ Stages 0–7 shipped in v1.0.0. They covered stdio MCP, single and batch structu
   shutdowns. Verify continued progress, clean shutdown and bounded memory after
   warm-up, then add the run link and result to the release evidence record.
 
-## Open design decisions
-
-- [ ] Profile scheduler weights, batch admission costs and memory budgets.
-- [ ] Select release sandbox profiles and large-file opt-in policy.
-- [ ] Decide whether a future stateless pagination API is useful.
-
 ## 8. After MVP — file skeletons, call graphs and agent workflows
 
 Start with Python and C++, the two languages covered by the existing OpenCode
@@ -127,5 +121,85 @@ root a call graph.
   input tokens than full reads. Set routing reliability targets from the baseline
   before evaluating the revised skill.
 
-Other post-MVP candidates include node_at, symbol_search templates, query_explain,
-file_metrics, compiler-backed call resolution, renaming and source rewriting.
+### 8.5 Qualify post-MVP runtime limits
+
+- [ ] Calibrate admission weights, batch costs and intermediate memory budgets
+  for the existing scheduler and the new navigation tools. Follow the
+  [performance procedure](search-performance.md#calibrate-admission-and-memory-budgets).
+- [ ] Implement and qualify the startup-only source-file size option under the
+  [size policy](security.md#source-file-size-policy).
+- [ ] Document and test the Linux isolated reference profile, Windows
+  least-privilege guidance and the applicable
+  [release acceptance checks](testing.md#post-mvp-acceptance).
+
+## 9. Simplified structural search
+
+### 9.1 Locate syntax nodes
+
+- [ ] Implement `node_at` for an explicit grammar, workspace-relative file and
+  zero-based UTF-8 byte position. Return the selected named node, its source
+  range, type, field name where available and a bounded ancestor chain.
+- [ ] Define behavior for whitespace, punctuation, EOF, invalid coordinates and
+  syntax recovery. Add optional bounded child context and text; distinguish
+  output clipping from incomplete work. Publish strict MCP and CLI schemas.
+
+### 9.2 Search symbols using built-in templates
+
+- [ ] Implement `symbol_search` with grammar, file or scoped paths, symbol kind
+  and optional name criteria. Return compact names, qualification where supported,
+  signatures and source ranges; reuse existing workspace traversal and filters.
+- [ ] Provide versioned, built-in templates and a per-grammar kind matrix. Cover
+  common declarations (functions, methods, classes, types, variables and imports)
+  where the grammar supports them. Document naming and qualification rules;
+  reject unsupported combinations and bind search criteria safely.
+- [ ] Reuse the structural-search engine and request-local parsing. Apply
+  deterministic limits, ordering and diagnostics. Advertise support through
+  discovery; do not present syntactic results as semantic symbol resolution.
+
+### 9.3 Verify and integrate
+
+- [ ] Add independent fixtures for all nine supported grammars as coverage is
+  enabled. Verify positions, filters, freshness, clipping, cancellation and
+  MCP/CLI parity.
+- [ ] Extend the installed OpenCode skill and CLI reference with node lookup
+  after a location-based search and symbol lookup before custom Tree-sitter
+  queries. Include unsupported grammar and partial-result cases.
+- [ ] Benchmark latency, memory, read/parse counts and model-visible token cost.
+  Run Gemma task-only scenarios against the same baseline and qualify the stage
+  using the [acceptance gates](testing.md#post-mvp-acceptance).
+
+## 10. Source analysis and query diagnostics
+
+### 10.1 Measure source complexity
+
+- [ ] Implement `file_metrics` for a single file and a bounded file scope. Return
+  total, blank, code and comment line counts, declaration counts, syntax
+  diagnostics, function sizes, nesting
+  and grammar-supported complexity measures. Support optional per-symbol detail
+  within response limits.
+- [ ] Define exact counting rules, including comments mixed with code, line
+  endings, empty files, syntax errors and unsupported metrics. Document
+  grammar-specific complexity rules; distinguish missing values from zero.
+- [ ] Reuse workspace traversal and parsing, report scope and completeness, and
+  bound per-file detail and aggregation. Publish MCP and CLI schemas.
+
+### 10.2 Explain structural queries
+
+- [ ] Implement `query_explain` over the existing query validation/compiler
+  path. Report pattern count, capture metadata, supported predicates, relevant
+  diagnostics and deterministic warnings for broad or potentially expensive
+  patterns. Do not require a source file or execute the query in this tool.
+- [ ] Document which warnings are heuristic and which conditions are enforced
+  by the query contract. Keep validation results consistent with
+  `query_validate`; bound diagnostic and metadata output.
+
+### 10.3 Verify and integrate
+
+- [ ] Add hand-calculated metric fixtures and query explanation fixtures for
+  supported grammar/metric combinations. Verify MCP/CLI parity, deterministic
+  output and existing validation behavior.
+- [ ] Extend the OpenCode skill and CLI reference with metrics-driven code review
+  and query diagnostics; explain when the lighter `query_validate` suffices.
+- [ ] Benchmark scoped metrics and explanation overhead, verify resource budgets
+  and run the Gemma routing/token scenarios. Qualify the stage using the
+  [acceptance gates](testing.md#post-mvp-acceptance).
