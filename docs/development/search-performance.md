@@ -88,8 +88,10 @@ benchmark invocations. Record the runner, CPU, OS, toolchain, storage and cache
 conditions in the `environment` object of the `--metadata` JSON. Keep the driver
 checkout, reference executable, machine and options fixed for candidate runs.
 From the repository, set `results` to a new output directory containing
-`environment.json`, and `reference` and `candidate` to absolute binary paths.
-Keep generated reports and limits under an ignored directory such as `build/`.
+`environment.json`, and `reference` and `control` to absolute binary paths.
+Use a separate control build that inserts a 30 ms delay before parsing
+each source of at least 100,000 bytes. Keep generated reports and limits
+under an ignored directory such as `benchmarks/`.
 
 ```bash
 scripts="$PWD/scripts"
@@ -102,8 +104,10 @@ measure() {
 }
 for run in 1 2 3; do measure "$reference" "aa$run.json" || exit; done
 python3 "$scripts/search-thresholds.py" calibrate aa{1,2,3}.json --output limits.json || exit
-measure "$reference" holdout.json && python3 "$scripts/search-thresholds.py" check limits.json holdout.json
-measure "$candidate" candidate.json && python3 "$scripts/search-thresholds.py" check limits.json candidate.json
+measure "$reference" holdout.json || exit
+python3 "$scripts/search-thresholds.py" check limits.json holdout.json || exit
+measure "$control" control.json || exit
+python3 "$scripts/search-thresholds.py" check limits.json control.json
 ```
 
 For each workload and worker count, the calibration tool computes elapsed
@@ -120,8 +124,48 @@ means all ratios passed, 1 identifies the breaches and 2 identifies an invalid
 comparison. A changed reference executable, recorded environment, corpus,
 workload or sampling configuration requires a new calibration. A breached
 same-binary holdout is evidence of noise to investigate before adopting that
-limit for releases. Dedicated-runner calibration and enforcement are planned
-[after 1.0.0](roadmap.md#after-the-100-release).
+limit for releases. Keep the control report and confirm that the expected
+workload timings breached the limits. An invalid report fails qualification.
+
+### Check a release candidate
+
+Run this local check twice before creating a release tag, once on Windows
+with NTFS and once on Linux under WSL2 with ext4. Reserve the host for one
+run at a time. Use the [validated calibration](release-evidence.md#local-performance-calibration)
+for that platform. Keep the reference executable, its frozen `limits.json`,
+calibration reports and reproduction commands outside disposable build trees
+in local storage. Never fit limits to the candidate.
+
+Build the reviewed commit in Release with the recorded toolchain. Verify
+the host, power plan, filesystem, temporary directory, cache conditions
+and driver against the calibration record. Create a metadata JSON with
+the verified `environment` object, the full lowercase Git commit ID as
+`candidateRevision`, and the configure and build commands. The operator
+verifies the build provenance and host settings. The script compares the
+recorded environment, reference digest and measured configuration with the
+policy. Use absolute paths and a new output directory for each comparison.
+
+```sh
+python3 -B scripts/search-thresholds.py release "$limits" \
+  --reference "$reference" --candidate "$candidate" \
+  --metadata "$metadata" --output "$output"
+```
+
+On Windows use `python` and the same arguments on one line. Set `TEMP`
+and `TMP` to the calibrated directory and put the runtime libraries on
+`PATH`. The command first exercises both Windows executables in separate
+processes and retains `warmup.json`. Warmups inside the measured processes
+alone cannot reset a lifetime memory peak.
+
+Require exit 0 and all 44 limits on **both** platforms for the same commit.
+Keep `candidate.json` with the binary hashes and samples alongside
+`verdict.json`, which records the revision, policy and report digests, and
+any violations. Exit 1 means a limit was exceeded. Preserve the failed
+report and check for measurement noise with a same-binary run before
+attributing a slowdown to the candidate. Exit 2 indicates a failed
+measurement or invalid inputs. Resolve either failure before tagging.
+To review a completed report, run
+`python3 -B scripts/search-thresholds.py check "$limits" "$output/candidate.json"`.
 
 ## Calibrate admission and memory budgets
 

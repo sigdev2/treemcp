@@ -7,8 +7,11 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import statistics
+import subprocess
 import sys
+import tempfile
 
 
 def paired_metrics(report):
@@ -93,6 +96,41 @@ def check(policy, report):
     return failures
 
 
+def measure_release(args, policy):
+    setup = policy["setup"]
+    metadata = json.loads(args.metadata.read_text(encoding="utf-8-sig"))
+    if not isinstance(metadata, dict) or not re.fullmatch("[0-9a-f]{40}", metadata.get("candidateRevision", "")):
+        raise ValueError("supply the full candidateRevision in the metadata")
+    environment = metadata["environment"]
+    if environment != setup["environment"]:
+        raise ValueError("environment differs from calibration")
+    if "tempDir" in environment and Path(environment["tempDir"]) != Path(tempfile.gettempdir()):
+        raise ValueError("benchmark temporary directory differs from calibration")
+    if hashlib.sha256(args.reference.read_bytes()).hexdigest() != setup["referenceSha256"]:
+        raise ValueError("reference executable differs from calibration")
+    if not args.candidate.is_file():
+        raise ValueError("missing candidate executable")
+    if len(policy["limits"]) != 44 or len(policy["sourceReports"]) < 3:
+        raise ValueError("expected the full release calibration")
+
+    args.output.mkdir()
+    driver = [sys.executable, "-B", Path(__file__).with_name("benchmark-search.py"),
+              "--binary", args.reference, "--binary", args.candidate,
+              "--metadata", args.metadata, "--resources"]
+    if sys.platform == "win32":
+        # In-process warmups cannot reset a first launch's peak working set.
+        subprocess.run([*driver, "--workers", "1", "--case", "1000.sequential",
+                        "--warmups", "0", "--repeats", "1",
+                        "--output", args.output / "warmup.json"], check=True)
+    report = args.output / "candidate.json"
+    subprocess.run([*driver, "--workers", "1", "2", "4", "8", "--warmups", "2",
+                    "--repeats", "7", "--tail-repeats", "40", "--tail-case", "mixed",
+                    "--case", "1000.sequential", "--case", "1000.concurrent",
+                    "--case", "1000.batch-many", "--case", "large.single",
+                    "--output", report], check=True)
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -102,22 +140,37 @@ def main():
     test = commands.add_parser("check", help="compare a completed benchmark report with frozen limits")
     test.add_argument("policy", type=Path)
     test.add_argument("report", type=Path)
+    release = commands.add_parser("release", help="measure a local Release candidate and check frozen limits")
+    release.add_argument("policy", type=Path)
+    release.add_argument("--reference", type=Path, required=True)
+    release.add_argument("--candidate", type=Path, required=True)
+    release.add_argument("--metadata", type=Path, required=True)
+    release.add_argument("--output", type=Path, required=True, help="New directory for the benchmark reports")
     args = parser.parse_args()
     try:
         if args.command == "calibrate":
             policy = calibrate(args.reports)
             args.output.write_text(json.dumps(policy, indent=2) + "\n", encoding="utf-8")
         else:
-            policy = json.loads(args.policy.read_bytes())
-            raw = args.report.read_bytes()
+            policy_bytes = args.policy.read_bytes()
+            policy = json.loads(policy_bytes)
+            report = measure_release(args, policy) if args.command == "release" else args.report
+            raw = report.read_bytes()
             if hashlib.sha256(raw).hexdigest() in policy["sourceReports"]:
                 raise ValueError("supply a fresh comparison outside the calibration series")
-            failures = check(policy, json.loads(raw))
+            data = json.loads(raw)
+            failures = check(policy, data)
+            if args.command == "release":
+                verdict = {"candidateRevision": data["metadata"]["candidateRevision"],
+                           "policySha256": hashlib.sha256(policy_bytes).hexdigest(),
+                           "reportSha256": hashlib.sha256(raw).hexdigest(),
+                           "limitsChecked": len(policy["limits"]), "passed": not failures, "failures": failures}
+                (args.output / "verdict.json").write_text(json.dumps(verdict, indent=2) + "\n", encoding="utf-8")
             if failures:
                 print("\n".join(failures))
                 return 1
             print(f"Passed {len(policy['limits'])} calibrated limits")
-    except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
+    except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(2, f"{parser.prog}: {error}\n")
     return 0
 

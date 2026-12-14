@@ -73,8 +73,6 @@ The local Release executable from the same candidate revision passed all 44
 against the 7.4 reference `dbc6893` on WSL2 ext4. The driver verified 544 timed
 samples against its corpus oracle at 1, 2, 4 and 8 workers. The raw samples and
 binary hashes are retained locally in `build/stage76/final/benchmark.json`.
-The dedicated-runner calibration and the manual [five-hour search soak](testing.md#soak)
-on `main` remain open [post-release tasks](roadmap.md#after-the-100-release).
 
 ### Published archives
 
@@ -97,6 +95,45 @@ discovery, the shipped skill's CLI example, and the configured query-count
 boundaries on both transports. See the [verification commands](../user/install.md#verify-downloaded-packages).
 A [later Windows client check](#windows-verification-2026-12-03)
 paired the published executable with the revised integration from the source checkout.
+
+## Post-release verification, 2026-12-14
+
+### Five-hour search soak
+
+The [manual workflow](https://github.com/sigdev2/treemcp/actions/runs/49223399040)
+verified `main` at `d78763057a7cd595c84857999791a4b95a9d50c9`. The Linux
+Release executable had SHA-256
+`c02bcb7874d4ce1acd26d3839a9947e669e047468ed88000d3a8dbd24b4d965d`.
+With four workers and seed 7303, the workload completed 671,245 rounds
+in 18,000.017 seconds. Each round exercised batch search, overload,
+cancellation and a fresh search after an edit. All 410 samples showed
+progress. The longest round took 423 ms against a 45-second deadline.
+
+Peak RSS rose from 42.26 MiB after the first minute to 45.36 MiB, a
+3.11 MiB increase against the 64 MiB allowance. All 205 sessions exited
+with code 0. The final event recorded `passed: true`. The retained local
+`soak.jsonl` includes the latency and RSS series. The
+[artifact](https://github.com/sigdev2/treemcp/actions/runs/49223399040/artifacts/16743090803)
+archive matched GitHub's SHA-256
+`3e06c76ff3a7da9d70c210e82c3c88916e5845b8ab448125eaf0aef4f54a76d0`.
+
+### Local performance calibration
+
+The following commit, `48b672731d0d9cb37ee8b5a59d3f25f89ecaeb91`, changed
+only documentation. Windows on NTFS and Ubuntu under WSL2 on ext4 ran
+separately on the same host. Each platform used three same-binary runs
+to set its limits. Both independent checks passed and both controls
+detected the injected delay at 1, 2, 4 and 8 workers.
+
+On Windows, a fresh copy of the same executable reproduced a first-run
+peak working set increase. A separate warm-up process followed by a full
+comparison passed the original limits. The [release check](search-performance.md#check-a-release-candidate)
+includes this warm-up. During validation of the command, one additional
+Windows same-binary comparison exceeded the short-request p95 limit with
+one worker. Two independent repeats passed with the limits unchanged.
+The cause remains uncertain. The Linux comparison passed. All reports,
+including the outlier, are retained locally with the hardware, toolchains,
+cache conditions, commands, reference binaries and frozen limits.
 
 ## Windows verification, 2026-12-03
 

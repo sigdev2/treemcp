@@ -4,17 +4,13 @@ Stages 0–7 shipped in v1.0.0. They covered stdio MCP, single and batch structu
 
 ## After the 1.0.0 release
 
-- [ ] Repeat the [calibration](search-performance.md#calibrate-per-workload-limits)
-  on a dedicated runner. Record hardware, toolchain, OS page-cache conditions
-  and reproduction commands. Keep raw samples, median and tail latency, and
-  variability locally. Verify that the calibrated limits accept an independent
-  same-binary run and detect a controlled slowdown before enforcing them for
-  subsequent releases.
-- [ ] Manually run the [five-hour search soak](testing.md#soak) in GitHub
-  Actions on the latest `main` commit. Keep the Linux Release binary's SHA-256,
-  revision, workload seed, progress, latency, peak and time-series RSS, and
-  shutdowns. Verify continued progress, clean shutdown and bounded memory after
-  warm-up, then add the run link and result to the release evidence record.
+- [x] Calibrate Windows and Linux (WSL2) separately on the local machine
+  reserved for the runs. Verify each set of limits with a fresh same-binary
+  run and a controlled slowdown. Require both [local performance checks](search-performance.md#check-a-release-candidate)
+  before tagging subsequent releases.
+- [x] Run the [five-hour search soak](testing.md#soak) on `main` in GitHub
+  Actions. Verify progress, memory growth after warm-up and clean shutdowns.
+  [Post-release verification, 2026-12-14](release-evidence.md#post-release-verification-2026-12-14)
 
 ## 8. After MVP — file skeletons, call graphs and agent workflows
 

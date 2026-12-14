@@ -18,6 +18,7 @@ include ignored files.
 | When | Action | Expected evidence |
 | --- | --- | --- |
 | Candidate on `main` | Manually dispatch CI on the reviewed commit. Verify the six files from the `signed-packages` artifact using `refs/heads/main` and the exact workflow commit. | Windows and Linux Release tests, audited archives and inventories, clean-container smoke checks, signed checksum manifest. [Acceptance](testing.md) |
+| Before tagging | Build the same commit locally in Release and run the [performance check](search-performance.md#check-a-release-candidate) separately on Windows and Linux under WSL2. Stop if either check is missing, invalid or fails. | Two passing local reports for the reviewed revision. Keep the reports and thresholds on the calibration machine. |
 | Publish | Create an annotated `vX.Y.Z` tag on that commit and push the tag. Keep published tags at their original commits. | The workflow checks membership in `main` and the CMake version, rebuilds, signs and publishes both archives, both CycloneDX SBOMs, `SHA256SUMS` and its Sigstore bundle. |
 | Verify the release | Download all six published assets. Verify the workflow identity, **tag ref and commit**, then all four digests. Record published hashes separately from candidate hashes. | [Verification commands](../user/install.md#verify-downloaded-packages) · [Release record](release-evidence.md) |
 

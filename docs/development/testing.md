@@ -20,6 +20,10 @@ ASan/UBSan, TSan and fuzz jobs. CI checks formatting with clang-format 15.
 | Client integration | Discover the skill, call the intended tools, verify locations and handle partial results, rejected paths and fallback. | `search.queries` for shipped queries, [OpenCode scenarios](#opencode) for real-client calls |
 | Hardening, performance and supply chain | Run sanitizers, seeded fuzzing and the short Linux soak. Compare equal search workloads against a correctness oracle. Verify the archive inventory, provider notices, threat review, signature and package in a clean runtime. | [Benchmarks](search-performance.md), [dependency audit](dependencies.md), [security review](security.md#release-package-review), [publication](publication.md) |
 
+Before tagging, require the [local performance checks](search-performance.md#check-a-release-candidate)
+for the same commit on both calibrated platforms. Hosted CI runs the
+threshold script tests. The machine-specific measurements stay local.
+
 Each CI artifact `ci-<preset>` records the revision and toolchain, inventory,
 CTest JUnit results (`ci/results.xml`) and test logs. Release jobs also retain
 SDK and Git comparisons, loaded libraries, trace verdicts and native logs.
@@ -95,7 +99,7 @@ peak RSS may grow by at most 64 MiB. Check progress in the job log and keep
 hash, round counts, latency, RSS and shutdown records. Acceptance requires
 clean shutdowns and a final `end` event with `passed: true` after at least
 18,000 seconds.
-[Post-release work](roadmap.md#after-the-100-release)
+[Verified five-hour run](release-evidence.md#five-hour-search-soak)
 
 ## Post-MVP acceptance
 
