@@ -1,33 +1,26 @@
-# TreeMCP command-line calls
+# TreeMCP CLI fallback
 
-Use the executable from the TreeMCP server configuration. The shipped
-configuration uses `TREEMCP_EXECUTABLE`. If there is no configured executable,
-use `treemcp` from PATH if available.
+In Bash, when the executable and editor root are known, **start the command
+with both literal paths** as below. No assignments, variables or cd. Use
+forward slashes on Windows. Keep the editor root fixed even from subdirectories.
+Substitute the tool and JSON from the selected plan.
 
-Pass the editor's absolute project root as `--workspace-root`, even if the
-server serves a different project or the shell runs in a subdirectory.
-Pass each configured `--ignore-dir`, `--add-ignore-dir`, and
-`--remove-ignore-dir` option and the `--no-default-ignore` flag if present.
-Pass these options before `call` so the CLI process uses the same directory
-exclusions as the server.
-Copy an explicit `--workers N` (alias `--batch-workers N`), including for
-`structural_search` with `paths`. For batches, also copy `--max-batch-queries`
-when configured. Matching these settings preserves resource limits. Timing and
-partial results at a deadline can vary between runs.
-When there is no server configuration, use the built-in settings. If configured
-exclusions or limits cannot be determined, report which settings are unavailable.
-Use the same tool name, project-relative selectors, filters and limits.
-Remove `workspaceId` from the JSON. `check_workspace`, `release_workspace` and
-`--workspace-mode multi-project` are MCP-only. Use `call languages` for a
-call without arguments.
+```text
+"<absolute executable>" --workspace-root "<absolute editor root>" call <tool> --args - <<'JSON'
+<one JSON object from the matching skill recipe>
+JSON
+```
 
-These examples work even from a project's `modules` directory. Substitute the
-absolute editor root and the options from the client configuration before `call`.
-Pass complex arguments through stdin with `--args -`. Keep executable and
-workspace paths quoted. Use the syntax of the client's shell.
-OpenCode can run Bash on Windows.
+One call per shell command. Omit treemcp_, workspaceId and workspace
+management calls. For languages use `call languages` without arguments.
+Insert configured --ignore-dir, --add-ignore-dir, --remove-ignore-dir,
+--no-default-ignore, --workers (alias --batch-workers) and for batches
+--max-batch-queries **after the root and before `call`**. Report unavailable settings. Without a
+configured path use TREEMCP_EXECUTABLE or treemcp on PATH.
 
-## Single-file search in Bash or another POSIX shell
+## Single-file search using the environment
+
+Use this variant only if the configured executable path is unknown.
 
 ```sh
 project_root='/home/dev/Проект B'
@@ -48,93 +41,29 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 '@ | & $treemcp --workspace-root "$projectRoot" call structural_search --args -
 ```
 
-## More calls in a POSIX shell
+See [more CLI examples](workflows.md#more-calls-in-a-posix-shell).
 
-For the remaining [worked examples](workflows.md), set `project_root` to the
-absolute editor root as above in each shell session. In PowerShell substitute
-the tool name and JSON in the same here-string template. Run only the calls
-needed for the task.
+## Apply the selected plan
 
-### Check an unfamiliar Python pattern
+- One pattern → structural_search. Capture only names for inventories.
+  Python functions include methods. A name alone cannot tell them apart.
+- Several patterns → batch_search. Put paths at the top level, language
+  **inside each query only**. For example
+  `{"paths":["lib"],"queries":[{"id":"classes","language":"python","query":"(class_definition name: (identifier) @name)"},{"id":"functions","language":"python","query":"(function_definition name: (identifier) @name)"}]}`
+- File API → file_skeleton once. Return the signatures and start rows
+  directly, even for a single declaration. Skip verification searches.
+- Known function and file → call_graph **without a preliminary outline**.
+  For direct callees use
+  `{"language":"cpp","path":"app/main.cpp","paths":["app"],"qualifiedName":"main","direction":"callees","depth":1}`.
+  For two hops change depth to 2. For incoming calls use callers.
+  A one-file budget requires `"maxFiles":1` in the graph request.
+- Only when choosing the root by signature, run file_skeleton first.
+  Transfer qualifiedName and range.startByte to the graph JSON together,
+  e.g. `"qualifiedName":"Widget::show","startByte":86`. Read the actual
+  offset from the selected function.
 
-Inspect a snippet, then validate the query before the single-file search.
-Stop on `valid: false` and check the diagnostic's byte offset.
-
-```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call syntax_tree --args - <<'JSON'
-{"language":"python","source":"def refresh(self): pass","maxDepth":2}
-JSON
-```
-
-```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call query_validate --args - <<'JSON'
-{"language":"python","query":"(function_definition name: (identifier) @name)"}
-JSON
-```
-
-### Find qualified QObject::connect calls
-
-```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call structural_search --args - <<'JSON'
-{"language":"cpp","path":"src/widget.cpp","query":"((call_expression function: (qualified_identifier scope: (namespace_identifier) @owner name: (identifier) @method)) (#eq? @owner \"QObject\") (#eq? @method \"connect\"))","maxMatches":5}
-JSON
-```
-
-### Search for Python functions and classes together
-
-```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call batch_search --args - <<'JSON'
-{
-  "paths": ["src"],
-  "queries": [
-    {"id":"functions","language":"python","query":"(function_definition name: (identifier) @name)"},
-    {"id":"classes","language":"python","query":"(class_definition name: (identifier) @name)"}
-  ],
-  "maxTotalMatches": 10
-}
-JSON
-```
-
-### Outline a class and trace a selected method's callers
-
-```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call file_skeleton --args - <<'JSON'
-{"language":"cpp","path":"navigation/cache.h"}
-JSON
-```
-
-Wait for the outline. For an overview, stop once the signatures suffice.
-For incoming calls use the selected function's `qualifiedName` and
-`range.startByte`. Here `Cache::clear` starts at byte 79. The example's
-two-file budget deliberately leaves the scan incomplete.
-
-```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call call_graph --args - <<'JSON'
-{"language":"cpp","path":"navigation/cache.h","qualifiedName":"Cache::clear","startByte":79,"direction":"callers","depth":1,"paths":["navigation"],"maxFiles":2}
-JSON
-```
-
-Only `reset` has a resolved edge to `Cache::clear` in these two files.
-Report the unresolved `other.clear()` separately and mention the skipped file.
-
-### Trace two hops from main
-
-```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call call_graph --args - <<'JSON'
-{"language":"cpp","path":"navigation/start.cpp","qualifiedName":"main","direction":"callees","depth":2,"paths":["navigation"]}
-JSON
-```
-
-## Interpret the result
-
-Exit 0 returns one UTF-8 JSON object on stdout. Inspect capture text and
-ranges, and check `truncated`, `incomplete`, `deadlineExceeded`,
-`diagnostics` and per-item `error` where present before reporting coverage.
-`query_validate` can return `valid: false` with exit 0.
-
-Exit 1 reports a tool or I/O failure on stderr. Exit 2 reports invalid
-invocation, JSON or workspace configuration. If the binary is missing,
-lacks `call`, or the client cannot execute it, the first launch diagnostic
-ends the attempt, even if the shell tool labels the command completed.
-Quote that diagnostic and reply immediately that the search could not run.
-Keep rejected paths outside subsequent attempts.
+Exit 0 returns one UTF-8 JSON object. Check coverage, diagnostics and
+per-item errors. query_validate can return valid=false. Exit 1 means tool
+or I/O failure and 2 means invalid invocation, JSON or workspace configuration.
+On launch failure, denial or nonzero exit, quote the first diagnostic,
+say the search could not run and stop, even if shell reports completion.

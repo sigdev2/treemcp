@@ -69,37 +69,24 @@ These measurements describe this fixture and local filesystems. Use the
 
 ## File skeleton token cost
 
-Run `python -B scripts/measure-skeleton.py <binary> <gemma.gguf>` with
-`llama-tokenize` on PATH or supply `--tokenizer <path>`. This optional
-developer measurement uses local files. It compares LF source bytes with
-the compact JSON payload in MCP text content, identical to CLI stdout
-without the final LF. It excludes the duplicate structured object, RPC
-envelope, tool definitions, prompt and chat template.
+Run `python -B scripts/measure-skeleton.py <binary> <model.gguf>` with
+`llama-tokenize` on PATH or supply `--tokenizer <path>`. Compare LF source
+with the compact JSON response, excluding the final LF, RPC envelope,
+duplicate structured content, tool definitions and prompt. Record the
+tokenizer and model revisions with the results.
 
-Windows Release, 2026-12-14. Gemma 4 26B A4B IT QAT UD-Q4_K_XL GGUF SHA-256
-`a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891`,
-llama.cpp b13016 (`fac2b1567`), binary input with `--no-bos --no-escape --no-parse-special`.
-
-| File | Source bytes | JSON bytes | Source tokens | JSON tokens |
-| --- | ---: | ---: | ---: | ---: |
-| OpenCode `worker.py` | 50 | 527 | 14 | 149 |
-| OpenCode `widget.cpp` | 122 | 290 | 36 | 81 |
-| Generated `long.py` | 15,805 | 323 | 11,681 | 93 |
-| Generated `long.cpp` | 16,313 | 313 | 12,193 | 88 |
-
-Each generated function contains 512 arithmetic assignments. Locations
-and JSON keys cost more than the two short sources. Omitting the generated
-bodies saved over 99% of source tokens in both examples. End-to-end agent
-cost and tool choice require separate trials in stage 8.4.
+Compare both short files and generated functions with 512 assignments.
+Location and key names can make the JSON larger than short source files.
+Measure end-to-end agent cost separately in the OpenCode scenarios.
 
 ## OpenCode
 
 `search.queries` runs the [skill examples](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
 against the [fixture](../../tests/fixtures/opencode) over multi-project MCP
-and compares each result with its CLI equivalent. It checks the selected
-method's byte offset, a file limit, unresolved dispatch and a two-hop path.
-This verifies the calls and their evidence. Testing how a model chooses
-among them requires a client run.
+and compares each result with its CLI equivalent. It checks name-only
+captures and their rows, a one-entry module outline, the selected method's
+byte offset, a one-file caller scan, unresolved dispatch and the difference
+between direct calls and a two-hop path. Client runs test tool selection.
 
 Use Python 3, Git, OpenCode 2.1.4, a tool-capable local OpenAI-compatible endpoint
 and POSIX shell syntax (Git Bash on Windows). Run the scenario driver against
@@ -122,6 +109,32 @@ driver can present an older catalog, disconnect, or supply malformed and stale
 IDs while keeping file calls on the real server. The
 v1.0.0 qualification results describe the five-tool server and its original
 fallback scenarios. [Qualification results](release-evidence.md#opencode-scenarios)
+
+### Tool selection and token cost
+
+For a paired run, install the baseline skill and the candidate separately
+in disposable projects. Keep the executable, tool catalog, permissions,
+model profile and sources fixed across the two arms of each transport.
+Load the skill as project instructions. Give only the task and the citation
+convention in the user message. Repeat with MCP disabled. Record the profile,
+fixture and skill hashes with the local traces.
+
+Score answers and routes independently. Require the workspace check and
+matching ID for MCP, or a guide read followed by the configured executable
+with the original editor root and JSON on stdin for CLI. Count retries and
+verification calls as extra calls. Inspect final claims against the sources,
+including names, zero-based rows, graph direction and coverage. Reject
+invented edges and claims of absence beyond the files scanned.
+
+Before running the candidate, freeze the baseline answer and route counts
+for each task and transport. Require at least those counts, at least one
+accepted route and at least one correct answer on an accepted route per
+task and transport. For the overview, compare a single outline against an
+explicit full read. Require two or more correct pairs on the intended
+routes with matching seeds per transport and lower median input for the
+outline. Sum input across all turns, including cached prefixes, schemas,
+skill text and results. Include reasoning in output counts.
+[Stage 8.4 results](opencode-trials.md)
 
 ## Sanitizers and fuzzing
 

@@ -199,5 +199,5 @@ binaries to qualify production latency and memory.
 
 For each new tool also benchmark its own representative workloads and compare
 model-visible schema, skill and response tokens in the OpenCode scenarios.
-Use the established Gemma configuration and record the exact model/runtime
+Use the same model profile across runs and record the exact model/runtime
 revision. Do not substitute token savings for correctness or resource bounds.

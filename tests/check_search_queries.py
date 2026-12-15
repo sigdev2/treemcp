@@ -254,7 +254,7 @@ def check_skill_examples(executable):
     workflows = (guides / "workflows.md").read_text(encoding="utf-8")
     cli = (guides / "cli-call.md").read_text(encoding="utf-8")
     examples = [json.loads(block) for block in re.findall(r"^```json\n(.*?)\n```$", workflows, re.M | re.S)]
-    commands = re.findall(r"call (\w+) --args - <<'JSON'\n(.*?)\nJSON$", cli, re.M | re.S)
+    commands = re.findall(r"call (\w+) --args - <<'JSON'\n(.*?)\nJSON$", cli + "\n" + workflows, re.M | re.S)
     with wire_session(executable, root.parent, "--workspace-mode", "multi-project") as (_, _, request):
         workspace_id = checked_project(request, root)
 
@@ -291,10 +291,11 @@ def check_skill_examples(executable):
         assert match["path"] == qt["path"] and match["captures"][0]["range"]["startRow"] == 1, match
         python_batch, batch = example("batch_search")
         assert not batch["incomplete"] and not batch["truncated"] and batch["stats"]["treeBuilds"] == 2, batch
-        actual = {item["id"]: sorted((m["path"], m["captures"][0]["text"]) for m in item["matches"])
+        actual = {item["id"]: sorted((match["path"], capture["range"]["startRow"], capture["text"])
+                                     for match in item["matches"] for capture in match["captures"])
                   for item in batch["items"]}
-        assert actual == {"functions": [("src/task.py", "dispatch"), ("src/worker.py", "refresh")],
-                          "classes": [("src/worker.py", "Worker")]}, actual
+        assert actual == {"functions": [("src/task.py", 0, "dispatch"), ("src/worker.py", 1, "refresh")],
+                          "classes": [("src/worker.py", 0, "Worker")]}, actual
         python_batch["queries"][1]["query"] = "(missing_node)"
         python_batch["maxTotalMatches"] = 1
         partial = request("tools/call", {"name": "batch_search", "arguments": python_batch})["structuredContent"]
@@ -302,6 +303,12 @@ def check_skill_examples(executable):
         assert partial["truncated"] and partial["incomplete"], partial
         assert functions["truncated"] and len(functions["matches"]) == 1, functions
         assert classes["incomplete"] and classes["error"]["byteOffset"] == 1 and not classes["matches"], classes
+
+        module, api = example("file_skeleton")
+        assert module["path"] == "src/task.py" and not api["incomplete"] and not api["truncated"], api
+        entry, = api["entries"]
+        assert entry["parent"] is None and entry["range"]["startRow"] == 0, entry
+        assert entry["signature"] == "def dispatch():" and not entry["signatureTruncated"], entry
 
         source, outline = example("file_skeleton")
         assert [e["signature"] for e in outline["entries"]] == ["class Cache", "static int size()", "static void clear()"]
@@ -319,7 +326,18 @@ def check_skill_examples(executable):
         site, = graph["unresolved"]
         assert (site["spelling"], site["reason"], site["range"]["startRow"]) == ("other.clear", "dynamic", 10), site
 
-        _, chain = example("call_graph")
+        limited, scan = example("call_graph")
+        assert limited == dict(source, qualifiedName="Cache::clear", direction="callers", depth=1,
+                               paths=["navigation"], maxFiles=1), limited
+        assert scan["scope"]["files"] == ["navigation/cache.h"] and scan["nodes"] == graph["nodes"][:1], scan
+        assert scan["incomplete"] and scan["truncated"] and not scan["edges"], scan
+
+        direct_args, direct = example("call_graph")
+        chain_args, chain = example("call_graph")
+        assert direct_args == dict(chain_args, depth=1), direct_args
+        assert direct["depth"] == 1 and not direct["incomplete"] and not direct["truncated"], direct
+        assert direct["nodes"] == chain["nodes"][:2] and direct["edges"] == chain["edges"][:1], direct
+        assert direct["nodes"][0]["range"]["startRow"] == 2, direct
         assert chain["direction"] == "callees" and chain["depth"] == 2, chain
         assert not chain["incomplete"] and not chain["truncated"], chain
         assert [n["qualifiedName"] for n in chain["nodes"]] == ["main", "reset", "Cache::clear"], chain

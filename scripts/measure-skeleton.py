@@ -1,4 +1,4 @@
-"""Count raw source and compact file_skeleton payload tokens using a local Gemma GGUF."""
+"""Count raw source and compact file_skeleton payload tokens using a local GGUF."""
 
 import argparse
 import json

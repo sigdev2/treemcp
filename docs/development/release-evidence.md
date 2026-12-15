@@ -49,8 +49,7 @@ On Windows, OpenCode 2.1.4 ran in standalone direct-tool mode against the
 signed ZIP's executable (SHA-256
 `6306bd4acd17717d504f1ff1d7aff9ffe59b375740190e741c4e7932983b5538`).
 The runner loaded the ZIP's project config, skill, CLI reference and fixtures
-into a temporary Git project. It used MCP `2025-11-25`, Git Bash and local
-Gemma 4 26B A4B IT QAT UD-Q4_K_XL via llama.cpp b11748, a 16,384-token
+into a temporary Git project. It used MCP `2025-11-25`, Git Bash, a 16,384-token
 context and a ten-step OpenCode build agent. The
 [runner at the release tag](https://github.com/sigdev2/treemcp/blob/v1.0.0/tests/check_opencode.py)
 checked that the combined scenario returned an invalid query. The exact input
@@ -144,14 +143,13 @@ The five MCP scenarios passed. The validation call sent `(missing_node)` as C
 and received `Unknown node type` at byte offset 1. After tightening the CLI
 guide and runner, both fallback scenarios passed with `--workers 2`. Each read
 the guide and made one shell call. The missing-executable case reported the
-launch diagnostic immediately. The client used Git Bash and local Gemma 4
-26B A4B IT QAT UD-Q4_K_XL served by llama.cpp b11748.
+launch diagnostic immediately. The client used Git Bash.
 
 
 ## Earlier verification
 
 | Build | Recorded result |
 | --- | --- |
-| 0.1.0, Windows, 2026-11-26 | OpenCode 2.1.4 passed six MCP scenarios with local Gemma 4 26B A4B QAT Q4 on llama.cpp b11748. The disabled-server scenario preceded CLI fallback support. Executable SHA-256 `4b4844bfac60c62590c163c79e79d176e64ef5c83fa908697f42f66ee864b1f2`. |
+| 0.1.0, Windows, 2026-11-26 | OpenCode 2.1.4 passed six MCP scenarios. The disabled-server scenario preceded CLI fallback support. Executable SHA-256 `4b4844bfac60c62590c163c79e79d176e64ef5c83fa908697f42f66ee864b1f2`. |
 | 7.3 hardening | Seven TSan suites passed three local runs. Seeded fuzzing reached 900 seconds per target. Hosted Linux Release completed 1,110 rounds of the 30-second soak. [CI run](https://github.com/sigdev2/treemcp/actions/runs/46298290570) |
 | 7.5 signed candidate | Commit `1d3f41476e88038dde8f304b20116b957c826501` passed 12 jobs. Both archive inventories, every file hash and the signing identity were verified. A modified ZIP and a modified manifest failed verification. [Candidate run](https://github.com/sigdev2/treemcp/actions/runs/46353500848) |

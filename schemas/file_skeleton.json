@@ -1,6 +1,6 @@
 {
   "name": "file_skeleton",
-  "description": "Outline one file with an explicit grammar in source order, without function bodies. For MCP, pass the workspaceId from check_workspace. Use qualifiedName and range.startByte to distinguish nested declarations and overloads.",
+  "description": "Get API signatures without bodies, or select an unknown definition by signature. Pass its qualifiedName and range.startByte as startByte to call_graph. For a known function and file, trace calls directly with call_graph. For MCP, pass the workspaceId from check_workspace.",
   "inputSchema": {
     "type": "object",
     "properties": {

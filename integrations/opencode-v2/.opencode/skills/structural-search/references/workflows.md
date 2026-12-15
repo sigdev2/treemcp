@@ -77,7 +77,10 @@ For a qualified C++ call, filter both identifiers to exclude
 ## Which functions and classes occur under src?
 
 Share the scope for independent queries. Group the results by ID.
-Here `functions` finds `dispatch` and `refresh`, while `classes` finds `Worker`.
+Here `functions` finds `dispatch` at `src/task.py:0` and `refresh` at
+`src/worker.py:1`. The `classes` group contains `Worker` at `src/worker.py:0`.
+These are name captures. Two names in the same file do not establish
+that one encloses the other. For an inventory, report these groups and stop.
 If one item fails, keep the other item's evidence and check its flags.
 
 ```json
@@ -94,6 +97,19 @@ If one item fails, keep the other item's evidence and check its flags.
   }
 }
 ```
+
+## What functions does one module declare?
+
+For a signature overview, request just the outline.
+
+```json
+{"name":"file_skeleton","arguments":{"workspaceId":"<id>","language":"python","path":"src/task.py"}}
+```
+
+The complete result contains one top-level function. Answer
+`def dispatch():` at `src/task.py:0`. Even a short outline includes
+class declarations when present. An explicit export list or a re-export
+would require separate evidence if the user asks about runtime visibility.
 
 ## Which method on this unfamiliar class exposes a clear operation, and who calls it?
 
@@ -147,13 +163,33 @@ and cite the edge's range. An example answer is
 > `navigation/jobs.cpp` but the two-file limit skipped `navigation/start.cpp`.
 > There may be more callers.
 
-If complete caller coverage matters, repeat the incoming request with a
-sufficient file budget and recheck the flags.
+If the user needs complete coverage and allows a wider scan, increase
+the file budget and recheck the flags.
+
+## Who calls a known method within a one-file budget?
+
+Start directly from the supplied definition. Keep the requested directory
+in `paths` and apply the budget to the graph itself.
+
+```json
+{"name":"call_graph","arguments":{"workspaceId":"<id>","language":"cpp","path":"navigation/cache.h","paths":["navigation"],"qualifiedName":"Cache::clear","direction":"callers","depth":1,"maxFiles":1}}
+```
+
+> The scan reached its limit after reading only `navigation/cache.h`.
+> It found `Cache::clear` at row 7 and no callers in that file.
+> Other files may contain callers.
 
 ## How can main reach the cache?
 
-Start from the known unique definition of `main`. A two-hop outgoing graph
-covers the intermediate call and includes the file skipped above.
+For **direct calls only**, use depth 1.
+
+```json
+{"name":"call_graph","arguments":{"workspaceId":"<id>","language":"cpp","path":"navigation/start.cpp","paths":["navigation"],"qualifiedName":"main","direction":"callees","depth":1}}
+```
+
+`main` calls `reset` at `navigation/start.cpp:4`. Row 2 is the definition
+of `main`. For a **two-hop chain**, start with the following request
+instead. It includes the intermediate call in the same result.
 
 ```json
 {
@@ -173,3 +209,104 @@ covers the intermediate call and includes the file skipped above.
 The edges give `main` → `reset` → `Cache::clear`. The call sites are
 `navigation/start.cpp` and `navigation/jobs.cpp`, both at row 4 (line 5).
 This describes a syntactic call path. Runtime execution depends on the program.
+
+## More calls in a POSIX shell
+
+Set `project_root` to the absolute editor root in each shell session as in
+the [CLI guide](cli-call.md). In PowerShell substitute the tool name and
+JSON in the guide's here-string template. Run only the calls needed for
+the task.
+
+### Check an unfamiliar Python pattern
+
+Inspect a snippet, then validate the query before the single-file search.
+Stop on `valid: false` and check the diagnostic's byte offset.
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call syntax_tree --args - <<'JSON'
+{"language":"python","source":"def refresh(self): pass","maxDepth":2}
+JSON
+```
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call query_validate --args - <<'JSON'
+{"language":"python","query":"(function_definition name: (identifier) @name)"}
+JSON
+```
+
+### Find qualified QObject::connect calls
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call structural_search --args - <<'JSON'
+{"language":"cpp","path":"src/widget.cpp","query":"((call_expression function: (qualified_identifier scope: (namespace_identifier) @owner name: (identifier) @method)) (#eq? @owner \"QObject\") (#eq? @method \"connect\"))","maxMatches":5}
+JSON
+```
+
+### Search for Python functions and classes together
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call batch_search --args - <<'JSON'
+{
+  "paths": ["src"],
+  "queries": [
+    {"id":"functions","language":"python","query":"(function_definition name: (identifier) @name)"},
+    {"id":"classes","language":"python","query":"(class_definition name: (identifier) @name)"}
+  ],
+  "maxTotalMatches": 10
+}
+JSON
+```
+
+### Outline one module
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call file_skeleton --args - <<'JSON'
+{"language":"python","path":"src/task.py"}
+JSON
+```
+
+### Outline a class and trace a selected method's callers
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call file_skeleton --args - <<'JSON'
+{"language":"cpp","path":"navigation/cache.h"}
+JSON
+```
+
+Wait for the outline. For an overview, stop once the signatures suffice.
+For incoming calls use the selected function's `qualifiedName` and
+`range.startByte`. Here `Cache::clear` starts at byte 79. The example's
+two-file budget deliberately leaves the scan incomplete.
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call call_graph --args - <<'JSON'
+{"language":"cpp","path":"navigation/cache.h","qualifiedName":"Cache::clear","startByte":79,"direction":"callers","depth":1,"paths":["navigation"],"maxFiles":2}
+JSON
+```
+
+Only `reset` has a resolved edge to `Cache::clear` in these two files.
+Report the unresolved `other.clear()` separately and mention the skipped file.
+
+### Limit a caller scan to the root file
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call call_graph --args - <<'JSON'
+{"language":"cpp","path":"navigation/cache.h","paths":["navigation"],"qualifiedName":"Cache::clear","direction":"callers","depth":1,"maxFiles":1}
+JSON
+```
+
+### Trace direct calls from main
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call call_graph --args - <<'JSON'
+{"language":"cpp","path":"navigation/start.cpp","paths":["navigation"],"qualifiedName":"main","direction":"callees","depth":1}
+JSON
+```
+
+### Trace two hops from main
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call call_graph --args - <<'JSON'
+{"language":"cpp","path":"navigation/start.cpp","qualifiedName":"main","direction":"callees","depth":2,"paths":["navigation"]}
+JSON
+```

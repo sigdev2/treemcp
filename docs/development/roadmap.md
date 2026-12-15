@@ -34,7 +34,7 @@ root a call graph.
   the same runner. Compare both results to hand-authored outlines on Windows and
   Linux, including empty files, non-ASCII names and a unique sentinel inside a
   body that must never appear in the response. Measure the serialized result
-  with the Gemma tokenizer on short files and files dominated by function bodies.
+  with the same tokenizer on short files and files dominated by function bodies.
   [Tool contract](../user/tools.md#outline-a-file) · [Token measurements](testing.md#file-skeleton-token-cost)
 
 ### 8.2 Trace callers and callees
@@ -96,32 +96,73 @@ root a call graph.
   unresolved dispatch and zero-based rows in the final answer.
   [Example checks](testing.md#opencode)
 
-### 8.4 Verify tool selection and token cost with Gemma
+### 8.4 Verify tool selection and token cost in OpenCode
 
-- [ ] Extend the existing OpenCode 2.1.4 harness with the instruction-tuned
-  Gemma 4 26B A4B. Reuse the documented QAT Q4 / llama.cpp setup as a baseline.
+- [x] Run the OpenCode 2.1.4 scenarios against a fixed model profile.
   Record the exact model and tokenizer revisions, quantization, runtime build,
   chat template, decoding settings, context limit, skill and executable revision.
-  [Existing client runs](release-evidence.md#opencode-scenarios) and
-  [Google's model card](https://huggingface.co/google/gemma-4-26B-A4B-it)
-- [ ] Give the model task-only prompts for every row above, plus ambiguous roots,
+  [Client scenarios](testing.md#opencode)
+- [x] Give the model task-only prompts for every row above, plus ambiguous roots,
   incomplete scans and disabled MCP. Run connected MCP and CLI fallback against
   the same fixtures. Score actual tool names, arguments, order, calls and final
   path/line evidence against acceptable routes and hand-labelled answers. Include
   a case solved with one skeleton, one requiring a batch and one requiring the
   skeleton-to-graph sequence. Reject invented edges and unqualified absence
   claims on partial results.
-- [ ] Run paired trials on held-out prompts with the current and revised skills
+- [x] Run paired trials on held-out prompts with the current and revised skills
   against the same tools and model. For file-overview tasks also compare with
   reading the full file. Record repeated-run success counts, unnecessary calls,
   full-file reads, latency and model-visible input/output tokens, including tool
   schemas, skill text and results. Publish per-task outcomes and variability.
-  Accept the new workflow when fixture contracts pass, existing tasks retain
+  Set routing reliability targets from the baseline before evaluating the
+  revised skill.
+- [x] Accept the new workflow when fixture contracts pass, existing tasks retain
   correctness and correct overview answers on body-heavy files use fewer median
-  input tokens than full reads. Set routing reliability targets from the baseline
-  before evaluating the revised skill.
+  input tokens than full reads. The revised skill gave 28 correct answers
+  and followed 27 accepted routes in 28 trials. Median overview input fell by
+  3.3% on MCP and 11.9% on CLI compared with full reads.
+  [Paired results](opencode-trials.md)
 
-### 8.5 Qualify post-MVP runtime limits
+### 8.5 Plan searches and verify results deterministically
+
+The model specifies the question, scope and evidence it needs. TreeMCP
+chooses the search strategy, validates arguments and reports what the
+results support. Keep the existing low-level tools available for custom
+queries and preserve their MCP and CLI contracts.
+
+- [ ] Share one request planner between MCP and CLI. Normalize the operation,
+  grammar, target, explicit file or directory scope, filters, limits and
+  output fields. Reject conflicting or unsupported combinations before
+  execution. Expose the same plan through an optional `dryRun` without
+  requiring an extra validation call or claiming that files were scanned.
+- [ ] Start `symbol_search` with built-in templates for the Python definitions
+  in the [8.4 tasks](opencode-trials.md#task-contracts). Choose a single
+  search or a batch of independent queries with shared scope. For name-only
+  results, capture identifiers and locations without function bodies.
+- [ ] Use `file_skeleton` for outlines. For caller and callee requests, resolve
+  a known root directly or select a unique declaration by signature within
+  the request. Pass its location internally to `call_graph`. Return bounded
+  candidates for ambiguous roots and diagnose stale selections. Never guess
+  an overload or silently narrow a directory search to the root file.
+- [ ] Define a compact result contract for planned searches. Report status,
+  requested and scanned scope, limits reached, per-item failures, evidence
+  and the next action. Distinguish complete empty results from partial scans,
+  clipped output, ambiguous targets, invalid requests, unsupported operations
+  and execution failures. State when an absence claim is justified within
+  the scanned scope and flag unresolved dispatch even on a complete scan.
+- [ ] Move workspace selection, one retry for a stale workspace ID and CLI
+  fallback on unavailable MCP into the OpenCode integration. Keep query,
+  permission and scope errors on the active transport. Simplify the skill
+  to describe intent, ask for missing choices and cite supported findings.
+- [ ] Test plan and result parity across MCP and CLI on Windows and Linux.
+  Cover invalid arguments, overloads, partial batches, file limits and
+  unresolved calls. Repeat the [8.4 comparison](testing.md#tool-selection-and-token-cost)
+  with fresh prompts and predefined routes for the new tools. Preserve
+  answer correctness and overview savings. Compare repeated route choices,
+  unnecessary calls, latency and total model-visible tokens, including
+  schemas, against the 8.4 workflow.
+
+### 8.6 Qualify post-MVP runtime limits
 
 - [ ] Calibrate admission weights, batch costs and intermediate memory budgets
   for the existing scheduler and the new navigation tools. Follow the
@@ -145,8 +186,9 @@ root a call graph.
 
 ### 9.2 Search symbols using built-in templates
 
-- [ ] Implement `symbol_search` with grammar, file or scoped paths, symbol kind
-  and optional name criteria. Return compact names, qualification where supported,
+- [ ] Extend the [8.5 planner](#85-plan-searches-and-verify-results-deterministically)
+  and `symbol_search` to the remaining grammars and symbol kinds. Support
+  optional name criteria. Return compact names, qualification where supported,
   signatures and source ranges; reuse existing workspace traversal and filters.
 - [ ] Provide versioned, built-in templates and a per-grammar kind matrix. Cover
   common declarations (functions, methods, classes, types, variables and imports)
@@ -165,7 +207,7 @@ root a call graph.
   after a location-based search and symbol lookup before custom Tree-sitter
   queries. Include unsupported grammar and partial-result cases.
 - [ ] Benchmark latency, memory, read/parse counts and model-visible token cost.
-  Run Gemma task-only scenarios against the same baseline and qualify the stage
+  Run task-only scenarios against the same baseline and qualify the stage
   using the [acceptance gates](testing.md#post-mvp-acceptance).
 
 ## 10. Source analysis and query diagnostics
@@ -201,5 +243,5 @@ root a call graph.
 - [ ] Extend the OpenCode skill and CLI reference with metrics-driven code review
   and query diagnostics; explain when the lighter `query_validate` suffices.
 - [ ] Benchmark scoped metrics and explanation overhead, verify resource budgets
-  and run the Gemma routing/token scenarios. Qualify the stage using the
+  and run the OpenCode routing/token scenarios. Qualify the stage using the
   [acceptance gates](testing.md#post-mvp-acceptance).

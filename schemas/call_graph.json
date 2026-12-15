@@ -1,6 +1,6 @@
 {
   "name": "call_graph",
-  "description": "Trace callers or callees of one definition. Pass language, path, qualifiedName and optionally startByte from file_skeleton (range.startByte). Add paths for cross-file lookup. Root is nodes[0]. Edges use node indices. Inspect ambiguous, unresolved, scope and completion flags. For MCP pass the workspaceId from check_workspace.",
+  "description": "Trace callers or callees directly by qualifiedName. For a directory search always supply BOTH path and paths, e.g. path='lib/main.cpp', paths=['lib']. Set depth to the requested hop count. After file_skeleton copy range.startByte into startByte. Root is nodes[0]. Cite edges at the caller's path and edge startRow. Inspect ambiguous, unresolved, scope and completion flags. For MCP pass the workspaceId from check_workspace.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -9,7 +9,7 @@
       "workspaceId": {"type": "string", "minLength": 1, "maxLength": 64, "x-maxUtf8Bytes": 64},
       "deadlineMs": {"type": "integer", "minimum": 1, "maximum": 300000, "default": 30000},
       "paths": {
-        "description": "Additional lookup scope. The root file is always included once. Omit to search only the root file.",
+        "description": "Directories or files to search, e.g. ['lib'] or ['.'] for the whole project. Omitting paths restricts lookup to the root file.",
         "type": "array",
         "minItems": 1,
         "maxItems": 64,
@@ -27,10 +27,10 @@
         "items": {"type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512}
       },
       "qualifiedName": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024},
-      "startByte": {"type": "integer", "minimum": 0, "maximum": 8388608, "description": "Exact declaration start, required for duplicate names."},
+      "startByte": {"type": "integer", "minimum": 0, "maximum": 8388608, "description": "Copy range.startByte from the selected skeleton entry. Required for duplicate names."},
       "direction": {"type": "string", "enum": ["callers", "callees"], "default": "callees"},
-      "depth": {"type": "integer", "minimum": 1, "maximum": 8, "default": 1},
-      "maxFiles": {"type": "integer", "minimum": 1, "maximum": 2048, "default": 256},
+      "depth": {"type": "integer", "minimum": 1, "maximum": 8, "default": 1, "description": "1 for direct calls, 2 for a two-hop chain, up to 8."},
+      "maxFiles": {"type": "integer", "minimum": 1, "maximum": 2048, "default": 256, "description": "File budget including the definition file. Keep paths set to the requested scope even when this limit is 1."},
       "maxNodes": {"type": "integer", "minimum": 1, "maximum": 512, "default": 128},
       "maxEdges": {"type": "integer", "minimum": 1, "maximum": 1024, "default": 256, "description": "Combined bound on edges, ambiguous and unresolved sites."}
     },

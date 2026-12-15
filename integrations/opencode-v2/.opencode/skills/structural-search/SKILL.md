@@ -1,84 +1,143 @@
 ---
 name: structural-search
-description: Use TreeMCP to outline a file's API, find syntax patterns, trace callers and callees or follow a call chain in source code.
+description: Use TreeMCP for source definitions, file APIs, syntax patterns, callers, callees and call chains. Includes CLI fallback when MCP is unavailable.
 ---
 
-## Choose the smallest search that answers the question
+# TreeMCP source lookup
 
-Use the tools and limits advertised by the configured TreeMCP server. In
-OpenCode the tool names usually start with `treemcp_`. Check `languages` when
-unsure of grammar IDs, extensions or per-language `file_skeleton` and
-`call_graph` support. Report unsupported combinations. For shared `.h` files
-choose `c` or `cpp` from the project or user request. If unclear, ask or
-report both interpretations separately.
+**No project selected? Stop here.** If several editor projects could own
+the file, ask “Which editor project root should I use?” and wait. Make no
+tool calls, including read or check_workspace. The working directory cannot
+choose between open projects.
 
-| Question | First action after workspace selection | Follow-up |
-| --- | --- | --- |
-| What API does this file expose? | Call `file_skeleton` with one relative `path` and explicit `language`. | Stop if signatures suffice. The outline can include private and nested declarations. For implementation details use a focused capture or read just the chosen range in the client. |
-| Where does this syntax occur? | Use one `structural_search` with the smallest useful capture, e.g. `(function_definition name: (identifier) @name)` for Python. | If unsure of the grammar, inspect a shallow `syntax_tree` and check the query with `query_validate` before searching. |
-| Where do several independent patterns occur in the same files? | Use one `batch_search` with shared `paths` and filters, a unique `id` and explicit `language` per query. | Split different scopes. Check each item and retry only the ones needing correction. |
-| Who calls this method? What does it call? | Use `call_graph` with `direction` set to `callers` or `callees` and `depth: 1`. | Select an unknown or ambiguous root from its skeleton first. Inspect ambiguous call sites before attributing a target. |
-| How does execution reach another function? | Use a bounded `call_graph` from a known endpoint, e.g. `depth: 2` with `callees` from the start or `callers` from the destination. | Follow supported edges until answered or evidence runs out. Widen scope or depth only if a reported boundary affects the answer. |
+Use the absolute editor project root, even from a subdirectory. Use
+project-relative file paths. Skip directory listings and grep.
+Inline source, languages and query_validate need no workspace check or ID.
 
-Use a small match budget. Use `path` for one file and `paths` for a filtered scope. In a graph, `path`
-selects the root file. Add `paths` for cross-file lookup, e.g. `["modules"]`
-for that directory or `["."]` for the selected project.
+## First action for files
 
-Only independent Tree-sitter queries belong in `batch_search`. For a dependent
-graph, wait for `file_skeleton`, choose the function definition by signature
-and copy its `qualifiedName` and `range.startByte` into `qualifiedName` and
-`startByte` with the same grammar, path and project. Refresh a stale selection
-after edits. A known unique definition needs only its qualified name and file
-in the chosen grammar. For example arguments or help interpreting a caller
-scan, see [worked MCP calls](references/workflows.md).
+- Connected MCP → call `treemcp_check_workspace` with projectRoot. Wait for
+  matches=true and a nonempty string workspaceId. Pass it at the top level
+  of each file call, once per batch. Use the advertised tool names
+  (usually prefixed with `treemcp_`).
+- **Check errors stop the search.** If check_workspace fails, including
+  “Structured content does not match the tool's output schema” or capacity
+  errors, report the failure immediately. No retries, CLI or other tools.
+  Also stop on malformed or conflicting results such as a missing ID on
+  a match or an ID on a mismatch.
+- Disabled MCP, missing required tool, a valid `{"matches":false}` or connection loss
+  (`Connection closed`, `MCP server process exited`) → **read the installed
+  [CLI guide](references/cli-call.md) first**. For a project install use
+  `{"path":".opencode/skills/structural-search/references/cli-call.md"}`
+  under the editor root. Wait for the guide before shell. Stay on CLI
+  for this lookup, with the original root and no workspaceId.
+- Recheck on project change or reconnect. For invalid_workspace_id
+  (`Unknown or stale workspaceId`) check the original root once more.
+  Retry on match with the new ID. On mismatch read the CLI guide.
+  Report a second ID failure and stop.
 
-## Select the workspace and transport
+## Choose one plan after setup
 
-Get the absolute editor project root even if the shell is in a subdirectory.
-If several projects could own the task or only a nested directory is known,
-ask which root to use before reading files. Inline `source`, `languages` and
-`query_validate` need no workspace check or ID.
+For a known pattern or definition, make **one TreeMCP call after setup**.
+Substitute real paths and names. Follow explicit user requests for a
+different method. Do not run a second tool to verify a complete result.
 
-Before the first MCP file call, send that absolute `projectRoot` to
-`check_workspace` and wait for its result.
+### File API or signatures → file_skeleton only
 
-| Result | Next action |
-| --- | --- |
-| `matches: true` with a nonempty string `workspaceId` | Call the selected MCP tool. Pass that ID at the top level of each file call, once per batch. |
-| `{"matches":false}`, missing check or required MCP tool, or lost connection (even after a successful check) | **Call `read` next** on the installed [CLI guide](references/cli-call.md). Wait for it before any shell command. |
-| Check error, malformed result or conflicting text and structured data | Report the error and stop. |
+`{"language":"python","path":"lib/util.py"}`
 
-Keep each result with its original connection and root. Recheck on project
-switch or reconnect. For `_meta["treemcp/errorCode"] == "invalid_workspace_id"`
-(text: `Unknown or stale workspaceId. Call check_workspace again.`), recheck
-the original root once and follow the table. Retry with the new ID on a
-match. Report a second ID failure.
+The outline covers classes, functions and methods. For Python module
+functions report public top-level declarations (parent null), copying each
+signature with annotations and range.startRow. If incomplete, truncated,
+hasSyntaxErrors and signatureTruncated are all false, **return the answer
+immediately**, even for one entry. No structural_search or source read
+is needed. Describe declared API only. Inspect a focused range if the
+question requires implementation details or explicit export rules.
 
-### CLI fallback
+### Definitions by pattern → structural_search or batch_search
 
-`Connection closed` and `MCP server process exited` both mean connection loss.
-Read `references/cli-call.md` relative to the loaded skill directory, normally
-`<projectRoot>/.opencode/skills/structural-search/references/cli-call.md`.
-Use the guide's stdin syntax with the configured executable, options and
-original editor root. Drop `workspaceId`, preserve selectors, filters and
-limits, and stay on CLI for this search. If execution is denied, launch fails
-or the command exits nonzero, quote the first diagnostic and stop.
+**Find the Python function defined in a file** → structural_search for
+names and locations. Use path for one file.
+`{"path":"lib/util.py","language":"python","query":"(function_definition name: (identifier) @name)"}`
 
-## Report the evidence and its limits
+Same pattern across a directory → one structural_search with paths.
+`{"paths":["lib"],"language":"python","query":"(function_definition name: (identifier) @name)"}`
+This Python query includes methods and async functions.
 
-- Stay on the current transport for permission, capacity, path and query
-  errors, empty results and partial scans. Report a rejected path with its
-  error and stop that search. A different path requires a new request.
-  For a query diagnostic inspect the node or correct the query before retrying.
-  `byteOffset` counts UTF-8 bytes.
-- Check request diagnostics, `deadlineExceeded` and each batch item's `error`.
-  Check `truncated` (clipped output or a limit), `incomplete` (unfinished work)
-  and `hasSyntaxErrors` (parser recovery) on the result and individual items.
-  Qualify absence by the eligible inputs actually examined.
-- For graphs check `scope` and follow only `edges`. Even for incoming searches,
-  `caller` and `callee` index `nodes` in call order. The edge range belongs to
-  the caller. Keep `ambiguous` candidates and `unresolved` sites separate.
-  A matching method name alone cannot establish dynamic dispatch.
-- Cite the path and source evidence. Rows and UTF-8 byte columns start at zero,
-  ends are exclusive. Row 1 means editor line 2. An empty `captures` array
-  gives no position. Use an explicit capture for locations.
+Several independent patterns in the same scope → one batch_search.
+`{"paths":["lib"],"queries":[{"id":"classes","language":"python","query":"(class_definition name: (identifier) @name)"},{"id":"functions","language":"python","query":"(function_definition name: (identifier) @name)"}]}`
+Share paths and filters. Give each query a unique ID and language. Split
+different scopes. Check each item for errors and coverage.
+
+For these Python inventories capture only identifiers. End the query at
+`@name)`. An outer capture would return bodies. Return the names and capture
+locations grouped as requested. “Include methods” means keep them in the
+function list. Name captures alone cannot establish ownership or absence
+of methods. Stop here unless the user asks for enclosing types.
+
+### Calls from a named function → call_graph directly
+
+Given a function and file, the graph resolves the root itself. Use the
+supplied name as qualifiedName. Skip file_skeleton and omit startByte.
+
+**Direct calls** → one outgoing graph. Add the confirmed workspaceId on MCP.
+`{"language":"cpp","path":"app/main.cpp","paths":["app"],"qualifiedName":"main","direction":"callees","depth":1}`
+
+**Two-hop chain** → change depth to 2 in that same request. Start at
+the first function. Skip outlines of both endpoints.
+
+### Who calls a known method → call_graph directly
+
+Include both path (definition) and paths (scope, e.g. `["."]` for the project).
+For a budget of one file including the root use
+`{"language":"cpp","path":"app/widget.h","paths":["app"],"qualifiedName":"Widget::show","direction":"callers","depth":1,"maxFiles":1}`
+Omit maxFiles unless limiting coverage.
+
+### Which definition matches a signature, then who calls it → two calls
+
+1. For selection by return type or parameters, use file_skeleton on the
+   defining file, e.g. `{"language":"cpp","path":"app/widget.h"}`.
+   Wait for the result. The signatures already contain the types.
+2. Select the matching function entry. Copy **both** qualifiedName and
+   range.startByte into call_graph. For example, if its range starts at byte 86
+   use
+   `{"language":"cpp","path":"app/widget.h","paths":["app"],"qualifiedName":"Widget::show","startByte":86,"direction":"callers","depth":1}`
+
+Before sending the graph after a skeleton, check that **startByte is present**
+at the top level, even when qualifiedName looks unique. Refresh after edits.
+
+### Read the graph
+
+Resolve both edge indices in nodes. Report caller → callee at
+`nodes[caller].path:edge.range.startRow`. Copy the edge row unchanged
+for zero-based citations. Use nodes[0] for the root
+definition. Cite ambiguous and unresolved sites separately. A dynamic site
+alone proves neither a target nor virtual dispatch. Report actual scope
+without guessing about skipped files. For example, “UI::show at app/ui.h:8.
+Partial scan of this header only. No callers found there. Other files may
+contain callers.”
+
+## Evidence and exceptions
+
+- Copy range.startRow for zero-based citations. Row 0 stays 0. Subtract
+  one from the editor's one-based line numbers when using read.
+  Columns count UTF-8 bytes and ends are exclusive. Empty captures lack positions.
+- Check diagnostics, deadlineExceeded, incomplete, truncated, signatureTruncated
+  and hasSyntaxErrors. Limit claims to observed evidence. Stay on the same
+  transport for partial or empty results and tool errors. Respect budgets.
+- Check languages for support. Resolve .h from context or ask. For unfamiliar
+  patterns inspect a shallow syntax_tree and use query_validate. Correct query
+  errors at byteOffset and retry only affected queries. For rejected paths,
+  permission or capacity errors, quote the first diagnostic immediately.
+  Make no further calls, including cleanup.
+- See [worked calls](references/workflows.md) for more examples.
+
+## Before calling a tool
+
+- For MCP file calls, check that the JSON contains the workspaceId from
+  this project's check_workspace, including on multi-hop graphs.
+- Keep the workspace ID for the next question. **Do not call
+  treemcp_release_workspace after a lookup.** Release a project only when
+  closing it. After a complete result, the next step is the final answer.
+- Before a file lookup with MCP disabled, the first tool must be `read`
+  on the skill's `references/cli-call.md`. Wait for it before using shell.

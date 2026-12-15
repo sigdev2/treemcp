@@ -119,7 +119,7 @@ Only bounded strings, ranges and indices survive into resolution. Cap the
 index at 16,384 definitions, 65,536 sites and an 8 MiB accounting budget
 charging 128 bytes per definition, binding or site plus its UTF-16 text.
 This budget excludes container overhead, paths and the current parse. The
-[calibration work](roadmap.md#85-qualify-post-mvp-runtime-limits) covers
+[calibration work](roadmap.md#86-qualify-post-mvp-runtime-limits) covers
 aggregate memory reservations.
 
 Group candidates by lexical owner, file, module or package. Resolve once,
