@@ -78,6 +78,8 @@ if(Python3_Interpreter_FOUND)
     list(APPEND protocol_tests workspace.read-only)
     add_test(NAME search.cli COMMAND "${Python3_EXECUTABLE}"
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_cli.py" "$<TARGET_FILE:treemcp>")
+    add_test(NAME search.plan COMMAND "${Python3_EXECUTABLE}"
+        -B "${CMAKE_CURRENT_SOURCE_DIR}/check_plan.py" "$<TARGET_FILE:treemcp>")
     add_test(NAME search.graph COMMAND "${Python3_EXECUTABLE}"
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_graph.py" "$<TARGET_FILE:treemcp>")
     add_test(NAME search.skeleton COMMAND "${Python3_EXECUTABLE}"
@@ -120,7 +122,7 @@ if(Python3_Interpreter_FOUND)
             -B "${CMAKE_CURRENT_SOURCE_DIR}/check_benchmark.py" "$<TARGET_FILE:treemcp>")
         list(APPEND protocol_tests benchmark.serialization)
     endif()
-    list(APPEND protocol_tests scheduler.stdio search.cli search.queries search.skeleton search.graph workspace.stdio workspace.ignore batch.correctness batch.corpus)
+    list(APPEND protocol_tests scheduler.stdio search.cli search.plan search.queries search.skeleton search.graph workspace.stdio workspace.ignore batch.correctness batch.corpus)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

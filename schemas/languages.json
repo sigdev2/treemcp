@@ -15,11 +15,13 @@
           "type": "object",
           "properties": {
             "id": { "type": "string" },
-            "file_skeleton": {"type": "boolean"},
-            "call_graph": {"type": "boolean"},
+            "operations": {
+              "type": "array",
+              "items": {"type": "string", "enum": ["definitions", "outline", "callers", "callees"]}
+            },
             "extensions": { "type": "array", "items": { "type": "string" } }
           },
-          "required": ["id", "extensions", "file_skeleton", "call_graph"],
+          "required": ["id", "extensions", "operations"],
           "additionalProperties": false
         }
       }

@@ -386,7 +386,7 @@ private:
             return true;
         }
         if (files == options.maxFiles) {
-            report(path, QStringLiteral("Workspace file limit exceeded"), ScanFailure::Scope);
+            report(path, QStringLiteral("Workspace file limit exceeded"), ScanFailure::FileLimit);
             stopped = true;
             return true;
         }

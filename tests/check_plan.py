@@ -1,0 +1,231 @@
+"""Run the same symbol_search contract over stdio MCP and one-shot CLI."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from check_workspace import wire_session, write
+
+
+def check(binary, root, request):
+    def call(args, status):
+        result = request("tools/call", {"name": "symbol_search", "arguments": dict(args, projectRoot=str(root))})
+        cli = subprocess.run([binary, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
+                             input=json.dumps(args).encode(), capture_output=True, check=True, timeout=20)
+        assert not result.get("isError"), result
+        data = result["structuredContent"]
+        assert data == json.loads(cli.stdout) and cli.stdout == (result["content"][0]["text"] + "\n").encode()
+        assert data["status"] == status and data["absenceSupported"] == (status == "empty"), (args, data)
+        assert "projectRoot" not in data.get("plan", {})
+        return data
+
+    names = dict(operation="definitions", kinds="function", scope=["src"], language="python")
+    both = dict(names, kinds=["class", "function"])
+    outline = dict(operation="outline", file="src/a.py", language="python")
+    graph = dict(operation="callers", language="cpp", target="seal", file="flow/vault.h", scope=["flow"])
+    for args in [dict(names, file="src/a.py"), dict(names, scope=["../outside"]), dict(names, include=["src/"]),
+                 dict(outline, maxFiles=2), dict(outline, file="."), dict(outline, exclude=["test"]),
+                 dict(names, depth=1), dict(names, query="bad"), dict(names, maxMatches=0),
+                 dict(graph, target=" "), dict(graph, signature="void seal()", startByte=1),
+                 {k: v for k, v in graph.items() if k != "scope"}, dict(graph, maxMatches=2)]:
+        call(dict(args, dryRun=True), "invalid")
+    call(dict(names, dryRun="true"), "invalid")
+    call(dict(names, language="cpp"), "unsupported")
+    call(dict(names, operation="unknown"), "unsupported")
+    call(dict(names, language="unknown"), "unsupported")
+    call(dict(graph, language=None), "invalid")
+    call({k: v for k, v in graph.items() if k != "language"}, "invalid")
+    call({k: v for k, v in names.items() if k != "language"}, "invalid")
+    for bad in ([], "", ["function", "function"], ["class", 1], ["function", "class", "function"], "variable"):
+        call(dict(names, kinds=bad), "invalid")
+    for bad in ([], 0, ["src", None], [""]):
+        call(dict(names, scope=bad), "invalid")
+    for bad in (dict(outline, kinds="function"), dict(graph, kinds=["class"]), dict(names, paths=["src"]),
+                dict(outline, path="other.py"), dict(outline, language="cpp")):
+        call(bad, "invalid")
+    plans = []
+    for args in (names, both, outline, graph):
+        prior = call(dict(args, dryRun=True), "planned")
+        assert not {"scanned", "evidence"}.intersection(prior)
+        plans.append(prior["plan"])
+    assert [plan["strategy"] for plan in plans] == [
+        "structural_search", "batch_search", "file_skeleton", "call_graph"]
+    assert call(dict(names, kinds=["function"], scope="src", dryRun=True), "planned")["plan"] == plans[0]
+    assert call(dict(both, kinds=["function", "class"], dryRun=True), "planned")["plan"] == plans[1]
+    assert call(dict(operation="definitions", language="python", scope="src", dryRun=True), "planned")["plan"] == plans[1]
+    assert call(dict(operation="outline", file="src/a.py", dryRun=True), "planned")["plan"] == plans[2]
+    for suffix, grammar in [("C", "cpp"), ("hh", "cpp"), ("hpp", "cpp"), ("hxx", "cpp"),
+                            ("c", "c"), ("tsx", "tsx"), ("pyi", "python"), ("java", "java")]:
+        inferred = call(dict(operation="outline", file="src/a." + suffix, dryRun=True), "planned")
+        assert inferred["plan"]["language"] == grammar
+    call(dict(operation="outline", file="unknown.txt"), "invalid")
+    call(dict(graph, language="python"), "invalid")
+    call(dict(outline, operation="functions"), "unsupported")
+    call(dict(names, operation="classes_and_functions"), "unsupported")
+    call(outline, "failed")
+    write(root, "src/a.py", "class Worker:\n    async def refresh(self): return 'secret body'\n")
+    write(root, "src/b.py", "def dispatch(): pass\n")
+    write(root, "flow/vault.h", "struct Gauge {\n    static int seal() { return 1; }\n};\n\n"
+          "struct Vault {\n    static void seal() {}\n};\n")
+    write(root, "flow/jobs.cpp", '#include "vault.h"\nvoid store() {\n    Vault::seal();\n}\n'
+          "template<class T>\nvoid indirect(T& item) {\n    item.seal();\n}\n")
+    write(root, "flow/entry.cpp", "void store();\nint launch() {\n    store();\n    return 0;\n}\n")
+    for args, plan in zip((names, both, outline, graph), plans):
+        assert call(args, "ambiguous" if args == graph else "complete")["plan"] == plan
+    def search(*args, reject=False):
+        result = subprocess.run([binary, "--workspace-root", root, "search", *args],
+                                cwd=root / "src", capture_output=True, timeout=20)
+        if reject:
+            assert result.returncode == 2 and result.stderr and not result.stdout, (args, result)
+            return
+        assert result.returncode == 0 and not result.stderr, (args, result)
+        return json.loads(result.stdout)
+
+    batch = call(both, "complete")
+    assert search("definitions", "--scope", "src", "--language", "python",
+                  "--kind", "class", "--kind", "function") == batch
+    assert search("outline", "--file", "src/a.py") == call(outline, "complete")
+    assert search("definitions", "--language", "python", "--scope", "src", "--kind", "function",
+                  "--include", "*.py", "--exclude", "a.py", "--max-matches", "1", "--deadline-ms", "10000") == call(
+                      dict(names, include=["*.py"], exclude=["a.py"], maxMatches=1, deadlineMs=10000), "complete")
+    assert search("outline", "--file", "src/a.py", "--scope", "src")["status"] == "invalid"
+    assert search("definitions", "--file", "src/a.py", "--kind", "function",
+                  "--kind", "function")["status"] == "invalid"
+    assert search("definitions", "--scope", "src", "--scope", "flow", "--language", "python",
+                  "--dry-run") == call(dict(both, scope=["src", "flow"], dryRun=True), "planned")
+    for args in [("--file", "a", "--file", "b"), ("--max-files", "abc"), ("--args", "{}"),
+                 ("--project-root", "other"), ("extra",)]:
+        search("outline", *args, reject=True)
+    assert batch["scanned"]["treeBuilds"] == 2 and "secret body" not in json.dumps(batch)
+    classes, functions = batch["evidence"]["items"]
+    assert [entry["name"] for entry in classes["matches"]] == ["Worker"]
+    assert [(e["name"], e["range"]["startRow"]) for e in functions["matches"]] == [("refresh", 1), ("dispatch", 0)]
+    clipped = call(dict(both, maxMatches=1), "clipped")
+    assert [item["status"] for item in clipped["evidence"]["items"]] == ["complete", "clipped"]
+    assert clipped["limitsReached"] == ["maxMatches"]
+    partial = call(dict(both, maxFiles=1), "partial")
+    assert partial["scanned"]["files"] == ["src/a.py"] and partial["limitsReached"] == ["maxFiles"]
+    assert all(item["status"] == "partial" for item in partial["evidence"]["items"])
+    call(dict(names, kinds="class", include=["src/*.py"], exclude=["a.py"]), "empty")
+    call(dict(outline, operation="definitions", kinds="function"), "complete")
+    assert call(dict(outline, maxEntries=1), "clipped")["limitsReached"] == ["maxEntries"]
+    assert call(dict(outline, maxSignatureBytes=3), "clipped")["limitsReached"] == ["maxSignatureBytes"]
+    call(dict(names, scope=["src", "missing"]), "partial")
+    write(root, "src/b.py", "class " + "X" * 1050 + ": pass\n")
+    names_by_kind = call(both, "clipped")["evidence"]["items"]
+    assert names_by_kind[0]["matches"][-1]["nameTruncated"]
+    assert names_by_kind[1]["status"] == "complete"
+    write(root, "src/b.py", "def bad(:\n")
+    call(names, "partial")
+    ambiguous = call(graph, "ambiguous")
+    assert [e["startByte"] for e in ambiguous["candidates"]] == [19, 74], ambiguous
+    traced = call(dict(graph, signature="void seal()"), "complete")
+    assert search("callers", "--file", "flow/vault.h", "--scope", "flow", "--target", "seal",
+                  "--signature", "void seal()", "--language", "cpp") == traced
+    assert traced["unresolvedDispatch"] and traced["scanned"]["treeBuilds"] == 3
+    evidence = traced["evidence"]
+    assert evidence["nodes"][0]["qualifiedName"] == "Vault::seal"
+    assert evidence["nodes"][0]["range"]["startByte"] == 74
+    assert evidence["edges"][0]["range"]["startRow"] == 2
+    assert evidence["unresolved"][0]["range"]["startRow"] == 6
+    assert call(dict(graph, target="Vault::seal", startByte=74), "complete")["evidence"] == evidence
+    call(dict(graph, signature="float seal()"), "stale")
+    call(dict(graph, target="Vault::seal", startByte=19), "stale")
+    only = call(dict(graph, target="Vault::seal", maxFiles=1), "partial")
+    qualified = dict(operation="callers", file="flow/vault.h", scope="flow", target="Vault::seal", maxFiles=1)
+    assert call(qualified, "partial") == only
+    assert call(dict(qualified, dryRun=True), "planned")["plan"] == only["plan"]
+    assert search("callers", "--file", "flow/vault.h", "--scope", "flow", "--target", "Vault::seal",
+                  "--max-files", "1") == only
+    call(dict(qualified, language="c"), "invalid")
+    call(dict(qualified, file="flow/vault.unknown"), "invalid")
+    call(dict(operation="outline", file="flow/vault.h"), "invalid")
+    assert only["limitsReached"] == ["maxFiles"] and only["scanned"]["files"] == ["flow/vault.h"]
+    chain = dict(graph, operation="callees", file="flow/entry.cpp", target="launch", depth=2)
+    assert len(call(chain, "complete")["evidence"]["edges"]) == 2
+    assert call(dict(chain, maxEdges=1), "clipped")["limitsReached"] == ["maxEdges"]
+    call(dict(chain, maxNodes=1), "clipped")
+    write(root, "flow/vault.h", "".join(f"void seal(Type{i} x) {{}}\n" for i in range(12)))
+    overloads = call(graph, "ambiguous")
+    assert overloads["clipped"] and len(overloads["candidates"]) == 8
+    call(dict(graph, signature="void seal(Type9 x)", scope=[graph["file"]]), "empty")
+    call(dict(graph, signature="void seal()"), "stale")
+
+    write(root, "lib/cache.hpp", "struct Cache { static void clear() {} };\n")
+    write(root, "lib/use.cpp", '#include "cache.hpp"\nvoid reset() { Cache::clear(); }\n')
+    header = dict(file="lib/cache.hpp", operation="outline")
+    assert call(header, "complete")["plan"]["language"] == "cpp"
+    call(dict(header, language="c"), "invalid")
+    callers = call(dict(header, operation="callers", scope="lib", target="clear"), "complete")
+    assert callers["plan"]["language"] == "cpp"
+    assert search("callers", "--file", "lib/cache.hpp", "--scope", "lib", "--target", "clear") == callers
+    nodes = callers["evidence"]["nodes"]
+    edge, = callers["evidence"]["edges"]
+    assert nodes[edge["caller"]]["qualifiedName"] == "reset"
+    assert nodes[edge["callee"]]["qualifiedName"] == "Cache::clear"
+
+
+def check_roots(binary, parent):
+    a, b = parent / "A", parent / "B with spaces"
+    for root, name in ((a, "first"), (b, "second"), (b / "nested", "decoy")):
+        write(root, "src/same.py", f"def {name}(): pass\n")
+    args = dict(operation="definitions", file="src/same.py", kinds="function")
+
+    def params(root):
+        return dict(name="symbol_search", arguments=dict(args, projectRoot=str(root)))
+
+    def found(data):
+        assert data["status"] == "complete", data
+        hit, = data["evidence"]["items"][0]["matches"]
+        return hit["name"]
+
+    with wire_session(binary, a, cwd=b / "nested") as (_, _, request):
+        assert found(request("tools/call", params(a))["structuredContent"]) == "first"
+        for invalid in (dict(args, projectRoot=str(b)), dict(args, workspaceId="ignored")):
+            cli = subprocess.run([binary, "--workspace-root", a, "call", "symbol_search", "--args", "-"],
+                                 input=json.dumps(invalid).encode(), capture_output=True, timeout=20)
+            if "projectRoot" in invalid:
+                assert cli.returncode == 0 and json.loads(cli.stdout)["status"] == "invalid"
+            else:
+                assert cli.returncode == 1 and not cli.stdout
+        mismatch = request("tools/call", params(b))["structuredContent"]
+        assert mismatch["status"] == "projectMismatch" and "evidence" not in mismatch and "scanned" not in mismatch
+        for invalid in (dict(args), dict(args, projectRoot="."), dict(args, projectRoot=str(a / ".." / "B"))):
+            reply = request("tools/call", dict(name="symbol_search", arguments=invalid))
+            assert reply.get("isError") or reply["structuredContent"]["status"] == "invalid", reply
+        for root, expected in ((b, "second"), (a, "first")):
+            output = subprocess.check_output([binary, "--workspace-root", root, "search", "definitions",
+                                              "--file", "src/same.py", "--kind", "function"], cwd=b / "nested")
+            assert found(json.loads(output)) == expected
+        assert found(request("tools/call", params(a))["structuredContent"]) == "first"
+    with wire_session(binary, parent, "--workspace-mode", "multi-project") as (send, receive, request):
+        pending = {send("tools/call", params(a)): "first", send("tools/call", params(b)): "second"}
+        while pending:
+            response, _ = receive()
+            assert found(response["result"]["structuredContent"]) == pending.pop(response["id"])
+        write(parent, "build/src/same.py", "def ignored(): pass")
+        denied = request("tools/call", params(parent / "build"))
+        assert denied.get("isError"), denied
+        assert request("tools/call", params(parent))["structuredContent"]["status"] == "projectMismatch"
+        # Per-call selection never consumes a slot in the custom-query registry.
+        for i in range(65):
+            project = parent / f"ephemeral-{i}"
+            write(project, "src/same.py", f"def answer_{i}(): pass\n")
+            assert found(request("tools/call", params(project))["structuredContent"]) == f"answer_{i}"
+
+
+if __name__ == "__main__":
+    exe = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory() as directory:
+        workspace = Path(directory) / "project"
+        workspace.mkdir()
+        check_roots(exe, workspace.parent)
+        with wire_session(exe, workspace.parent, "--workspace-mode", "multi-project") as session:
+            check(exe, workspace, session[2])
+        with wire_session(exe, workspace, "--max-batch-queries", "1") as (_, _, request):
+            result = request("tools/call", {"name": "symbol_search", "arguments": {
+                "language": "python", "operation": "definitions", "projectRoot": str(workspace),
+                "scope": ["."], "dryRun": True}})
+            assert result["structuredContent"]["status"] == "invalid"

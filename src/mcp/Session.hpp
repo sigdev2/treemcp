@@ -55,6 +55,7 @@ private:
         FileJobs files;
         std::thread* coordinator = nullptr;
         bool graph = false;
+        bool planned = false;
         bool deadlineSignalled = false;
         bool finalizingDeadline = false;
         // Completion state is guarded by completionMutex until workers join.

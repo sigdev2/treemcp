@@ -220,7 +220,8 @@ void Session::complete(const QJsonValue& id)
             finishProjectCheck(id, std::move(*projectCheck), *work);
         } else if (!wire.isEmpty()) {
             if (expired) {
-                wire = Tools::wireLine(Tools::batchDeadlineReply(id, std::move(batchData)));
+                wire = Tools::wireLine(
+                    work->planned ? Tools::planDeadline(id) : Tools::batchDeadlineReply(id, std::move(batchData)));
             }
             publish(std::move(wire));
         }
@@ -340,7 +341,7 @@ void Session::expire()
                 SearchProfile::event(id, "released", Clock::now());
 #endif
                 try {
-                    publish(Tools::wireLine(Tools::deadlineReply(id)));
+                    publish(Tools::wireLine(work->planned ? Tools::planDeadline(id) : Tools::deadlineReply(id)));
                 } catch (const std::bad_alloc&) {
                     publishInternalError(id);
                 }
@@ -370,7 +371,7 @@ std::optional<QJsonObject> Session::schedule(
         return Tools::dataReply(id, { { "released", true } });
     }
     const bool batch = name == "batch_search";
-    const bool graph = name == "call_graph";
+    const bool graph = args.value("strategy") == "call_graph";
     if (graph && std::any_of(active.cbegin(), active.cend(), [](const auto& work) { return work->graph; })) {
         return JsonRpc::error(id, -32001, QStringLiteral("Call graph already at capacity"));
     }
@@ -382,17 +383,18 @@ std::optional<QJsonObject> Session::schedule(
         return invalidWorkspaceId(id);
     }
     if (!batch && Clock::now() >= deadline) {
-        return Tools::deadlineReply(id);
+        return name == "symbol_search" ? Tools::planDeadline(id) : Tools::deadlineReply(id);
     }
     // Charge retained input, recursive scope and batch fan-out before capturing the request.
-    const int cost = 1 + static_cast<int>(frameBytes / 65536) + (args.contains("paths") ? 3 : 0) +
-        static_cast<int>(args.value("queries").toArray().size());
+    const bool scoped = args.contains("paths") || args.contains("scope");
+    const int cost = 1 + static_cast<int>(frameBytes / 65536) + (scoped ? 3 : 0) +
+        static_cast<int>(args.value("queries").toArray().size()) + (args.value("strategy") == "batch_search" ? 2 : 0);
     const qsizetype outputBytes = batch ? args.value("maxResponseBytes").toInt()
         : checking                      ? 64 * 1024
                                         : Tools::MAX_RESPONSE_BYTES;
     // Two streaming levels, a pinned project, the current directory, rule
     // files and transient descriptors for checked opens or a read retry.
-    const int descriptors = checking ? 5 : args.contains("paths") || args.contains("path") ? 12 : 0;
+    const int descriptors = checking ? 5 : scoped || args.contains("path") || args.contains("file") ? 12 : 0;
     if (descriptors && projects.size() + descriptors > availableDescriptors) {
         return JsonRpc::error(id, -32001, QStringLiteral("Workspace file descriptor budget at capacity"));
     }
@@ -404,6 +406,7 @@ std::optional<QJsonObject> Session::schedule(
     auto work = std::make_shared<Work>();
     work->deadline = deadline;
     work->graph = graph;
+    work->planned = name == "symbol_search";
     work->cost = cost;
     work->outputBytes = outputBytes;
     work->descriptors = descriptors;
@@ -414,11 +417,29 @@ std::optional<QJsonObject> Session::schedule(
             return stop.requested();
         });
     };
-    const auto execute = [this, id, name, args, work, project, workspaceId](
+    const auto execute = [this, id, name, args, work, project, workspaceId, check](
                              FileJobs* files,
                              QString& staleId,
                              QByteArray* wire) -> QJsonObject {
         const SearchStop stop { work->cancelled, work->deadline };
+        if (work->planned) {
+            // Resolve and pin the requested directory for this call only.
+            // A mismatch never opens the requested root outside the server.
+            const auto selected = check();
+            if (const auto* current = std::get_if<ProjectWorkspace>(&selected)) {
+                return Tools::execute(id, name, args, current->workspace, stop, scheduler, files, wire);
+            }
+            const auto* error = std::get_if<ProjectOpenError>(&selected);
+            auto reply = error
+                ? Tools::toolError(id, error->message)
+                : Tools::dataReply(
+                      id,
+                      { { "status", "projectMismatch" }, { "next", "selectProject" }, { "absenceSupported", false } });
+            if (wire) {
+                *wire = Tools::wireLine(reply, true);
+            }
+            return reply;
+        }
         if (project && !stop.requested()) {
             const auto current = openProject(workspace, project->relativePath, [&] { return stop.requested(); });
             QJsonObject error;

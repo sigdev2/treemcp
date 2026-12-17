@@ -313,16 +313,16 @@ int main()
             return 1;
         }
     }
-    args = { { "language", "python" }, { "path", "a.py" }, { "paths", QJsonArray { ".", "a.py" } },
-             { "qualifiedName", "leaf" }, { "direction", "callers" } };
+    args = { { "operation", "callers" }, { "file", "a.py" }, { "scope", QJsonArray { ".", "a.py" } },
+             { "target", "leaf" }, { "projectRoot", directory.path() } };
     deadline = Clock::now() + std::chrono::seconds(10);
     reads = builds = 0;
-    const auto graph = call("call_graph").value("structuredContent").toObject();
-    if (graph.value("edges").toArray().size() != 1 || reads != 2 || builds != 2 || liveTrees != 0 || ownershipError) {
+    const auto graph = call("symbol_search").value("structuredContent").toObject();
+    if (graph.value("evidence").toObject().value("edges").toArray().size() != 1 || reads != 2 || builds != 2 || liveTrees != 0 || ownershipError) {
         return 1;
     }
     cancelOnTreeRelease = &cancelled;
-    const auto abandoned = call("call_graph");
+    const auto abandoned = call("symbol_search");
     if (!cancelled || !abandoned.isEmpty() || reads != 3 || builds != 3 || liveTrees != 0 || ownershipError) {
         return 1;
     }

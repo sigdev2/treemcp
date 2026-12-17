@@ -20,8 +20,8 @@ def check(root, image):
     workflows = "references/workflows.md"
     body = (skill / "SKILL.md").read_text(encoding="utf-8")
     if (any(f"]({ref})" not in body or not (skill / ref).is_file() for ref in (guide, workflows)) or
-            "name: structural-search" not in body or "`check_workspace`" not in body or
-            config["command"] != ["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "."] or config["cwd"] != "."):
+            "name: structural-search" not in body or "symbol_search" not in body or
+            config["command"] != ["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "{env:TREEMCP_PROJECT_ROOT}"] or config["cwd"] != "."):
         raise ValueError("Packaged OpenCode skill or server configuration mismatch")
     example = re.search(r"call structural_search --args - <<'JSON'\n([^\n]+)\nJSON",
                         (skill / guide).read_text(encoding="utf-8"))
@@ -80,11 +80,14 @@ def check(root, image):
             if miss != {"matches": False}:
                 raise ValueError(f"Packaged project check matched a different root: {miss}")
             mcp_result = call(5, "structural_search", dict(args, workspaceId=match["workspaceId"]))
-            outline_args = {"language": "python", "path": "src/worker.py"}
-            outline = call(6, "file_skeleton", dict(outline_args, workspaceId=match["workspaceId"]))
-            method = outline["entries"][1]
-            graph_args = dict(outline_args, qualifiedName=method["qualifiedName"], startByte=method["range"]["startByte"])
-            graph = call(8, "call_graph", dict(graph_args, workspaceId=match["workspaceId"]))
+            outline_args = {"operation": "outline", "file": "src/worker.py"}
+            outline = call(6, "symbol_search", dict(outline_args, projectRoot=str(workspace)))
+            method = outline["evidence"]["entries"][1]
+            graph_args = dict(outline_args, operation="callees", scope=".", target=method["qualifiedName"],
+                              startByte=method["range"]["startByte"])
+            graph = call(8, "symbol_search", dict(graph_args, projectRoot=str(workspace)))
+            intent = dict(outline_args, operation="definitions", kinds="function")
+            planned = call(9, "symbol_search", dict(intent, projectRoot=str(workspace)))
             if call(7, "release_workspace", {"workspaceId": match["workspaceId"]}) != {"released": True}:
                 raise ValueError("Packaged workspace release failed")
         finally:
@@ -93,23 +96,27 @@ def check(root, image):
             watchdog.cancel()
         if status or process.stderr.read() or process.stdout.read():
             raise ValueError("Unexpected output or exit from packaged MCP server")
-    expected = {"languages", "syntax_tree", "file_skeleton", "call_graph", "query_validate", "structural_search", "batch_search",
+    expected = {"languages", "syntax_tree", "symbol_search", "query_validate", "structural_search", "batch_search",
                 "check_workspace", "release_workspace"}
     names = [tool["name"] for tool in catalog["result"]["tools"]]
     if (init["id"] != 1 or init["result"]["protocolVersion"] != "2025-11-25" or
             catalog["id"] != 2 or set(names) != expected or len(names) != len(expected)):
         raise ValueError("Unexpected packaged MCP catalog or handshake")
-    for name in ("check_workspace", "release_workspace", "file_skeleton", "call_graph"):
+    for name in ("check_workspace", "release_workspace", "symbol_search"):
         schema = json.loads((root / doc / f"schemas/{name}.json").read_bytes())
         if schema != next(tool for tool in catalog["result"]["tools"] if tool["name"] == name):
             raise ValueError(f"Packaged {name} schema disagrees with tools/list")
-    cli_outline = json.loads(run("--workspace-root", str(workspace), "call", "file_skeleton", "--args", "-",
+    cli_plan = json.loads(run("--workspace-root", str(workspace), "search", "definitions",
+                              "--kind", "function", "--file", "src/worker.py"))
+    if cli_plan != planned or planned["evidence"]["items"][0]["matches"][0]["name"] != "refresh":
+        raise ValueError(f"Unexpected packaged plan: {planned}")
+    cli_outline = json.loads(run("--workspace-root", str(workspace), "call", "symbol_search", "--args", "-",
                                  data=json.dumps(outline_args)))
-    if cli_outline != outline or [e["qualifiedName"] for e in outline["entries"]] != ["Worker", "Worker.refresh"]:
+    if cli_outline != outline or [e["qualifiedName"] for e in outline["evidence"]["entries"]] != ["Worker", "Worker.refresh"]:
         raise ValueError(f"Unexpected packaged skeleton: {outline}")
-    cli_graph = json.loads(run("--workspace-root", str(workspace), "call", "call_graph", "--args", "-",
+    cli_graph = json.loads(run("--workspace-root", str(workspace), "call", "symbol_search", "--args", "-",
                                data=json.dumps(graph_args)))
-    if graph != cli_graph or graph["nodes"][0]["qualifiedName"] != "Worker.refresh":
+    if graph != cli_graph or graph["evidence"]["nodes"][0]["qualifiedName"] != "Worker.refresh":
         raise ValueError(f"Unexpected packaged graph: {graph}")
     result = json.loads(run("--workspace-root", str(workspace), "call", "structural_search", "--args", "-",
                             data=json.dumps(args)))

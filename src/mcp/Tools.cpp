@@ -5,6 +5,7 @@
 #include "BatchSearch.hpp"
 #include "JsonRpc.hpp"
 #include "LanguageRegistry.hpp"
+#include "SearchPlan.hpp"
 #include "SingleFile.hpp"
 
 #include <QFile>
@@ -68,14 +69,26 @@ QString validateArguments(const QJsonObject& schema, QJsonObject& arguments)
     const QJsonArray required = schema.value("required").toArray();
     for (auto it = properties.begin(); it != properties.end(); ++it) {
         const QString key = it.key();
-        const QJsonObject spec = it.value().toObject();
-        const QJsonValue value = arguments.value(key);
+        auto spec = it.value().toObject();
+        auto value = arguments.value(key);
+        // A scalar and a list of the same strings share validation and one plan.
+        if (spec.contains("anyOf")) {
+            spec = spec.value("anyOf").toArray().last().toObject();
+            if (value.isString()) {
+                value = QJsonArray { value };
+                arguments.insert(key, value);
+            }
+        }
         if (value.isUndefined()) {
             if (required.contains(key)) {
                 return QStringLiteral("Missing argument: %1").arg(key);
             }
             if (spec.contains("default")) {
                 arguments.insert(key, spec.value("default"));
+            }
+        } else if (spec.value("type") == "boolean") {
+            if (!value.isBool()) {
+                return QStringLiteral("Expected boolean for %1").arg(key);
             }
         } else if (spec.value("type") == "array") {
             const auto entries = value.toArray();
@@ -99,9 +112,11 @@ QString validateArguments(const QJsonObject& schema, QJsonObject& arguments)
                     validated.append(object);
                     continue;
                 }
+                const auto allowed = item.value("enum").toArray();
                 const auto bytes = entry.toString().toUtf8().size();
-                if (!entry.isString() || bytes < item.value("minLength").toInt() ||
-                    bytes > item.value("x-maxUtf8Bytes").toInt())
+                if (!entry.isString() || (!allowed.isEmpty() && !allowed.contains(entry)) ||
+                    (item.contains("x-maxUtf8Bytes") &&
+                     (bytes < item.value("minLength").toInt() || bytes > item.value("x-maxUtf8Bytes").toInt())))
                 {
                     return QStringLiteral("Invalid entry for %1").arg(key);
                 }
@@ -141,10 +156,13 @@ QJsonObject languageList()
 {
     QJsonArray languages;
     for (const LanguageDefinition& language : LanguageRegistry::getLanguages()) {
+        QJsonArray operations { "outline", "callers", "callees" };
+        if (language.id == "python") {
+            operations.append("definitions");
+        }
         languages.append(QJsonObject { { "id", language.id },
                                        { "extensions", QJsonArray::fromStringList(language.extensions) },
-                                       { "file_skeleton", true },
-                                       { "call_graph", true } });
+                                       { "operations", operations } });
     }
     return { { "languages", languages } };
 }
@@ -174,13 +192,13 @@ Catalog::Catalog() :
 }
 
 Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode) :
-        workspaceMode(mode)
+        workspaceMode(mode),
+        batchLimit(maxBatchQueries)
 {
     for (const QString& name : { QStringLiteral("languages"),
                                  QStringLiteral("query_validate"),
                                  QStringLiteral("syntax_tree"),
-                                 QStringLiteral("file_skeleton"),
-                                 QStringLiteral("call_graph"),
+                                 QStringLiteral("symbol_search"),
                                  QStringLiteral("structural_search"),
                                  QStringLiteral("batch_search"),
                                  QStringLiteral("check_workspace"),
@@ -205,6 +223,12 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode) :
         }
         auto schema = descriptor.value("inputSchema").toObject();
         auto properties = schema.value("properties").toObject();
+        if (name == "symbol_search" && !mode) {
+            properties.remove("projectRoot");
+            schema.insert("properties", properties);
+            schema.insert("required", QJsonArray { "operation" });
+            descriptor.insert("inputSchema", schema);
+        }
         if (properties.contains("workspaceId") && name != "release_workspace") {
             if (!mode) {
                 properties.remove("workspaceId");
@@ -238,6 +262,13 @@ QJsonObject Catalog::list(const QJsonValue& id, const QJsonObject& params) const
         return JsonRpc::error(id, -32603, QStringLiteral("Cannot read the embedded tool catalog"));
     }
     return JsonRpc::success(id, { { "tools", tools } });
+}
+
+QJsonObject planDeadline(const QJsonValue& id)
+{
+    auto data = SearchPlan::failure("failed", "Request deadline exceeded");
+    data.insert("limitsReached", QJsonArray { "deadlineMs" });
+    return dataReply(id, data);
 }
 
 QJsonObject deadlineReply(const QJsonValue& id, const QJsonObject& reply)
@@ -302,15 +333,16 @@ QJsonObject execute(
         return reply;
     };
     if (!batch && stop.requested()) {
-        return respond(deadlineReply(id));
+        return respond(name == "symbol_search" ? planDeadline(id) : deadlineReply(id));
     }
-    const auto result = batch ? batchSearch(id, arguments, workspace, stop, scheduler, *files)
-                              : SingleFile::run(name, arguments, workspace, stop, scheduler, files);
+    const auto result = name == "symbol_search" ? SingleFile::Result(SearchPlan::execute(arguments, workspace, stop))
+        : batch                                 ? batchSearch(id, arguments, workspace, stop, scheduler, *files)
+                                                : SingleFile::run(name, arguments, workspace, stop, scheduler, files);
     if (stop.cancelled.load()) {
         return {};
     }
     if (!batch && stop.requested()) {
-        return respond(deadlineReply(id));
+        return respond(name == "symbol_search" ? planDeadline(id) : deadlineReply(id));
     }
     if (const auto* failure = std::get_if<QString>(&result)) {
         return respond(toolError(id, *failure));
@@ -362,6 +394,22 @@ std::optional<QJsonObject> Catalog::call(const QJsonValue& id, const QJsonObject
         QJsonObject args = arguments.toObject();
         const auto schema = descriptor.value("inputSchema").toObject();
         const QString error = validateArguments(schema, args);
+        if (name == "symbol_search") {
+            if (!error.isEmpty()) {
+                for (const auto* field : { "operation", "language" }) {
+                    const auto choices =
+                        schema.value("properties").toObject().value(field).toObject().value("enum").toArray();
+                    if (args.value(field).isString() && !choices.contains(args.value(field))) {
+                        return dataReply(id, SearchPlan::failure("unsupported", error));
+                    }
+                }
+                return dataReply(id, SearchPlan::failure("invalid", error));
+            }
+            const auto response = SearchPlan::prepare(args, batchLimit);
+            if (!response.isEmpty()) {
+                return dataReply(id, response);
+            }
+        }
         if (!error.isEmpty()) {
             return toolError(id, error);
         }

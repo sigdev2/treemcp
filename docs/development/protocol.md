@@ -54,13 +54,27 @@ A second batch receives this error before detailed argument validation while
 the first is active. The coordinator compiles glob filters after admission.
 
 An unknown tool or malformed call produces a protocol error. An argument that
-violates a known tool's schema produces a tool result with `isError`. An invalid
+violates a low-level tool's schema produces a tool result with `isError`.
+For `symbol_search`, intent validation and execution return structured
+[statuses](../user/tools.md#plan-a-search). Session and workspace ID
+errors retain their transport error codes. An invalid
 query passed to `query_validate` is a successful validation call with
 `valid: false`. Preserve these distinctions when changing dispatch or schemas.
 Successful calls expose the same object as `structuredContent` and compact
 JSON in text content. [Tool contracts](../user/tools.md)
 
 ## Workspace selection
+
+For `symbol_search`, supply `projectRoot` on each MCP request. A live
+request resolves the absolute path inside the worker against the startup
+directory and workspace mode, then holds the selected directory for
+that request only. No registration is created. An out-of-scope root
+returns `status: projectMismatch` without reading source. Failed checks
+and forbidden traversal return tool errors. A dry run checks request
+syntax and produces a plan without resolving a directory. The CLI uses
+`--workspace-root` for both `search` and `call` and omits `projectRoot`.
+
+### Custom queries and syntax trees
 
 `tools/list` publishes `check_workspace`, `release_workspace` and the file
 argument schemas for the active `--workspace-mode`. The check has a five-second budget from input
@@ -79,8 +93,8 @@ same registration. Existing file requests keep their references. Releasing an
 unknown or already released ID returns `invalid_workspace_id`. A pending
 `check_workspace` can still register the path with a fresh ID.
 
-`project` accepts the startup directory and keeps compatibility with file calls
-that omit `workspaceId`. `multi-project` accepts a strict descendant and
+`project` accepts the startup directory. The ID is optional for custom
+queries and syntax trees in this mode. `multi-project` accepts a strict descendant and
 requires the ID on file calls. The ID is a top-level field on each call, including
 batch, and is invalid with `source`. Inline searches need no registration.
 Unknown or stale IDs produce `isError: true` with

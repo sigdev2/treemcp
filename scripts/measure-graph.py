@@ -43,8 +43,8 @@ def main():
             else:
                 source += f"def {name}(): f0()\n"
             write(root, path, source)
-        params = dict(name="call_graph", arguments=dict(language="python", path="api.py", qualifiedName="target",
-                      paths=[".", "api.py"], maxFiles=1000, direction="callers"))
+        params = dict(name="symbol_search", arguments=dict(projectRoot=str(root), file="api.py", target="target",
+                      scope=[".", "api.py"], maxFiles=1000, operation="callers"))
         env = os.environ.copy()
         env.pop("TREEMCP_SEARCH_PROFILE_DIR", None)
         if args.profile:
@@ -57,14 +57,14 @@ def main():
                 start = time.perf_counter_ns()
                 result = request("tools/call", params)["structuredContent"]
                 timings.append((time.perf_counter_ns()-start)/1e6)
-                assert not any(result[k] for k in ("truncated", "incomplete", "ambiguous", "unresolved"))
-                assert result["scope"]["filesRead"] == result["scope"]["treeBuilds"] == 1000
-                assert [(n["path"], n["qualifiedName"]) for n in result["nodes"][1:]] == expected
-                assert [(e["caller"], e["callee"]) for e in result["edges"]] == [(i+1, 0) for i in range(100)]
+                assert result["status"] == "complete" and not result["unresolvedDispatch"]
+                assert result["scanned"]["filesRead"] == result["scanned"]["treeBuilds"] == 1000
+                assert [(n["path"], n["qualifiedName"]) for n in result["evidence"]["nodes"][1:]] == expected
+                assert [(e["caller"], e["callee"]) for e in result["evidence"]["edges"]] == [(i+1, 0) for i in range(100)]
             peak = peak_rss(servers[0].pid)
         if args.profile:
             phases = [record["phases"] for file in logs.glob("*.jsonl") for line in file.read_text().splitlines()
-                      if (record := json.loads(line)).get("event") == "finished" and record["tool"] == "call_graph"]
+                      if (record := json.loads(line)).get("event") == "finished" and record["tool"] == "symbol_search"]
             assert len(phases) == len(timings)
             assert all(p["read"]["calls"] == p["parse"]["calls"] == 1000 for p in phases)
         print(json.dumps(dict(profile=args.profile, reads=1000, parses=1000, callers=100,

@@ -344,7 +344,7 @@ struct Batch {
     {
         std::lock_guard lock(mutex);
         diagnostic(path, message);
-        if (failure == ScanFailure::Scope) {
+        if (failure != ScanFailure::File) {
             scopeIncomplete = true;
             return;
         }

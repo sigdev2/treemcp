@@ -276,7 +276,7 @@ int main(int argc, char** argv)
                     return true;
                 },
                 [&](const QString& path, const QString& message, treemcp::ScanFailure failure) {
-                    messages.append(failure == treemcp::ScanFailure::Scope ? path + ": " + message : message);
+                    messages.append(failure != treemcp::ScanFailure::File ? path + ": " + message : message);
                 });
             markerPosition = 0;
             return problem.isEmpty() && files == expectedFiles && messages == expectedMessages && listed == position;

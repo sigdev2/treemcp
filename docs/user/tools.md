@@ -3,26 +3,115 @@
 Choose the tool by the question you want to answer. In MCP, pass its name and
 arguments to `tools/call` and read `structuredContent`. The terminal command
 `treemcp --workspace-root /absolute/project call TOOL --args -` takes the same
-search arguments with the session ID omitted. MCP discovery advertises the
+search arguments with project selection omitted. MCP discovery advertises the
 workspace mode's requirements and the active batch limit.
 
 | I want to…                                      | Tool                                                      | Arguments                                                                                           |
 | ----------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Ask for names, a file API or a call trace | [symbol_search](../../schemas/symbol_search.json) | `operation`, `file` or `scope`, and `target` for calls. [Examples](#plan-a-search) |
 | See which languages and extensions I can search | [languages](../../schemas/languages.json)                 | None                                                                                                |
 | Check a query before searching                  | [query_validate](../../schemas/query_validate.json)       | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset.                          |
 | Learn the node types in a snippet or file       | [syntax_tree](../../schemas/syntax_tree.json)             | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
-| Inspect declarations and signatures in a file  | [file_skeleton](../../schemas/file_skeleton.json)         | `language` and one `path`. [Example and limits](#outline-a-file) |
-| Find callers or callees | [call_graph](../../schemas/call_graph.json) | `language`, `path`, `qualifiedName`, optional `startByte` and `paths`. [Rules and limits](#trace-callers-and-callees) |
 | Find one syntax pattern                         | [structural_search](../../schemas/structural_search.json) | `language`, `query`, and one of `source`, `path` or `paths`                                         |
 | Find several patterns in the same files         | [batch_search](../../schemas/batch_search.json)           | `paths` and a list of queries, each with its own `id`, `language` and `query`                       |
 | Check whether MCP serves the editor's project   | [check_workspace](../../schemas/check_workspace.json)     | Absolute `projectRoot` in the server's filesystem. Available over MCP.                             |
 | Free a project slot in the session              | [release_workspace](../../schemas/release_workspace.json) | The `workspaceId` returned by `check_workspace`. Available over MCP.                                |
 
+## Plan a search
+
+Use `treemcp search` in a terminal. For example, from a project root run
+
+```sh
+treemcp search definitions --language python --scope src --kind function
+treemcp search outline --file src/worker.py
+treemcp search callers --language cpp --file lib/cache.h --scope lib --target clear --signature "void clear()"
+treemcp search callees --file app/main.cpp --scope app --target main --depth 2
+```
+
+From a subdirectory put `--workspace-root <absolute-project-root>` before
+`search`. Each command opens just that project and exits. No MCP connection
+or running server is needed.
+
+For JSON input use `treemcp call symbol_search --args -` and send one object
+on stdin. For MCP call `symbol_search` with the same fields **plus**
+`projectRoot`, the absolute editor project root in the server's filesystem.
+A live search checks it before reading source. No workspace ID or preliminary
+call is needed. A CLI example using JSON follows.
+
+```json
+{"operation":"definitions","language":"python","scope":"src","kinds":["class","function"],"exclude":["generated/"],"dryRun":true}
+```
+
+| Operation | Inputs | Evidence |
+| --- | --- | --- |
+| `definitions` | One `file` or a `scope`. Python only. `kinds` accepts `class`, `function` or both (default). | Each kind has its own status and identifier ranges in `evidence.items`. Functions include methods, nested definitions and async functions. Names alone do not establish ownership. |
+| `outline` | One `file` | [Signatures and lexical parents](#outline-a-file) in `evidence.entries`. |
+| `callers`, `callees` | Definition `file`, search `scope` and `target` | [Calls](#trace-callers-and-callees) in `evidence.nodes` and `evidence.edges`, plus ambiguous and unresolved sites. |
+
+Use `language` for directory inventories and unknown extensions. With a
+`file`, TreeMCP infers the grammar from its extension when possible.
+C++ headers with `.hpp`, `.hh` and `.hxx` extensions need no language flag,
+even with a simple target name. For example, use
+`treemcp search callers --file lib/cache.hpp --scope lib --target clear`.
+A `.h` header requires `c` or `cpp` unless a qualified call target such
+as `Cache::clear` uniquely identifies C++. An explicit grammar must agree
+with the registered extension and any such qualification. The
+`languages` tool lists supported operations per grammar.
+
+`scope` accepts a project-relative path or a list of up to 64 paths. Repeat
+`--scope` or `--kind` for multiple values. For `include` and `exclude`, use
+JSON arrays or repeat the corresponding option. Other JSON fields map to
+hyphenated options, e.g. `startByte` to `--start-byte`. A dry run
+(`--dry-run`) returns `status: planned` and the effective operation,
+grammar, filters, strategy, fields and limits. It validates the request
+without checking project availability or scanning files. The normalized
+plan can occupy up to 16 KiB. Omit the flag to execute directly.
+
+```json
+{"operation":"callers","language":"cpp","file":"lib/cache.h","scope":"lib","target":"clear","signature":"void clear()"}
+```
+
+A target can be qualified or a unique local name. Select by a complete
+displayed signature or a suffix starting after a space. For example,
+`void clear()` matches `static void clear()`. Spelling and internal spacing
+matter. For ambiguous names inspect up to eight candidates and choose
+a qualified target or a definition's `startByte` instead of a signature.
+The graph uses the definition in the same parse. A byte offset checks the
+current name and position only. Refresh after edits. The root always
+counts against the file budget and is read even if filters exclude it.
+Use `"scope":"."` for a project scan or set `scope` to the definition file for a local scan.
+
+Directory scans accept `include` and `exclude`. The default `maxFiles`
+is 256, up to 2048. The default `maxMatches` is 100 per kind, up to 200.
+Selecting both kinds requires a batch limit of at least two. See the
+[outline](#outline-a-file) and [graph](#graph-limits) limits. The default deadline
+is 30 seconds.
+
+Read `status`, `next` and the evidence before answering. A structured
+status also appears for invalid requests and execution failures, so CLI
+exit 0 alone does not establish a successful search.
+
+| Status | What the result supports |
+| --- | --- |
+| `complete` | Cite returned evidence using zero-based rows. For a graph use the caller path and edge row. Keep ambiguous and unresolved sites separate when `unresolvedDispatch` is true. |
+| `empty` | No matching syntactic evidence within the requested filters and supported analysis. Only this status sets `absenceSupported` for the result or individual kind. |
+| `partial` | Work was incomplete or source syntax was unreliable. Inspect `scanned`, diagnostics and `limitsReached`. More matches may exist. |
+| `clipped` | Output was shortened. The independent `clipped` flag can also accompany partial work. |
+| `ambiguous`, `stale` | Choose a candidate or refresh the selection. No call edges are inferred. |
+| `projectMismatch` | This MCP server serves a different root. No files were searched. Run the CLI for the requested project if authorized. Never switch interfaces after a denial or failed query. |
+| `invalid`, `unsupported`, `failed` | Check the diagnostic, correct the request or address the execution problem. |
+
+The plan describes requested scope. `scanned.files` lists parsed files,
+with `filesTruncated` if the list itself exceeded the budget. A file
+limit can leave a partial scan with no clipped evidence. Check the status
+of each item in a mixed result. An empty syntactic graph cannot rule out
+runtime callers.
+
 ## Search a project
 
-Before the first MCP file call, send the editor's absolute `projectRoot` to
+For custom queries or syntax trees on files, send the editor's absolute `projectRoot` to
 `check_workspace`. When it returns `{"matches":true,"workspaceId":"…"}`, add
-`workspaceId` to the top-level arguments of `file_skeleton`, `call_graph`, `syntax_tree` with `path`,
+`workspaceId` to the top-level arguments of `syntax_tree` with `path`,
 `structural_search` with `path` or `paths`, and `batch_search`. A batch uses one
 ID for the entire request. The ID is required in `multi-project` mode and
 optional in the default `project` mode. Inline `source` calls, `languages` and
@@ -36,7 +125,7 @@ the same project again to get a fresh ID. On Windows, release the ID and wait
 for pending requests before renaming or deleting a selected subdirectory.
 The startup root stays open until the session ends.
 
-In `project` mode, a call without `workspaceId` always searches the directory
+In `project` mode, a custom query without `workspaceId` searches the directory
 opened at startup. On POSIX this can be the original tree even after a rename
 and replacement. Pass the ID to detect stale paths. Restart the server to
 select a replacement startup root.
@@ -187,19 +276,14 @@ finished with no matches in eligible inputs. For a batch, check each item's flag
 
 ## Outline a file
 
-Use `file_skeleton` to locate a declaration before inspecting its implementation.
+Use `outline` to locate a declaration before inspecting its implementation.
 For example, run this command from the checkout in a POSIX shell.
 
 ```sh
-treemcp --workspace-root "$PWD/tests/fixtures/opencode" call file_skeleton --args '{"language":"python","path":"src/worker.py"}'
+treemcp --workspace-root "$PWD/tests/fixtures/opencode" search outline --file src/worker.py
 ```
 
-Over MCP use the same arguments with the confirmed `workspaceId`. The grammar
-is explicit even for headers. The tool accepts one relative file path and uses
-the normal workspace exclusions. Check the `file_skeleton` and `call_graph` flags for each grammar in
-`languages`, or inspect each tool's `tools/list` input schema. Inline source and path lists are unsupported.
-
-The example returns two `entries` in source order. The first represents
+The example returns two `evidence.entries` in source order. The first represents
 `class Worker:` with `parent: null`. The second has `name: "refresh"`,
 `qualifiedName: "Worker.refresh"`, `parent: 0` and `signature: "def refresh(self):"`.
 The parent is the zero-based index of the enclosing declaration in this
@@ -228,8 +312,8 @@ It does not evaluate macros, resolve types or decide visibility.
 
 | Field | How to interpret it |
 | --- | --- |
-| `truncated` | The entry count, serialized entry budget or a signature length limit clipped the result. Check each `signatureTruncated`. `maxEntries` defaults to 256 (1–1,024) and `maxSignatureBytes` to 512 (1–2,048 UTF-8 bytes). |
-| `incomplete` | Extraction could not finish part of the tree, e.g. at 96 traversal levels, an unreadable declarator or a qualified name over 1,024 UTF-8 bytes. A missing declaration may still exist. |
+| `clipped` | The entry count, serialized entry budget or a signature length limit clipped the result. Check each `signatureTruncated`. `maxEntries` defaults to 256 (1–1,024) and `maxSignatureBytes` to 512 (1–2,048 UTF-8 bytes). |
+| `status: partial` | Extraction could not finish part of the tree, e.g. at 96 traversal levels, an unreadable declarator or a qualified name over 1,024 UTF-8 bytes. A missing declaration may still exist. |
 | `hasSyntaxErrors` | Tree-sitter recovered from a syntax error anywhere in the file. Check the source before relying on affected entries. |
 
 The bundled C++ grammar can report recovery on a valid braced default such
@@ -238,29 +322,27 @@ parameters. Treat the flag as a parser diagnostic.
 
 ## Trace callers and callees
 
-Choose a `function` entry from `file_skeleton`. Copy its `qualifiedName` and
-`range.startByte` into `qualifiedName` and `startByte`, keeping the same
-`language` and `path`. For a unique name you can omit `startByte` and go
-straight to the graph. For example, from the checkout run
+For a known target go straight to the graph. From the checkout run
 
 ```sh
-treemcp --workspace-root "$PWD/tests/fixtures/opencode" call call_graph --args '{"language":"python","path":"src/worker.py","qualifiedName":"Worker.refresh","direction":"callers","paths":["src"]}'
+treemcp --workspace-root "$PWD/tests/fixtures/opencode" search callers --file src/worker.py --scope src --target Worker.refresh
 ```
 
-Over MCP add the confirmed `workspaceId`. A mismatched offset or name,
-a prototype without a definition at that location, or a duplicate name
-without a location produces a tool error. Refresh the skeleton after edits.
-The offset and name cannot detect a replacement that preserves both.
+For an overload, supply a signature, or copy `qualifiedName` and
+`range.startByte` from an outline entry into `target` and `startByte`.
+Refresh the selection after edits. A mismatched name or offset produces
+`stale`. A name matching several definitions produces `ambiguous`. The
+offset and name cannot detect a replacement that preserves both.
 
-The root file is always read first under the single-file rules. By default
-it is the entire scope. Add `paths` for cross-file lookup in either direction.
+The root file is always read first under the single-file rules. Specify
+`scope` explicitly for both incoming and outgoing calls.
 The same grammar applies to every file. The normal extension, directory,
 ignore, `include` and `exclude` filters apply to this additional scope. Paths
 may overlap. Imports only select among definitions in the scanned files.
 
 ### Read a graph
 
-- `direction` defaults to `callees`. Use `callers` to follow incoming edges.
+- Use `callees` for outgoing edges and `callers` for incoming edges. Inside `evidence`,
   `nodes[0]` is the root. Each node has a path, qualified name and declaration
   range. The zero-based `caller` and `callee` indices in `edges` always point
   in the direction of the call. `spelling` names the expression being called.
@@ -276,10 +358,10 @@ may overlap. Imports only select among definitions in the scanned files.
   Both lists include the caller location. Incoming searches show ambiguous
   sites containing a current target and unresolved sites with a matching
   final name. These are leads for inspection. Neither list expands the graph.
-- Check `scope.files`, `filesRead`, `treeBuilds`, `diagnostics` and the flags.
-  `incomplete` means a scan, parse or extraction could not finish reliably,
-  including syntax recovery (`hasSyntaxErrors`). `truncated` means a limit
-  clipped the scan or output. `filesTruncated` and `candidatesTruncated`
+- Check `scanned.files`, `scanned.filesRead`, `scanned.treeBuilds` and `diagnostics`.
+  `partial` means a scan, parse or extraction could not finish reliably,
+  including syntax recovery (`hasSyntaxErrors`). `clipped` means a limit
+  shortened output. `filesTruncated` and `candidatesTruncated`
   identify clipped lists. An empty incoming result means no supported
   caller was found within the examined scope. Indirect calls, aliases and
   code outside that scope can still invoke the target.
@@ -295,7 +377,7 @@ default arguments and anonymous callback bodies are outside the graph.
 
 | Grammar | Supported lookup and boundaries |
 | --- | --- |
-| Python | Nested functions, file-level definitions, explicit class qualification, `import` and `from ? import` with aliases. Absolute module names start at the workspace root. Relative imports start at the file's directory. Instance calls such as `self.run()` are dynamic. |
+| Python | Nested functions, file-level definitions, explicit class qualification, `import` and `from … import` with aliases. Absolute module names start at the workspace root. Relative imports start at the file's directory. Instance calls such as `self.run()` are dynamic. |
 | C | Direct identifiers across selected files. File-local static definitions take priority in their own file. Function pointers are indirect or shadowed. |
 | C++ | As for C, plus lexical class and namespace prefixes and explicit `::` qualification. Receiver calls and definitions marked `virtual` are dynamic. No preprocessing, header inclusion, inherited lookup or template instantiation. A virtual declaration elsewhere may be invisible. |
 | Rust | Nested functions, lexical modules, qualified functions in the same file and `modname::function` in a sibling `modname.rs`. `crate::` starts at the current file's top level. No crate loading, traits, `use` expansion or receiver dispatch. |
@@ -307,11 +389,11 @@ default arguments and anonymous callback bodies are outside the graph.
 
 | Argument | Default | Range |
 | --- | ---: | ---: |
-| `depth` in hops | 1 | 1?8 |
-| `maxFiles` including the root | 256 | 1?2,048 |
-| `maxNodes` including the root | 128 | 1?512 |
-| `maxEdges` across resolved, ambiguous and unresolved sites | 256 | 1?1,024 |
-| `deadlineMs` | 30,000 | 1?300,000 |
+| `depth` in hops | 1 | 1–8 |
+| `maxFiles` including the root | 256 | 1–2,048 |
+| `maxNodes` including the root | 128 | 1–512 |
+| `maxEdges` across resolved, ambiguous and unresolved sites | 256 | 1–1,024 |
+| `deadlineMs` | 30,000 | 1–300,000 |
 
 Reaching the requested depth completes the requested traversal. The graph
 entry budget is 240 KiB. The file list has a separate 32 KiB path budget,

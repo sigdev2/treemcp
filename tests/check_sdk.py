@@ -35,10 +35,12 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                     {"language": "python", "query": "(unknown_node)"},
                 ],
                 "syntax_tree": [{"language": "python", "source": source}, {"language": "python", "path": "example.py"}],
-                "file_skeleton": [{"language": "python", "path": "example.py"},
-                                  {"language": "cpp", "path": "example.h"}],
-                "call_graph": [{"language": "python", "path": "example.py", "qualifiedName": "answer",
-                                "startByte": 0, "direction": "callers", "paths": ["."]}],
+                "symbol_search": [{"operation": "definitions", "language": "python", "scope": ".", "kinds": "function"},
+                                  {"operation": "definitions", "language": "python", "scope": ["."],
+                                   "kinds": ["class", "function"]},
+                                  {"operation": "outline", "file": "example.py"},
+                                  {"operation": "outline", "language": "cpp", "file": "example.h"},
+                                  {"operation": "callers", "target": "answer", "file": "example.py", "scope": ["."]}],
                 "structural_search": [
                     {"language": "python", "source": source, "query": query},
                     {"language": "python", "path": "example.py", "query": query},
@@ -69,6 +71,9 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                 for original in examples[tool.name]:
                     args = dict(original)
                     file_call = "path" in args or "paths" in args
+                    if tool.name == "symbol_search":
+                        assert not inputs.is_valid(args)
+                        args["projectRoot"] = str(workspace)
                     if file_call or tool.name == "release_workspace":
                         args["workspaceId"] = identifier
                     inputs.validate(args)
@@ -76,6 +81,12 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                     assert not result.isError
                     outputs.validate(result.structuredContent)
                     assert json.loads(result.content[0].text) == result.structuredContent
+                    if tool.name == "symbol_search":
+                        assert result.structuredContent["status"] in ("complete", "empty")
+                        other = dict(args, projectRoot=str(root.parent))
+                        mismatch = await client.call_tool(tool.name, other)
+                        outputs.validate(mismatch.structuredContent)
+                        assert mismatch.structuredContent["status"] == "projectMismatch"
                     if tool.name == "structural_search":
                         capture, = result.structuredContent["matches"][0]["captures"]
                         assert capture["name"] == "name" and capture["text"] == "answer"
@@ -97,6 +108,11 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                         assert failure.isError and failure.meta["treemcp/errorCode"] == "invalid_workspace_id"
                         for invalid in ({}, {"workspaceId": ""}, {"workspaceId": 1}, {"workspaceId": "x" * 65}):
                             assert not inputs.is_valid(invalid) and (await client.call_tool(tool.name, invalid)).isError
+                    elif tool.name == "symbol_search":
+                        bad = dict(args, workspaceId=identifier)
+                        assert not inputs.is_valid(bad)
+                        failure = await client.call_tool(tool.name, bad)
+                        assert failure.structuredContent["status"] == "invalid"
                     elif tool.name != "check_workspace":
                         bad = dict(args, workspaceId=identifier)
                         assert not inputs.is_valid(bad) and (await client.call_tool(tool.name, bad)).isError
@@ -111,8 +127,14 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                     bad = dict(batch, workspaceId=identifier, queries=[dict(batch["queries"][0], workspaceId=identifier)])
                     assert not inputs.is_valid(bad) and (await client.call_tool(tool.name, bad)).isError
                 invalid = {**examples[tool.name][0], "extra": True}
+                if tool.name == "symbol_search":
+                    invalid["projectRoot"] = str(workspace)
                 assert not inputs.is_valid(invalid)
-                assert (await client.call_tool(tool.name, invalid)).isError
+                failed = await client.call_tool(tool.name, invalid)
+                if tool.name == "symbol_search":
+                    assert failed.structuredContent["status"] == "invalid"
+                else:
+                    assert failed.isError
 
 
 if __name__ == "__main__":

@@ -111,10 +111,24 @@ public:
     QJsonObject extract(TSNode root)
     {
         walk(root, {}, 0);
-        return { { "entries", entries },
-                 { "truncated", truncated },
-                 { "incomplete", incomplete },
-                 { "hasSyntaxErrors", ts_node_has_error(root) } };
+        QJsonObject output { { "entries", entries },
+                             { "truncated", truncated },
+                             { "incomplete", incomplete },
+                             { "hasSyntaxErrors", ts_node_has_error(root) } };
+        if (!visit) {
+            QJsonArray limits;
+            if (full) {
+                limits.append(entries.size() == maxEntries ? "maxEntries" : "outputBytes");
+            }
+            for (const auto entry : std::as_const(entries)) {
+                if (entry.toObject().value("signatureTruncated").toBool()) {
+                    limits.append("maxSignatureBytes");
+                    break;
+                }
+            }
+            output.insert("limitsReached", limits);
+        }
+        return output;
     }
 
 private:

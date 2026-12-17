@@ -1,6 +1,6 @@
 {
   "name": "batch_search",
-  "description": "Use for two or more independent patterns over shared paths. For one pattern across any number of files use structural_search. For names capture only the identifier, e.g. (class_definition name: (identifier) @name). Results sorted by path and byte range. Over MCP, first call check_workspace with the editor project root and pass its workspaceId once for the batch.",
+  "description": "Run multiple custom Tree-sitter queries over shared paths. Pass workspaceId from check_workspace once for the batch. For Python classes and functions use symbol_search with operation definitions.",
   "inputSchema": {
     "type": "object",
     "properties": {

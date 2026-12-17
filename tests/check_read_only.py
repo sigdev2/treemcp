@@ -82,11 +82,15 @@ def exercise(program, prefix=()):
                 rejected = request("tools/call", {"name": "syntax_tree", "arguments": {
                     "language": "python", "path": source.name, "workspaceId": "foreign-session"}})
                 check_invalid_workspace(rejected)
-                outline = call("file_skeleton", language="python", path=source.name, **selection)
-                assert outline["entries"][0]["name"] == "expected" and not outline["incomplete"]
-                graph = call("call_graph", language="python", path=source.name, qualifiedName="expected",
-                             paths=["."], direction="callers", **selection)
-                assert graph["scope"]["filesRead"] == 1 and graph["edges"] == [] and not graph["incomplete"]
+                selected_file = dict(projectRoot=str(root), file=source.name)
+                outline = call("symbol_search", operation="outline", **selected_file)
+                assert outline["evidence"]["entries"][0]["name"] == "expected" and outline["status"] == "complete"
+                planned = call("symbol_search", operation="definitions", **selected_file)
+                assert planned["status"] == "complete" and planned["scanned"]["treeBuilds"] == 1
+                graph = call("symbol_search", operation="callers", scope=".", target="expected", **selected_file)
+                assert graph["scanned"]["filesRead"] == 1 and graph["evidence"]["edges"] == [] and graph["status"] == "empty"
+                mismatch = call("symbol_search", operation="outline", projectRoot=str(outside), file=source.name)
+                assert mismatch["status"] == "projectMismatch" and "scanned" not in mismatch
                 tree = call("syntax_tree", language="python", path=source.name, **selection)
                 assert tree["nodes"][0]["type"] == "module" and not tree["hasSyntaxErrors"]
                 for _ in range(2):

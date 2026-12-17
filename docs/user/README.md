@@ -27,7 +27,13 @@ echo '{"language":"python","query":"(identifier) @name","paths":["docs"]}' | tre
 
 ### CLI input and output
 
-Use `treemcp [--workspace-root DIR] call TOOL [--args JSON|-]`. The current
+For [names, signatures and calls](tools.md#plan-a-search), use a direct command.
+For example, `treemcp search definitions --language python --scope src`
+finds classes and functions. Run `treemcp search outline --file src/api.py`
+for one file's API. Supply `--workspace-root DIR` before `search` to
+select a different project. The CLI runs independently of any MCP server.
+
+For JSON use `treemcp [--workspace-root DIR] call TOOL [--args JSON|-]`. The current
 directory is the default root. Use `--args -` to read one UTF-8 JSON object
 from stdin (up to 1 MiB). Omitting `--args` passes an empty object, as in
 `treemcp call languages`.
@@ -42,7 +48,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 | Exit | What to check |
 | --- | --- |
-| 0 | Read the JSON line on stdout. Inspect `valid` for query validation and the completion flags for searches. |
+| 0 | Read the JSON line on stdout. Inspect `status` for planned searches, `valid` for query validation and the completion flags for searches. |
 | 1 | Read stderr for a tool or I/O failure. |
 | 2 | Check command syntax, argument JSON and the workspace path. |
 
@@ -53,6 +59,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 3. Connect the client. Ask “Use TreeMCP to find the Python function definitions in `src` and show their file locations.”
 
 Clients using MCP revision `2025-11-25` can discover the tools with
-`tools/list`. Use `tools/call` to invoke `check_workspace` with the editor's
-absolute project root before the first file call. OpenCode users can copy the
+`tools/list`. Call `symbol_search` with the editor's absolute `projectRoot`
+and search arguments. For custom queries on files use `check_workspace`
+and the [returned workspace ID](tools.md#search-a-project). OpenCode users can copy the
 supplied project configuration and skill. [OpenCode instructions](opencode.md)

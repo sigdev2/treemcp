@@ -1,6 +1,6 @@
 {
   "name": "release_workspace",
-  "description": "Release a workspaceId when this MCP session has finished using the project. Admitted requests keep their handles. Future file calls need a fresh check_workspace ID.",
+  "description": "Release a workspaceId when closing a project. Admitted requests keep their handles. Subsequent custom queries need a fresh ID.",
   "inputSchema": {
     "type": "object",
     "properties": {

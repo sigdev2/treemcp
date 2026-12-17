@@ -18,6 +18,7 @@ namespace treemcp::Tools {
 
 QJsonObject dataReply(const QJsonValue& id, const QJsonObject& data);
 QJsonObject toolError(const QJsonValue& id, const QString& message, const QString& code = {});
+QJsonObject planDeadline(const QJsonValue& id);
 QJsonObject deadlineReply(const QJsonValue& id, const QJsonObject& reply = {});
 QJsonObject batchDeadlineReply(const QJsonValue& id, QJsonObject data);
 QByteArray wireLine(const QJsonObject& reply, bool preparedInWorker = false);
@@ -36,6 +37,7 @@ public:
 
 private:
     std::optional<WorkspaceMode> workspaceMode;
+    int batchLimit;
     QJsonArray tools;
 };
 QJsonObject execute(

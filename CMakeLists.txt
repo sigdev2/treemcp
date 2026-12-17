@@ -42,6 +42,7 @@ add_library(treemcp_core STATIC
     src/mcp/StdioServer.cpp
     src/mcp/Tools.cpp
     src/search/BatchSearch.cpp
+    src/search/SearchPlan.cpp
     src/search/CallGraph.cpp
     src/search/GraphIndex.cpp
     src/search/FileSkeleton.cpp
@@ -76,8 +77,8 @@ if(WIN32)
         INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/assets"
         OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/assets/TreeMCP-icon.ico")
 endif()
-set(tool_descriptors schemas/languages.json schemas/query_validate.json schemas/syntax_tree.json schemas/file_skeleton.json
-    schemas/call_graph.json schemas/structural_search.json schemas/batch_search.json schemas/check_workspace.json schemas/release_workspace.json)
+set(tool_descriptors schemas/languages.json schemas/query_validate.json schemas/syntax_tree.json
+    schemas/symbol_search.json schemas/structural_search.json schemas/batch_search.json schemas/check_workspace.json schemas/release_workspace.json)
 qt_add_resources(treemcp "tool_catalog" PREFIX "/" FILES ${tool_descriptors})
 target_link_libraries(treemcp PRIVATE treemcp_core)
 treemcp_set_warnings(treemcp)

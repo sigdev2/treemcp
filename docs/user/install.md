@@ -23,6 +23,10 @@ the menu. After installing TreeMCP, choose a directory by number to copy the
 bundled `structural-search` skill and its `references/` files. Press Enter or
 choose `0` to skip installation or updates.
 
+See the [OpenCode example](opencode.md) for direct MCP and CLI setup.
+The installer leaves your project configuration unchanged. You can skip
+this step for [direct MCP or standalone CLI use](README.md).
+
 The installer checks [OpenCode's standard skill locations](https://opencode.ai/docs/skills/#discovery).
 
 - For your account, it checks `~/.config/opencode/skills`, `~/.claude/skills`

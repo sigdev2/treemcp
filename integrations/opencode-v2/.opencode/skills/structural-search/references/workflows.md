@@ -4,11 +4,11 @@ Each block shows MCP `tools/call` parameters. In OpenCode call the corresponding
 advertised tool with just the `arguments` object. These paths assume the
 TreeMCP `tests/fixtures/opencode` directory is the editor project root.
 Use your own project's paths and results. For the [CLI equivalents](cli-call.md)
-omit the session ID.
+omit the session ID and projectRoot.
 
 When needed, discover grammars with `{"name":"languages","arguments":{}}`.
-Before file calls send e.g.
-`{"name":"check_workspace","arguments":{"projectRoot":"/home/dev/Проект B"}}`
+For custom file queries and syntax trees send e.g.
+`{"name":"check_workspace","arguments":{"projectRoot":"/example/Project B"}}`
 with the actual absolute editor root. Replace `<id>` with the returned
 `workspaceId` only on a confirmed match.
 
@@ -100,10 +100,12 @@ If one item fails, keep the other item's evidence and check its flags.
 
 ## What functions does one module declare?
 
-For a signature overview, request just the outline.
+For the following symbol searches replace <root> with the absolute editor
+project root. Omit projectRoot for CLI. Read entries, nodes and edges
+inside evidence. For a signature overview, request just the outline.
 
 ```json
-{"name":"file_skeleton","arguments":{"workspaceId":"<id>","language":"python","path":"src/task.py"}}
+{"name":"symbol_search","arguments":{"operation":"outline","projectRoot":"<root>","language":"python","file":"src/task.py"}}
 ```
 
 The complete result contains one top-level function. Answer
@@ -116,14 +118,7 @@ would require separate evidence if the user asks about runtime visibility.
 The header belongs to a C++ project. Start with its outline.
 
 ```json
-{
-  "name": "file_skeleton",
-  "arguments": {
-    "workspaceId": "<id>",
-    "language": "cpp",
-    "path": "navigation/cache.h"
-  }
-}
+{"name":"symbol_search","arguments":{"operation":"outline","projectRoot":"<root>","language":"cpp","file":"navigation/cache.h"}}
 ```
 
 Under `Cache`, the signatures are `static int size()` and `static void clear()`.
@@ -137,20 +132,7 @@ Now request incoming calls. This example deliberately limits the scan to
 two files including the root to show how to report partial evidence.
 
 ```json
-{
-  "name": "call_graph",
-  "arguments": {
-    "workspaceId": "<id>",
-    "language": "cpp",
-    "path": "navigation/cache.h",
-    "qualifiedName": "Cache::clear",
-    "startByte": 79,
-    "direction": "callers",
-    "depth": 1,
-    "paths": ["navigation"],
-    "maxFiles": 2
-  }
-}
+{"name":"symbol_search","arguments":{"operation":"callers","projectRoot":"<root>","language":"cpp","file":"navigation/cache.h","target":"Cache::clear","startByte":79,"depth":1,"scope":["navigation"],"maxFiles":2}}
 ```
 
 The edge has `caller: 1` and `callee: 0`. Look up those indices in `nodes`
@@ -159,7 +141,7 @@ and cite the edge's range. An example answer is
 > `reset` calls `Cache::clear` in `navigation/jobs.cpp` at zero-based row 4
 > (line 5). The same file has `other.clear()` at row 10 (line 11). Its
 > dispatch is unresolved (`dynamic`), so I can't count it as another caller.
-> The scan was incomplete and truncated. It read `navigation/cache.h` and
+> The scan was partial. It read `navigation/cache.h` and
 > `navigation/jobs.cpp` but the two-file limit skipped `navigation/start.cpp`.
 > There may be more callers.
 
@@ -169,10 +151,10 @@ the file budget and recheck the flags.
 ## Who calls a known method within a one-file budget?
 
 Start directly from the supplied definition. Keep the requested directory
-in `paths` and apply the budget to the graph itself.
+in `scope` and apply the budget to the graph itself.
 
 ```json
-{"name":"call_graph","arguments":{"workspaceId":"<id>","language":"cpp","path":"navigation/cache.h","paths":["navigation"],"qualifiedName":"Cache::clear","direction":"callers","depth":1,"maxFiles":1}}
+{"name":"symbol_search","arguments":{"operation":"callers","projectRoot":"<root>","language":"cpp","file":"navigation/cache.h","scope":["navigation"],"target":"Cache::clear","depth":1,"maxFiles":1}}
 ```
 
 > The scan reached its limit after reading only `navigation/cache.h`.
@@ -184,7 +166,7 @@ in `paths` and apply the budget to the graph itself.
 For **direct calls only**, use depth 1.
 
 ```json
-{"name":"call_graph","arguments":{"workspaceId":"<id>","language":"cpp","path":"navigation/start.cpp","paths":["navigation"],"qualifiedName":"main","direction":"callees","depth":1}}
+{"name":"symbol_search","arguments":{"operation":"callees","projectRoot":"<root>","language":"cpp","file":"navigation/start.cpp","scope":["navigation"],"target":"main","depth":1}}
 ```
 
 `main` calls `reset` at `navigation/start.cpp:4`. Row 2 is the definition
@@ -192,18 +174,7 @@ of `main`. For a **two-hop chain**, start with the following request
 instead. It includes the intermediate call in the same result.
 
 ```json
-{
-  "name": "call_graph",
-  "arguments": {
-    "workspaceId": "<id>",
-    "language": "cpp",
-    "path": "navigation/start.cpp",
-    "qualifiedName": "main",
-    "direction": "callees",
-    "depth": 2,
-    "paths": ["navigation"]
-  }
-}
+{"name":"symbol_search","arguments":{"operation":"callees","projectRoot":"<root>","language":"cpp","file":"navigation/start.cpp","target":"main","depth":2,"scope":["navigation"]}}
 ```
 
 The edges give `main` → `reset` → `Cache::clear`. The call sites are
@@ -260,16 +231,16 @@ JSON
 ### Outline one module
 
 ```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call file_skeleton --args - <<'JSON'
-{"language":"python","path":"src/task.py"}
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"outline","language":"python","file":"src/task.py"}
 JSON
 ```
 
 ### Outline a class and trace a selected method's callers
 
 ```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call file_skeleton --args - <<'JSON'
-{"language":"cpp","path":"navigation/cache.h"}
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"outline","language":"cpp","file":"navigation/cache.h"}
 JSON
 ```
 
@@ -279,8 +250,8 @@ For incoming calls use the selected function's `qualifiedName` and
 two-file budget deliberately leaves the scan incomplete.
 
 ```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call call_graph --args - <<'JSON'
-{"language":"cpp","path":"navigation/cache.h","qualifiedName":"Cache::clear","startByte":79,"direction":"callers","depth":1,"paths":["navigation"],"maxFiles":2}
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"callers","language":"cpp","file":"navigation/cache.h","target":"Cache::clear","startByte":79,"depth":1,"scope":["navigation"],"maxFiles":2}
 JSON
 ```
 
@@ -290,23 +261,23 @@ Report the unresolved `other.clear()` separately and mention the skipped file.
 ### Limit a caller scan to the root file
 
 ```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call call_graph --args - <<'JSON'
-{"language":"cpp","path":"navigation/cache.h","paths":["navigation"],"qualifiedName":"Cache::clear","direction":"callers","depth":1,"maxFiles":1}
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"callers","language":"cpp","file":"navigation/cache.h","scope":["navigation"],"target":"Cache::clear","depth":1,"maxFiles":1}
 JSON
 ```
 
 ### Trace direct calls from main
 
 ```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call call_graph --args - <<'JSON'
-{"language":"cpp","path":"navigation/start.cpp","paths":["navigation"],"qualifiedName":"main","direction":"callees","depth":1}
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"callees","language":"cpp","file":"navigation/start.cpp","scope":["navigation"],"target":"main","depth":1}
 JSON
 ```
 
 ### Trace two hops from main
 
 ```sh
-"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call call_graph --args - <<'JSON'
-{"language":"cpp","path":"navigation/start.cpp","qualifiedName":"main","direction":"callees","depth":2,"paths":["navigation"]}
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"callees","language":"cpp","file":"navigation/start.cpp","target":"main","depth":2,"scope":["navigation"]}
 JSON
 ```

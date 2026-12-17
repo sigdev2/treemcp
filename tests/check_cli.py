@@ -41,8 +41,14 @@ def check_guide_shell(executable, base):
     assert not result.stderr and captures(json.loads(result.stdout)) == [("src/worker.py", "editor_marker")], result
 
 
-def check_input_schema(spec, *, array_item=False):
+def check_input_schema(spec):
     """Keep shipped input descriptors within the subset enforced by validateArguments."""
+    if "anyOf" in spec:
+        single, multiple = spec["anyOf"]
+        assert single["type"] == "string" and multiple["type"] == "array" and single == multiple["items"]
+        check_input_schema(single)
+        check_input_schema(multiple)
+        return
     kind = spec["type"]
     keys = set(spec) - {"type", "description"}
     if kind == "object":
@@ -58,19 +64,21 @@ def check_input_schema(spec, *, array_item=False):
         if "not" in spec:
             assert spec["not"] == {"required": ["source", "workspaceId"]}, spec
         for field in properties.values():
-            assert field["type"] in {"array", "string", "integer"}
+            assert "anyOf" in field or field["type"] in {"array", "string", "integer", "boolean"}
             check_input_schema(field)
+    elif kind == "boolean":
+        assert not keys
     elif kind == "array":
         assert keys <= {"minItems", "maxItems", "items"} and 0 <= spec.get("minItems", 0) <= spec["maxItems"]
         assert all(type(spec[key]) is int for key in keys - {"items"})
         assert spec["items"]["type"] in {"object", "string"}
-        check_input_schema(spec["items"], array_item=True)
+        check_input_schema(spec["items"])
     elif kind == "integer":
         assert keys <= {"minimum", "maximum", "default"}
         assert 0 <= spec["minimum"] <= spec.get("default", spec["minimum"]) <= spec["maximum"] <= 2**31 - 1
         assert all(type(spec[key]) is int for key in keys)
     elif kind == "string" and "enum" in spec:
-        assert not array_item and keys <= {"enum", "default"} and isinstance(spec["enum"], list) and spec["enum"]
+        assert keys <= {"enum", "default"} and isinstance(spec["enum"], list) and spec["enum"]
         assert all(isinstance(v, str) for v in spec["enum"])
         assert spec.get("default", spec["enum"][0]) in spec["enum"]
     else:
@@ -117,8 +125,8 @@ def check(executable, root, workers):
         for name, args in (
             ("languages", {}),
             ("query_validate", {**language, "query": function}),
-            ("file_skeleton", {**language, "path": example}),
-            ("call_graph", {**language, "path": example, "qualifiedName": "caf\u00e9", "paths": ["."]}),
+            ("symbol_search", {"file": example, "operation": "outline"}),
+            ("symbol_search", {"file": example, "operation": "callees", "target": "caf\u00e9", "scope": "."}),
             ("syntax_tree", {**language, "path": example, "maxDepth": 2}),
             ("structural_search", {**language, "source": "def inline(): pass\n", "query": function}),
             ("structural_search", single),
@@ -126,7 +134,7 @@ def check(executable, root, workers):
             ("batch_search", batch),
         ):
             encoded = json.dumps(args, ensure_ascii=False)
-            expected = mcp(name, **args)
+            expected = mcp(name, projectRoot=str(root), **args) if name == "symbol_search" else mcp(name, **args)
             assert invoke(name, "--args", encoded) == expected
             assert invoke(name, "--args", "-", data=json.dumps(args, indent=2, ensure_ascii=False).encode()) == expected
         assert captures(invoke("structural_search", "--args", json.dumps(scoped))) == [(example, "café")]
@@ -146,7 +154,8 @@ def check(executable, root, workers):
         assert child.wait(timeout=5) == 0
         assert json.loads(child.stdout.read())["languages"] and not child.stderr.read()
 
-    invoke("missing_tool", exit_code=2, message=b"Unknown tool")
+    for removed in ("missing_tool", "file_skeleton", "call_graph"):
+        invoke(removed, exit_code=2, message=b"Unknown tool")
     invoke("check_workspace", exit_code=2, message=b"only available over MCP")
     invoke("release_workspace", "--args", '{"workspaceId":"mcp-id"}', exit_code=2, message=b"only available over MCP")
     invoke("structural_search", "--args", json.dumps(dict(scoped, workspaceId="mcp-id")),

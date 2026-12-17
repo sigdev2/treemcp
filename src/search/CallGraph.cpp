@@ -1,5 +1,6 @@
 #include "CallGraph.hpp"
 
+#include "FileSkeleton.hpp"
 #include "GraphIndex.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
@@ -20,9 +21,14 @@ public:
     {
     }
 
+    QString reachedLimit() const
+    {
+        return limit;
+    }
+
     QJsonObject expand(qsizetype root)
     {
-        const bool incoming = args.value("direction") == "callers";
+        const bool incoming = args.value("operation") == "callers";
         const int depth = args.value("depth").toInt();
         addNode(root);
         QSet<qsizetype> frontier { root };
@@ -80,9 +86,7 @@ public:
                  { "edges", edges },
                  { "ambiguous", ambiguous },
                  { "unresolved", unresolved },
-                 { "truncated", full || candidatesClipped },
-                 { "direction", args.value("direction") },
-                 { "depth", depth } };
+                 { "truncated", full || candidatesClipped } };
     }
 
 private:
@@ -96,6 +100,7 @@ private:
     QJsonArray unresolved;
     bool full = false;
     bool candidatesClipped = false;
+    QString limit = "graphOutput";
     qsizetype remaining = SingleFile::ENTRY_BUDGET;
 
     QJsonObject location(qsizetype id) const
@@ -108,8 +113,11 @@ private:
 
     bool addNode(qsizetype id)
     {
-        if (nodes.size() >= args.value("maxNodes").toInt() || !SingleFile::appendEntry(nodes, location(id), remaining))
-        {
+        const bool atCapacity = nodes.size() >= args.value("maxNodes").toInt();
+        if (atCapacity || !SingleFile::appendEntry(nodes, location(id), remaining)) {
+            if (atCapacity) {
+                limit = "maxNodes";
+            }
             full = true;
             return false;
         }
@@ -120,6 +128,9 @@ private:
     bool reserveSite()
     {
         full = edges.size() + ambiguous.size() + unresolved.size() >= args.value("maxEdges").toInt();
+        if (full) {
+            limit = "maxEdges";
+        }
         return !full;
     }
 
@@ -172,6 +183,97 @@ private:
     }
 };
 
+// Select on the very tree that supplied the graph index. Never reopen the
+// root between matching a displayed signature and resolving its byte offset.
+QJsonObject selectRoot(const Graph::Index& index, TSNode root, const QByteArray& source, qsizetype& rootId)
+{
+    const auto& args = index.arguments;
+    const auto target = args.value("target").toString();
+    const auto signature = args.value("signature").toString();
+    const int start = args.value("startByte").toInt(-1);
+    const auto named = [&](const QString& name) {
+        return name == target || name.section(index.separator, -1) == target;
+    };
+    QJsonArray candidates;
+    bool clipped = false;
+    const auto problem = [&](const QString& status, const QString& message) {
+        return QJsonObject { { "status", status },
+                             { "message", message },
+                             { "absenceSupported", false },
+                             { "next", status == "ambiguous" ? "chooseTarget" : "refreshTarget" },
+                             { "candidates", candidates },
+                             { "clipped", clipped },
+                             { "scanned",
+                               QJsonObject { { "files", QJsonArray { args.value("file") } },
+                                             { "filesTruncated", false },
+                                             { "treeBuilds", 1 } } } };
+    };
+    if (index.full || index.incomplete || ts_node_has_error(root)) {
+        auto reply = problem("partial", "Cannot establish a unique definition in an incomplete root index");
+        if (index.full) {
+            reply.insert("limitsReached", QJsonArray { "index" });
+            reply.insert("clipped", true);
+        }
+        return reply;
+    }
+    QList<qsizetype> matches;
+    for (qsizetype id = 0; id < index.functions.size(); ++id) {
+        const auto& fn = index.functions.at(id);
+        if (named(fn.name) && (start < 0 || fn.range.start_byte == static_cast<uint32_t>(start))) {
+            matches.append(id);
+        }
+    }
+    if (matches.isEmpty()) {
+        return problem("stale", "Missing definition or stale location");
+    }
+    if (matches.size() == 1 && signature.isEmpty()) {
+        rootId = matches.first();
+        return {};
+    }
+    auto options = args;
+    options.insert("maxEntries", 1024);
+    options.insert("maxSignatureBytes", 2048);
+    const auto outline = fileSkeleton(root, source, options, index.stop);
+    QHash<qint64, qsizetype> offsets;
+    for (auto id : std::as_const(matches)) {
+        offsets.insert(index.functions.at(id).range.start_byte, id);
+    }
+    int selected = 0;
+    for (const auto item : outline.value("entries").toArray()) {
+        const auto entry = item.toObject();
+        const auto offset = entry.value("range").toObject().value("startByte").toInteger();
+        if (entry.value("kind") != "function" || !offsets.contains(offset)) {
+            continue;
+        }
+        const auto id = offsets.take(offset);
+        if (entry.value("qualifiedName") != index.functions.at(id).name || entry.value("signatureTruncated").toBool()) {
+            return problem("partial", "Cannot verify a complete signature");
+        }
+        const auto text = entry.value("signature").toString();
+        if (signature.isEmpty() || text == signature || text.endsWith(" " + signature)) {
+            ++selected;
+            rootId = id;
+        }
+        if (candidates.size() < 8) {
+            candidates.append(QJsonObject { { "qualifiedName", entry.value("qualifiedName") },
+                                            { "signature", text },
+                                            { "startByte", offset } });
+        } else {
+            clipped = true;
+        }
+    }
+    if (!offsets.isEmpty() || outline.value("incomplete").toBool()) {
+        return problem("partial", "Cannot verify all candidate signatures");
+    }
+    if (selected == 0) {
+        return problem("stale", "No matching signature");
+    }
+    if (selected > 1) {
+        return problem("ambiguous", "Multiple matching definitions");
+    }
+    return {};
+}
+
 } // namespace
 
 SingleFile::Result callGraph(
@@ -182,13 +284,16 @@ SingleFile::Result callGraph(
     const SearchStop& stop)
 {
     Graph::Index index(arguments, stop);
-    const auto path = arguments.value("path").toString();
+    const auto path = arguments.value("file").toString();
     const auto stopped = [&] { return stop.requested() || index.full; };
     int filesRead = 0;
     int treeBuilds = 0;
     bool syntaxErrors = false;
     bool clipped = false;
     bool filesClipped = false;
+    qsizetype rootId = -1;
+    QJsonObject selection;
+    QJsonArray limits;
     QJsonArray scanned;
     QJsonArray diagnostics;
     qsizetype scopeBytes = 32 * 1024;
@@ -222,6 +327,9 @@ SingleFile::Result callGraph(
             report(file, QStringLiteral("Syntax errors in source"), ScanFailure::File);
         }
         index.collect(file, *bytes, root);
+        if (file == path) {
+            selection = selectRoot(index, root, *bytes, rootId);
+        }
         scopeBytes -= file.toUtf8().size() + 3;
         if (scopeBytes >= 0) {
             scanned.append(file);
@@ -234,24 +342,12 @@ SingleFile::Result callGraph(
     if (!error.isEmpty()) {
         return error;
     }
-    const auto name = arguments.value("qualifiedName").toString();
-    const int start = arguments.value("startByte").toInt(-1);
-    qsizetype rootId = -1;
-    for (qsizetype id = 0; id < index.functions.size(); ++id) {
-        const auto& fn = index.functions.at(id);
-        if (fn.name == name && (start < 0 || fn.range.start_byte == static_cast<uint32_t>(start))) {
-            if (rootId >= 0) {
-                return QStringLiteral("Ambiguous definition. Pass range.startByte from file_skeleton as startByte");
-            }
-            rootId = id;
+    if (!selection.isEmpty()) {
+        selection.insert("hasSyntaxErrors", syntaxErrors);
+        if (!diagnostics.isEmpty()) {
+            selection.insert("diagnostics", diagnostics);
         }
-    }
-    if (index.full && (rootId < 0 || start < 0)) {
-        return QStringLiteral("Definition index limit exceeded. Narrow the root file or specify startByte");
-    }
-    if (rootId < 0) {
-        return QStringLiteral(
-            "Stale or missing definition. Check the grammar, path, qualifiedName and startByte with file_skeleton");
+        return selection;
     }
     if (!scope.paths.isEmpty()) {
         int selected = 1;
@@ -263,8 +359,8 @@ SingleFile::Result callGraph(
                     return true;
                 }
                 if (selected >= arguments.value("maxFiles").toInt()) {
-                    clipped = true;
-                    report(file, QStringLiteral("Graph file limit exceeded"), ScanFailure::Scope);
+                    limits.append("maxFiles");
+                    report(file, QStringLiteral("File budget reached before reading this file"), ScanFailure::Scope);
                     return false;
                 }
                 ++selected;
@@ -289,6 +385,16 @@ SingleFile::Result callGraph(
                       { "filesTruncated", filesClipped },
                       { "filesRead", filesRead },
                       { "treeBuilds", treeBuilds } });
+    if (index.full) {
+        limits.append("index");
+    }
+    if (filesClipped || clipped) {
+        limits.append("metadata");
+    }
+    if (output.value("truncated").toBool()) {
+        limits.append(graph.reachedLimit());
+    }
+    output.insert("limitsReached", limits);
     output.insert("diagnostics", diagnostics);
     output.insert("hasSyntaxErrors", syntaxErrors);
     output.insert("incomplete", index.incomplete || index.full);

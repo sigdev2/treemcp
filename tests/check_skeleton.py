@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from check_workspace import checked_project, wire_session, write
+from check_workspace import wire_session, write
 
 
 SENTINEL = "SKEL_BODY_ded27a"
@@ -97,76 +97,77 @@ def cpp_outline():
 
 
 def check(program, root, request, sizes):
-    project = checked_project(request, root)
-
     def call(args, reject=False):
-        result = request("tools/call", dict(name="file_skeleton", arguments=dict(args, workspaceId=project)))
-        cli = subprocess.run([program, "--workspace-root", root, "call", "file_skeleton", "--args", "-"],
+        args = dict(args, operation="outline")
+        result = request("tools/call", dict(name="symbol_search", arguments=dict(args, projectRoot=str(root))))
+        cli = subprocess.run([program, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
                              input=json.dumps(args).encode(), capture_output=True, timeout=20)
         assert SENTINEL not in json.dumps(result) and SENTINEL.encode() not in cli.stdout + cli.stderr
-        if reject:
-            assert result.get("isError") and cli.returncode == 1 and not cli.stdout and cli.stderr, (args, result, cli)
-            if args.get("language") == "unknown":
-                assert "python, cpp" in result["content"][0]["text"] and b"python, cpp" in cli.stderr
-            return
         assert not result.get("isError") and cli.returncode == 0 and not cli.stderr, (args, result, cli)
         payload = result["content"][0]["text"].encode()
         assert payload + b"\n" == cli.stdout and json.loads(payload) == result["structuredContent"]
         assert sizes[-1] <= 1024 * 1024
-        return result["structuredContent"]
+        data = result["structuredContent"]
+        if reject:
+            assert data["status"] in ("invalid", "failed", "unsupported"), (args, data)
+            if args.get("language") == "unknown":
+                assert "python, cpp" in data["message"]
+            return
+        assert data["status"] in ("complete", "empty", "partial", "clipped"), data
+        return data
 
-    path = "sélection.h"
-    base = dict(language="python", path=path)
+    path = "sélection.sample"
+    base = dict(language="python", file=path)
     for language, source, expected in [("python", PYTHON, python_outline()), ("cpp", CPP, cpp_outline())]:
         args = dict(base, language=language)
         target = write(root, path, source)
-        complete = dict(entries=expected, hasSyntaxErrors=False, incomplete=False, truncated=False)
         actual = call(args)
-        for got, wanted in zip(actual["entries"], expected):
-            assert got == wanted, (got, wanted)
-        assert actual == complete, (actual, complete)
-        assert call(dict(args, maxEntries=len(expected))) == complete
-        assert call(dict(args, maxEntries=2)) == dict(complete, entries=expected[:2], truncated=True)
+        assert actual["evidence"]["entries"] == expected and actual["status"] == "complete", actual
+        exact = call(dict(args, maxEntries=len(expected)))
+        assert exact["evidence"] == actual["evidence"] and exact["status"] == "complete"
+        short = call(dict(args, maxEntries=2))
+        assert short["evidence"]["entries"] == expected[:2] and short["status"] == "clipped"
         target.write_bytes(b"")
-        assert call(args) == dict(complete, entries=[])
+        empty = call(args)
+        assert empty["evidence"]["entries"] == [] and empty["status"] == "empty"
         target.unlink()
         call(args, reject=True)
     write(root, path, "def café(): pass\n")
-    for bad in [{}, {"language": "cpp"}, {"path": path}, dict(base, language="unknown"), dict(base, source="pass"),
-                dict(base, paths=["."]), dict(base, path="../up"), dict(base, path=str(root / path)),
+    for bad in [{}, {"language": "cpp"}, {"file": path}, dict(base, language="unknown"), dict(base, source="pass"),
+                dict(base, scope=["."]), dict(base, file="../up"), dict(base, file=str(root / path)),
                 dict(base, maxEntries=0), dict(base, maxEntries=1025), dict(base, maxSignatureBytes=0),
                 dict(base, maxSignatureBytes=2049), dict(base, maxSignatureBytes=3.5), dict(base, extra=True)]:
         call(bad, reject=True)
     for limit in (7, 8, 9, 12):
         result = call(dict(base, maxSignatureBytes=limit))
-        item, = result["entries"]
+        item, = result["evidence"]["entries"]
         assert item["signature"] == "def café():".encode()[:limit].decode(errors="ignore")
-        assert result["truncated"] == item["signatureTruncated"] == (limit < 12)
-        assert not result["incomplete"] and item["name"] == "café"
+        assert result["clipped"] == item["signatureTruncated"] == (limit < 12)
+        assert result["status"] != "partial" and item["name"] == "café"
 
     write(root, path, "def ok(): pass\nvalue = )\n")
     result = call(base)
-    assert result["hasSyntaxErrors"] and not result["truncated"] and not result["incomplete"]
-    assert [item["name"] for item in result["entries"]] == ["ok"]
+    assert result["hasSyntaxErrors"] and not result["clipped"] and result["status"] == "partial"
+    assert [item["name"] for item in result["evidence"]["entries"]] == ["ok"]
 
     # The pinned C++ parser inserts a zero-width type before this braced default.
     write(root, path, "void setup(Config options = {}, int n = 1) { SKEL_BODY_ded27a(); }")
     result = call(dict(base, language="cpp"))
-    assert result["hasSyntaxErrors"] and not result["incomplete"] and not result["truncated"]
-    assert result["entries"][0]["signature"] == "void setup(Config options = {}, int n = 1)"
+    assert result["hasSyntaxErrors"] and result["status"] == "partial" and not result["clipped"]
+    assert result["evidence"]["entries"][0]["signature"] == "void setup(Config options = {}, int n = 1)"
 
     write(root, path, "namespace n {" * 55 + "void deep(){}" + "}" * 55 + "\nvoid later(){}")
     result = call(dict(base, language="cpp"))
-    assert result["incomplete"] and not result["truncated"] and not result["hasSyntaxErrors"]
-    assert result["entries"][-1]["qualifiedName"] == "later"
+    assert result["status"] == "partial" and not result["clipped"] and not result["hasSyntaxErrors"]
+    assert result["evidence"]["entries"][-1]["qualifiedName"] == "later"
 
     write(root, path, "def " + "a" * 1025 + "(): pass\ndef ok(): pass\n")
     result = call(base)
-    assert result["incomplete"] and not result["truncated"] and not result["hasSyntaxErrors"]
-    assert [item["name"] for item in result["entries"]] == ["ok"]
+    assert result["status"] == "partial" and not result["clipped"] and not result["hasSyntaxErrors"]
+    assert [item["name"] for item in result["evidence"]["entries"]] == ["ok"]
 
     write(root, path, "def f(x=lambda: SKEL_BODY_ded27a): pass\n")
-    assert call(base)["entries"][0]["signature"] == "def f(x=...):"
+    assert call(base)["evidence"]["entries"][0]["signature"] == "def f(x=...):"
     write(root, path, """namespace a::b {
 struct S { int x, *y; int (*cb)(int); ~S() = default; };
 using Name = int;
@@ -174,8 +175,8 @@ const int &get(int n = [] { return SKEL_BODY_ded27a; }()) { return n; }
 void f(int), f(double);
 }""")
     result = call(dict(base, language="cpp"))
-    assert not any(result[k] for k in ("hasSyntaxErrors", "incomplete", "truncated"))
-    entries = result["entries"]
+    assert result["status"] == "complete" and not result["hasSyntaxErrors"]
+    entries = result["evidence"]["entries"]
     assert [(e["kind"], e["signature"]) for e in entries] == [
         ("namespace", "namespace a::b"), ("struct", "struct S"), ("field", "int x"), ("field", "int *y"),
         ("field", "int (*cb)(int)"), ("function", "~S() = default;"), ("alias", "using Name = int;"),
@@ -184,12 +185,12 @@ void f(int), f(double);
     assert entries[-2]["range"]["startByte"] < entries[-1]["range"]["startByte"]
 
     write(root, path, "struct Inner { int field; } value;")
-    entries = call(dict(base, language="cpp"))["entries"]
+    entries = call(dict(base, language="cpp"))["evidence"]["entries"]
     assert [(item["name"], item["range"]["startByte"]) for item in entries] == [
         ("Inner", 0), ("field", 15), ("value", 28)]
 
     write(root, path, "def hidden(): pass")
-    ignore = write(root, ".gitignore", "*.h\n")
+    ignore = write(root, ".gitignore", "*.sample\n")
     call(base, reject=True)
     ignore.unlink()
 
@@ -197,10 +198,10 @@ void f(int), f(double);
     write(root, path, "".join(f'def f{i}(x=' + repr('"' * 512) + '): pass\n' for i in range(400)))
     args = dict(base, maxEntries=1024, maxSignatureBytes=2048)
     result = call(args)
-    assert result["truncated"] and not result["incomplete"] and not result["hasSyntaxErrors"]
-    assert 0 < len(result["entries"]) < 400 and not any(e["signatureTruncated"] for e in result["entries"])
+    assert result["clipped"] and result["status"] == "clipped" and not result["hasSyntaxErrors"]
+    assert 0 < len(result["evidence"]["entries"]) < 400 and not any(e["signatureTruncated"] for e in result["evidence"]["entries"])
     assert call(args) == result
-    size = sum(len(json.dumps(e, separators=(",", ":")).encode()) + 1 for e in result["entries"])
+    size = sum(len(json.dumps(e, separators=(",", ":")).encode()) + 1 for e in result["evidence"]["entries"])
     assert 238 * 1024 < size <= 240 * 1024
 
 

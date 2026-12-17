@@ -1,6 +1,6 @@
 {
   "name": "structural_search",
-  "description": "Search for one pattern in inline source, a file or an entire directory tree. For Python function and method names use (function_definition name: (identifier) @name) with paths set to the requested directories. For path or paths over MCP, first call check_workspace with the editor project root and pass its workspaceId.",
+  "description": "Run one custom Tree-sitter query on inline source, a file or a directory tree. For files pass workspaceId from check_workspace. Use symbol_search for built-in definitions, outlines and calls.",
   "inputSchema": {
     "type": "object",
     "properties": {

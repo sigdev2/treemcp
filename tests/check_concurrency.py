@@ -29,21 +29,29 @@ def check_deadlines(executable, root):
         capture = content["matches"][0]["captures"][0]
         assert capture["text"] == "\u03c0" and capture["range"]["startByte"] == 65535
         for name, arguments in [("structural_search", search(path="big.py")["arguments"]),
-                                ("call_graph", {"language": "python", "path": "big.py", "qualifiedName": "root"}),
-                                ("file_skeleton", {"language": "python", "path": "big.py"}),
                                 ("syntax_tree", {"language": "python", "path": "big.py"})]:
             result = request("tools/call", {"name": name, "arguments": {**arguments, "deadlineMs": 5}})
             assert result["isError"] and "deadline" in result["content"][0]["text"]
 
-        graph = send("tools/call", {"name": "call_graph", "arguments": {
-            "language": "python", "path": "root.py", "paths": ["."], "direction": "callers", "qualifiedName": "root"}})
+        def plan(operation, **args):
+            return dict(name="symbol_search", arguments=dict(operation=operation, projectRoot=str(root), **args))
+
+        for timed_request in [plan("definitions", file="big.py"), plan("outline", file="big.py"),
+                       plan("callees", file="big.py", scope=".", target="root")]:
+            timed_request["arguments"]["deadlineMs"] = 5
+            expired = request("tools/call", timed_request)["structuredContent"]
+            assert expired["status"] == "failed" and expired["limitsReached"] == ["deadlineMs"]
+        active = send("tools/call", plan("definitions", file="big.py"))
         assert request("ping", {}) == {}
-        duplicate = send("tools/call", {"name": "call_graph", "arguments": {
-            "language": "python", "path": "root.py", "qualifiedName": "root"}})
+        cancel(send, active)
+
+        graph = send("tools/call", plan("callers", file="root.py", scope=".", target="root"))
+        assert request("ping", {}) == {}
+        duplicate = send("tools/call", plan("callees", file="root.py", scope=".", target="root"))
         rejected, _ = receive()
         assert rejected["id"] == duplicate and rejected["error"]["code"] == -32001, rejected
         cancel(send, graph)
-        skeleton = send("tools/call", {"name": "file_skeleton", "arguments": {"language": "python", "path": "big.py"}})
+        skeleton = send("tools/call", plan("outline", file="big.py"))
         assert request("ping", {}) == {}
         cancel(send, skeleton)
         running = send("tools/call", search(path="big.py"))

@@ -1,4 +1,4 @@
-"""Count raw source and compact file_skeleton payload tokens using a local GGUF."""
+"""Count raw source and compact symbol_search outline payload tokens using a local GGUF."""
 
 import argparse
 import json
@@ -39,10 +39,9 @@ def measure(options):
             path = root / name
             path.write_bytes(source.encode())
             payload = subprocess.check_output(
-                [options.program, "--workspace-root", root, "call", "file_skeleton", "--args", "-"],
-                input=json.dumps(dict(language=language, path=name)).encode()).removesuffix(b"\n")
+                [options.program, "--workspace-root", root, "search", "outline", "--file", name, "--language", language]).removesuffix(b"\n")
             result = json.loads(payload)
-            if not result["entries"] or any(result[k] for k in ("incomplete", "truncated", "hasSyntaxErrors")):
+            if not result["evidence"]["entries"] or result["status"] != "complete":
                 raise ValueError(f"Unexpected outline for {name}")
             output = root / "payload.json"
             output.write_bytes(payload)

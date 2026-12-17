@@ -4,7 +4,7 @@
     "servers": {
       "treemcp": {
         "type": "local",
-        "command": ["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "."],
+        "command": ["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "{env:TREEMCP_PROJECT_ROOT}"],
         "cwd": ".",
         "codemode": false
       }

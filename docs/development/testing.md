@@ -11,7 +11,7 @@ ASan/UBSan, TSan and fuzz jobs. CI checks formatting with clang-format 15.
 
 | Area | Acceptance check | Where to look |
 | --- | --- | --- |
-| Freshness and persistence | All tools operate in read-only directories. File calls use the ID issued by `check_workspace`. Repeated calls see edits and deletions. The process writes only protocol output and native synchronization events during the trace, starts no child and opens no socket. Request allocations are freed after the reply is released. | `workspace.read-only`, Release process traces, Linux ASan `search.request-cleanup` and `protocol.session-memory` |
+| Freshness and persistence | All tools operate in read-only directories. Planned searches verify the root directly. Custom file queries use the ID issued by `check_workspace`. Repeated calls see edits and deletions. The process writes only protocol output and native synchronization events during the trace, starts no child and opens no socket. Request allocations are freed after the reply is released. | `workspace.read-only`, Release process traces, Linux ASan `search.request-cleanup` and `protocol.session-memory` |
 | Project selection | Compare project MCP, multi-project MCP and one-shot CLI with a nested working directory and known captures. Check project-relative ignores, disallowed paths, cross-session IDs, release during search, cancellation, EOF, directory replacement and races for the last registry slot. | `workspace.stdio`, `scheduler.stdio`, `scheduler.stdio-gates`, `search.cli` and SDK schema checks |
 | Wire protocol | Handshake and schemas match the pin. Correlate 1,000 interleaved IDs. Recover from malformed input, cancel queued and running work, suppress unpublished replies and shut down with work outstanding. | `protocol.decoder`, `protocol.stdio`, `scheduler.stdio`, `scheduler.publication`, `search.cli`, SDK 1.26.0 |
 | Filesystem boundary | Reject escaping paths and swapped links/junctions. Validate opened handles, retry one changed read, check ignore rules, hidden/binary files, overlapping paths and traversal bounds. | `workspace.stdio`, `workspace.entry-replacement`, `workspace.changed-read`, `workspace.ignore`, Git fixture comparison, Linux `workspace.traversal-limits` |
@@ -88,11 +88,18 @@ captures and their rows, a one-entry module outline, the selected method's
 byte offset, a one-file caller scan, unresolved dispatch and the difference
 between direct calls and a two-hop path. Client runs test tool selection.
 
-Use Python 3, Git, OpenCode 2.1.4, a tool-capable local OpenAI-compatible endpoint
-and POSIX shell syntax (Git Bash on Windows). Run the scenario driver against
-either a checkout binary or the extracted package. For a checkout omit
-`--package-root`. Use `--project-routing-only` to run the two cases with a live
-server that matches or serves a different project. [Scenario driver](../../tests/check_opencode.py) · [Fixture](../../tests/fixtures/opencode)
+The `search.plan` suite compares planned requests through both transports,
+including overload selection, stale targets, clipping, unsupported requests,
+file budgets and incomplete batches.
+
+For the optional client check use Python 3, Git, Bash, OpenCode and a local
+tool-capable OpenAI-compatible endpoint. The [scenario driver](../../tests/check_opencode.py) checks skill discovery, ambiguous projects,
+direct MCP, CLI-only operation, explicit CLI requests with MCP available,
+a different server root, invalid arguments and permission failures.
+The driver runs from the project root and from a nested directory with
+decoy files. It records failed routes, checks the remaining scenarios and
+exits unsuccessfully if any route failed. An inventory of both definition
+kinds requires one search. For a checkout omit `--package-root`.
 
 ```sh
 python tests/check_opencode.py /path/to/bin/treemcp \
@@ -100,28 +107,34 @@ python tests/check_opencode.py /path/to/bin/treemcp \
   --package-root /path/to/extracted-package
 ```
 
-Inspect tool names, arguments and captures in the trace. The C validation
-case sends `(missing_node)` and expects an unknown node at byte offset 1.
-For file calls, the driver checks that the project probe comes first and that
-the search uses its ID. For CLI fallback, it checks the guide read, the
-absolute root passed to the shell and the selected project's marker. The same
-driver can present an older catalog, disconnect, or supply malformed and stale
-IDs while keeping file calls on the real server. The
-v1.0.0 qualification results describe the five-tool server and its original
-fallback scenarios. [Qualification results](release-evidence.md#opencode-scenarios)
-
 ### Tool selection and token cost
 
 For a paired run, install the baseline skill and the candidate separately
-in disposable projects. Keep the executable, tool catalog, permissions,
-model profile and sources fixed across the two arms of each transport.
+in disposable projects. Hold permissions, profile and sources fixed.
+For skill-only comparisons use the same executable and catalog. For an
+integration change use the matching binary, configuration and tool catalog
+for each revision and count the full catalog cost.
 Load the skill as project instructions. Give only the task and the citation
-convention in the user message. Repeat with MCP disabled. Record the profile,
-fixture and skill hashes with the local traces.
+convention in the user message. Keep machine-specific paths, identifiers,
+inference settings, artifact hashes and raw traces in private run manifests.
+Use synthetic project paths and publish only sanitized results.
 
-Score answers and routes independently. Require the workspace check and
+For [stage 8.5](roadmap.md#85-plan-searches-and-verify-results-deterministically),
+use OpenCode as a test client. Exercise direct stdio MCP and run the CLI
+with all TreeMCP servers disabled. Also request CLI explicitly with MCP
+available. Test a server bound to project A while the task targets project B.
+Give the projects identical relative paths and different symbols. Verify
+that only the intended project supplies evidence and that the server
+continues to serve A. Repeat from a nested directory. Check that ambiguous
+projects prompt a question and permission denials stop the search.
+
+Score answers and routes independently. For 8.4 require the workspace check and
 matching ID for MCP, or a guide read followed by the configured executable
-with the original editor root and JSON on stdin for CLI. Count retries and
+with the original editor root and JSON on stdin for CLI. For 8.5 require
+one `symbol_search` with the actual `projectRoot` on MCP, or one shell
+command with the configured binary, `--workspace-root` and `search` on CLI. Inspect the actual MCP calls
+or shell commands, project root, operation, scope and evidence. A CLI call
+inside an MCP server cannot qualify independent CLI use. Count retries and
 verification calls as extra calls. Inspect final claims against the sources,
 including names, zero-based rows, graph direction and coverage. Reject
 invented edges and claims of absence beyond the files scanned.
@@ -134,7 +147,7 @@ explicit full read. Require two or more correct pairs on the intended
 routes with matching seeds per transport and lower median input for the
 outline. Sum input across all turns, including cached prefixes, schemas,
 skill text and results. Include reasoning in output counts.
-[Stage 8.4 results](opencode-trials.md)
+[Stage 8.4 results](opencode-trials.md) and [direct MCP and CLI results](planned-trials.md)
 
 ## Sanitizers and fuzzing
 
@@ -177,12 +190,12 @@ clean shutdowns and a final `end` event with `passed: true` after at least
 Apply these gates to each stage before release. Planned capabilities are not
 part of the published tool contract until their implementation and acceptance
 checks pass. Update the test inventory, user reference, tool discovery and
-OpenCode skill as each capability ships. Preserve the existing release gates.
+structural-search skill as each capability ships. Preserve the existing release gates.
 
 | Area | Required checks |
 | --- | --- |
 | All new tools | Strict schemas, MCP/CLI parity, explicit grammar coverage, zero-based UTF-8 ranges, fresh results after edit/delete, read-only execution, unsupported combinations, bounded output, deadlines, cancellation and request cleanup. |
-| `file_skeleton` / `call_graph` | Hand-labelled outlines and graphs; overloads, nesting, qualification, imports, cycles, ambiguity, unresolved calls, stale roots, bounded expansion and no leakage of omitted bodies. |
+| Outlines and call graphs | Hand-labelled outlines and graphs; overloads, nesting, qualification, imports, cycles, ambiguity, unresolved calls, stale roots, bounded expansion and no leakage of omitted bodies. |
 | `node_at` | Hand-labelled positions in nested nodes, punctuation, whitespace, empty inputs, UTF-8 multibyte boundaries, EOF, malformed source and invalid coordinates; bounded parent/child context. |
 | `symbol_search` | Per-grammar and symbol-kind fixtures, exact names and qualification rules, negative matches, template coverage, safe literal binding, traversal filters and consistent clipping/partial flags. |
 | `file_metrics` | Hand-calculated values for empty and mixed-line-ending files, multiline comments, nested declarations, branches, syntax errors and unsupported metrics; deterministic aggregation without double-counting overlapping paths. |
@@ -190,7 +203,7 @@ OpenCode skill as each capability ships. Preserve the existing release gates.
 | Resource policy | Mixed workload and overload recovery at supported worker counts, admission release, bounded intermediate results, memory/handle cleanup, short-call progress and slow-reader behavior. Follow the [calibration procedure](search-performance.md#calibrate-admission-and-memory-budgets). |
 | Large source opt-in | Default and configured boundary tests, invalid startup values, identical MCP/CLI policy, unchanged other input limits, retries, concurrent large parses, cancellation and high-density trees. Keep the existing ceiling unless the larger range passes resource qualification. |
 | Isolation | Test the packaged Linux reference profile with read-only source, network denial, restricted filesystem access and configured resource ceilings. Verify procfs-dependent reads and normal stdio shutdown. Check the actual guarantees before declaring a Windows isolation profile supported. |
-| Agent integration | Extend task-only OpenCode scenarios for each tool and CLI fallback. Verify routing, arguments, evidence, handling of ambiguity and partial results, correctness relative to baseline, latency and model-visible token cost. |
+| Agent integration | Exercise each tool via direct MCP and independent CLI with task-only prompts. Verify routing, arguments, evidence, handling of ambiguity and partial results, correctness relative to baseline, latency and model-visible token cost. |
 
 Retain reproducible fixture expectations and candidate evidence. A passing
 syntax parse does not establish semantic call resolution, and a passing normal

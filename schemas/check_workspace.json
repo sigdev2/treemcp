@@ -1,6 +1,6 @@
 {
   "name": "check_workspace",
-  "description": "Check the absolute editor project root and obtain the workspaceId for file calls in this MCP session.",
+  "description": "Get a workspaceId for custom Tree-sitter queries and syntax trees. Skip this step for symbol_search, which checks projectRoot itself.",
   "inputSchema": {
     "type": "object",
     "properties": {

@@ -89,7 +89,7 @@ the transport. The session keeps up to 16,384 admitted IDs to reject reuse.
 
 ## File skeletons
 
-`file_skeleton` uses the single-input admission path, workspace reader and
+The `outline` operation uses the single-input admission path, workspace reader and
 one request-local parse. All nine grammars expose skeleton and graph
 support through discovery. The extractor follows declaration fields and walks header tokens
 up to the grammar's body boundary. It visits Python blocks for nested
@@ -106,11 +106,11 @@ wire check. Cancellation and deadline expiry follow the single-call policy.
 
 ## Call graphs
 
-`call_graph` occupies one worker and one graph slot until publication or
+A `callers` or `callees` search occupies one worker and one graph slot until publication or
 cleanup. It uses the same deadline, cancellation and wire checks as a single
-search. The scanner orders directory entries for graphs only, within the
+search. The scanner orders directory entries for graphs and definition searches, within the
 existing scan-wide entry limit. Read the root first and skip that exact
-relative path in the optional filtered traversal.
+relative path in the filtered traversal.
 
 For each parse, the skeleton walker passes function locations and body handles
 to the collector. A second walk of that tree records scopes, bindings and
@@ -128,6 +128,36 @@ also marks a visited definition. Incoming and outgoing traversals share
 the same directed edges and never follow unresolved or ambiguous sites.
 All analysis data belongs to this request. [Resolution and limits](../user/tools.md#trace-callers-and-callees)
 
+## Planned search
+
+The CLI maps `search` options to the same fields as `call symbol_search`.
+Both use the MCP descriptor with the transport-only `projectRoot` removed.
+The MCP worker resolves the root per call without modifying the workspace
+registry used by custom queries.
+`SearchPlan::prepare` checks cross-field constraints, normalizes defaults
+and assigns a strategy. A dry run returns that plan before scheduler
+admission. A live request carries the same plan through the worker,
+excluding the absolute root from visible output.
+
+Python name searches run one or two fixed identifier queries in one worker.
+An ordered traversal fixes the prefix selected by a file limit. Both queries
+share each tree and use the same compiler and match cursor as custom queries.
+The plan charges two batch items for a combined inventory. It needs no
+parallel coordinator. Each kind has its own count limit and status. The
+result reserves 160 KiB for identifier entries, 32 KiB for scanned paths
+and 16 KiB for diagnostics before envelope encoding.
+
+Outlines reuse the skeleton extractor. Call traces share the graph admission
+slot. A unique definition needs no outline. For signature selection and
+ambiguous names the graph compares skeleton signatures and indexed ranges
+on the same root tree. An incomplete candidate set cannot select an overload.
+The selected definition ID roots traversal over the requested paths.
+
+Clients can start the executable as a direct stdio MCP server or run a
+one-shot CLI search with its own project root. Neither interface depends
+on the other. Project selection and search semantics must work across
+clients. OpenCode is the current test client.
+
 ## Decisions for post-MVP tools
 
 The following decisions apply to stages 8–10. See the [roadmap](roadmap.md)
@@ -144,7 +174,7 @@ for implementation status.
   within a request when possible; release them on completion or cancellation.
   Immutable grammar metadata and bundled templates are not workspace caches.
 - Use the same runner, workspace checks and strict argument schemas in MCP and
-  CLI. Preserve existing public contracts and zero-based UTF-8 byte positions.
+  CLI. Use zero-based UTF-8 byte positions.
   Advertise supported tool/grammar combinations and reject unsupported ones.
 - Resolve call edges using syntax, lexical scope, explicit qualification and
   supported import rules. Do not infer compiler-level binding, overload
@@ -170,9 +200,9 @@ actual arguments and declared bounds, not just its tool name.
 | --- | --- |
 | Catalog/control | `languages` (retain existing control handling) |
 | Query-only | `query_validate`, `query_explain` |
-| Single input | `syntax_tree`, `node_at`, `file_skeleton`, single-file metrics and searches |
+| Single input | `syntax_tree`, `node_at`, outlines, single-file metrics and searches |
 | Scoped scan | Scoped `structural_search`, `symbol_search`, `file_metrics` |
-| Heavy aggregation | `batch_search`, `call_graph` |
+| Heavy aggregation | `batch_search`, call traces |
 
 Choose numeric weights, batch costs and memory reservations from the
 [calibration procedure](search-performance.md#calibrate-admission-and-memory-budgets).

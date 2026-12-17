@@ -78,13 +78,76 @@ QString restoreDirectoryNames(QStringList& args, const QStringList& options, [[m
     return {};
 }
 
-int runCall(
-    const QString& tool,
-    const QString& input,
-    const treemcp::Workspace& workspace,
-    int workers,
-    int maxBatchQueries,
-    QTextStream& diagnostics)
+enum class Value {
+    Text,
+    List,
+    Number,
+    Flag
+};
+struct SearchOption {
+    const char* flag;
+    const char* field;
+    const char* description;
+    Value value = Value::Text;
+};
+
+constexpr SearchOption SEARCH_OPTIONS[] = {
+    { "file", "file", "One project-relative file. For calls, the definition file." },
+    { "scope", "scope", "File or directory to search. Repeat to combine scopes.", Value::List },
+    { "language", "language", "Grammar ID. Required for directories and ambiguous extensions." },
+    { "kind", "kinds", "Definition kind (class or function). Repeat for both. Default: both.", Value::List },
+    { "target", "target", "Name of the caller or callee to start from." },
+    { "signature", "signature", "Select an overload by signature." },
+    { "start-byte", "startByte", "Select an overload by its definition offset.", Value::Number },
+    { "depth", "depth", "Call depth (default: 1).", Value::Number },
+    { "include", "include", "Include matching files. Repeat for more patterns.", Value::List },
+    { "exclude", "exclude", "Exclude matching paths. Repeat for more patterns.", Value::List },
+    { "max-files", "maxFiles", "File budget including the definition file.", Value::Number },
+    { "max-matches", "maxMatches", "Match limit per definition kind.", Value::Number },
+    { "max-entries", "maxEntries", "Maximum outline entries.", Value::Number },
+    { "max-signature-bytes", "maxSignatureBytes", "UTF-8 byte limit per signature.", Value::Number },
+    { "max-nodes", "maxNodes", "Maximum graph nodes.", Value::Number },
+    { "max-edges", "maxEdges", "Maximum graph edges and unresolved sites.", Value::Number },
+    { "deadline-ms", "deadlineMs", "Search deadline in milliseconds.", Value::Number },
+    { "dry-run", "dryRun", "Show the normalized plan without reading source files.", Value::Flag }
+};
+
+bool searchOptions(const QCommandLineParser& parser, QJsonObject& request, QTextStream& diagnostics)
+{
+    for (const auto& option : SEARCH_OPTIONS) {
+        const auto flag = QString::fromLatin1(option.flag);
+        if (!parser.isSet(flag)) {
+            continue;
+        }
+        if (request.isEmpty()) {
+            diagnostics << "Use --" << flag << " with search OPERATION.\n";
+            return false;
+        }
+        const auto values = parser.values(flag);
+        const auto key = QString::fromLatin1(option.field);
+        if (option.value == Value::List) {
+            request.insert(key, QJsonArray::fromStringList(values));
+        } else if (option.value == Value::Flag) {
+            request.insert(key, true);
+        } else if (values.size() != 1) {
+            diagnostics << "Use --" << flag << " once.\n";
+            return false;
+        } else if (option.value == Value::Number) {
+            bool ok = false;
+            const int number = values.first().toInt(&ok);
+            if (!ok) {
+                diagnostics << "Expected an integer for --" << flag << ".\n";
+                return false;
+            }
+            request.insert(key, number);
+        } else {
+            request.insert(key, values.first());
+        }
+    }
+    return true;
+}
+
+int readArguments(const QString& input, QJsonObject& request, QTextStream& diagnostics)
 {
     constexpr qsizetype MAX_ARGUMENT_BYTES = 1024 * 1024;
     QByteArray bytes;
@@ -118,12 +181,24 @@ int runCall(
         return 2;
     }
 
+    request = *args;
+    return 0;
+}
+
+int runCall(
+    const QString& tool,
+    const QJsonObject& args,
+    const treemcp::Workspace& workspace,
+    int workers,
+    int maxBatchQueries,
+    QTextStream& diagnostics)
+{
     const auto received = std::chrono::steady_clock::now();
     const QJsonValue id(1);
     const auto reply = treemcp::Tools::Catalog(maxBatchQueries, std::nullopt)
                            .call(
                                id,
-                               { { "name", tool }, { "arguments", *args } },
+                               { { "name", tool }, { "arguments", args } },
                                [&](const QString& name, const QJsonObject& validated) -> QJsonObject {
                                    const std::atomic_bool cancelled { false };
                                    const auto timeout =
@@ -141,6 +216,9 @@ int runCall(
                                        stop,
                                        scheduler,
                                        pool ? &files : nullptr);
+                                   if (name == "symbol_search" && stop.requested()) {
+                                       return treemcp::Tools::planDeadline(id);
+                                   }
                                    return stop.requested() ? treemcp::Tools::deadlineReply(id, result) : result;
                                });
     if (!reply) {
@@ -189,6 +267,16 @@ int main(int argc, char* argv[])
         QStringLiteral("call"),
         QStringLiteral("Run a single tool call."),
         QStringLiteral("[call TOOL]"));
+    arguments.addPositionalArgument(
+        QStringLiteral("search"),
+        QStringLiteral("Find definitions, outline a file, or trace callers or callees."),
+        QStringLiteral("[search definitions|outline|callers|callees]"));
+    for (const auto& option : SEARCH_OPTIONS) {
+        arguments.addOption(QCommandLineOption(
+            QString::fromLatin1(option.flag),
+            QString::fromLatin1(option.description),
+            option.value == Value::Flag ? QString() : QString::fromLatin1(option.field)));
+    }
     const QCommandLineOption helpOption = arguments.addHelpOption();
     const QCommandLineOption versionOption = arguments.addVersionOption();
     const QCommandLineOption selfCheckOption(
@@ -259,6 +347,7 @@ int main(int argc, char* argv[])
 
     QTextStream diagnostics(stderr);
     auto commandLine = application.arguments();
+    directoryFlags.append({ "--workspace-root", "--file", "--scope", "--include", "--exclude" });
     const auto directoryError = restoreDirectoryNames(commandLine, directoryFlags, argv);
     if (!arguments.parse(commandLine)) {
         diagnostics << arguments.errorText() << '\n';
@@ -284,16 +373,24 @@ int main(int argc, char* argv[])
         return 2;
     }
     const auto positional = arguments.positionalArguments();
-    const bool call = !positional.isEmpty() && positional.first() == "call";
+    const bool search = positional.value(0) == "search";
+    const bool call = search || positional.value(0) == "call";
     if (!positional.isEmpty() && !call) {
         diagnostics << "Unexpected positional argument. Use --help.\n";
         return 2;
     }
     if (call && (positional.size() != 2 || positional.at(1).isEmpty() || arguments.isSet(selfCheckOption))) {
-        diagnostics << "Expected call TOOL as a separate mode from --self-check. Use --help.\n";
+        diagnostics << "Expected call TOOL or search OPERATION as a separate mode from --self-check. Use --help.\n";
         return 2;
     }
-    if (arguments.isSet(toolArgsOption) && (!call || arguments.values(toolArgsOption).size() != 1)) {
+    QJsonObject request;
+    if (search) {
+        request.insert("operation", positional.at(1));
+    }
+    if (!searchOptions(arguments, request, diagnostics)) {
+        return 2;
+    }
+    if (arguments.isSet(toolArgsOption) && (search || !call || arguments.values(toolArgsOption).size() != 1)) {
         diagnostics << "Use --args once with call TOOL.\n";
         return 2;
     }
@@ -354,9 +451,14 @@ int main(int argc, char* argv[])
         }
         if (call) {
             try {
+                if (!search) {
+                    if (const int error = readArguments(arguments.value(toolArgsOption), request, diagnostics)) {
+                        return error;
+                    }
+                }
                 return runCall(
-                    positional.at(1),
-                    arguments.value(toolArgsOption),
+                    search ? QStringLiteral("symbol_search") : positional.at(1),
+                    request,
                     workspace,
                     workers,
                     maxBatchQueries,

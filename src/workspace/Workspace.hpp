@@ -85,7 +85,8 @@ struct SelectedFile {
 using FileVisitor = std::function<bool(const QString&, SelectedFile)>;
 enum class ScanFailure {
     File,
-    Scope
+    Scope,
+    FileLimit
 };
 using ScanDiagnostic = std::function<void(const QString&, const QString&, ScanFailure)>;
 QString scanWorkspace(

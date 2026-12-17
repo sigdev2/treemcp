@@ -1,56 +1,57 @@
 # OpenCode v2 integration
 
-The project-local configuration and `structural-search` skill target **OpenCode
-2.1.4**, standalone CLI sessions, direct MCP tools and stdio revision
-`2025-11-25`. The shipped configuration uses the active project directory
-as the server's workspace and defaults to `project` mode.
-[OpenCode 2.1.4 release](https://github.com/anomalyco/opencode/releases/tag/v2.1.4)
+TreeMCP runs as a native stdio server or a standalone CLI. The
+[structural-search skill](../../integrations/opencode-v2/.opencode/skills/structural-search)
+explains both interfaces. OpenCode is the client used for the examples.
+Other clients can use the same [MCP calls and commands](tools.md#plan-a-search).
 
 ## Install in a project
 
-1. Install the pinned CLI with `npm install -g @opencode/cli@2.1.4` and verify
-   `opencode --version` reports `opencode v2.1.4`.
-2. Install TreeMCP and set `TREEMCP_EXECUTABLE` in the shell that starts OpenCode. With the default installation, use `export TREEMCP_EXECUTABLE="$HOME/.local/bin/treemcp"` in Bash or `$env:TREEMCP_EXECUTABLE = "$env:LOCALAPPDATA/Programs/TreeMCP/bin/treemcp.exe".Replace('\', '/')` in PowerShell. Use forward slashes throughout the Windows path so the configuration can expand the executable path correctly. [Installation](install.md)
-3. Open `share/doc/treemcp/integrations/opencode-v2/` in the release directory or `integrations/opencode-v2/` in a source checkout. If you [installed the skill with the script](install.md#optional-opencode-skill), continue to step 4. For manual installation, copy the entire `.opencode/skills/structural-search` directory into your project's `.opencode/skills/`, including `references/`. Check for an existing skill with the same ID. [Skill files](../../integrations/opencode-v2/.opencode/skills/structural-search)
-4. Copy `opencode.json` into the project root. If you already have `opencode.json` or `opencode.jsonc`, merge the supplied `mcp.servers.treemcp` entry. Keep `codemode: false` for direct tools. [Project configuration](../../integrations/opencode-v2/opencode.json)
-5. From the target project, run a session using a configured tool-capable model.
+1. [Install TreeMCP](install.md). Copy the complete `structural-search` directory including `references` into the project's `.opencode/skills/` directory, or use the [installer menu](install.md#optional-opencode-skill).
+2. Set `TREEMCP_EXECUTABLE` to the absolute executable path and `TREEMCP_PROJECT_ROOT` to the absolute root of the project to serve. Use forward slashes on Windows. Set the root before moving to a subdirectory.
+3. For MCP, copy the [configuration](../../integrations/opencode-v2/opencode.json) into the project root or merge its `mcp.servers.treemcp` entry into the project configuration. Keep `codemode` disabled for direct tools. The client starts TreeMCP itself.
+4. For CLI-only use, skip the server entry. Make the executable path, intended editor root and shell permissions available to the agent. A session that cannot run shell commands cannot use the CLI.
+
+The same files ship under `share/doc/treemcp/integrations/opencode-v2`.
+From the project root, with TreeMCP on PATH, use one of these examples.
 
 ```sh
-opencode run --standalone --format json "Use the structural-search skill. Find Python functions and classes in src."
+export TREEMCP_EXECUTABLE="$(command -v treemcp)"
+export TREEMCP_PROJECT_ROOT="$PWD"
 ```
 
-In the trace, look for `treemcp_check_workspace` before the first file call.
-The example above uses `treemcp_batch_search` for two patterns over the same
-files. One pattern uses `treemcp_structural_search`. For an API overview,
-expect `treemcp_file_skeleton`. To trace a method chosen from the outline,
-the skill passes its qualified name and starting byte to `treemcp_call_graph`.
-Rows start at zero. Add one to get the editor line number.
-[Worked MCP examples](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
+```powershell
+$env:TREEMCP_EXECUTABLE = (Get-Command treemcp.exe).Source.Replace('\', '/')
+$env:TREEMCP_PROJECT_ROOT = $PWD.Path.Replace('\', '/')
+```
 
-If the server serves another project, disconnects or lacks a required tool,
-the skill reads its [CLI guide](../../integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md)
-and uses OpenCode's shell permission to run the configured executable with
-the editor's project root. Check errors, rejected paths, query diagnostics
-and partial results stay on the current transport.
+Run a session with a tool-capable model.
 
-On Windows, set `OPENCODE_GIT_BASH_PATH` to the full path of Git Bash
-when using the Bash examples with OpenCode.
+```sh
+opencode run --standalone --format json "Use the structural-search skill. List Python functions and classes under src."
+```
 
-## Serve one project or a shared directory
+Expect one `treemcp_symbol_search` with the absolute editor root, operation
+`definitions`, language `python` and scope `src`. Omitting `kinds` requests
+both groups. The tool verifies the project before reading files. Rows start at zero.
+[Worked examples](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
 
-Set the `mcp.servers.treemcp` entry to one of these configurations. The server
-command uses the interpreter's filesystem, so use paths appropriate to its host.
+## Select a project
 
-| Server | `command` |
-| --- | --- |
-| One project using OpenCode's project directory | `["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "."]` |
-| One project that searches `docs` and skips `vendor` | `["{env:TREEMCP_EXECUTABLE}", "--workspace-root", ".", "--remove-ignore-dir", "docs", "--add-ignore-dir", "vendor"]` |
-| Projects under one shared directory | `["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "G:/projects", "--workspace-mode", "multi-project"]` |
+Use the root of the editor project that owns the task, even when the
+terminal starts in a subdirectory. If several projects could match, select
+one before searching. The server configuration and the root requested by
+a search are independent.
 
-Keep `cwd` set to `"."` and `codemode` set to `false` in these entries. The
-shared server can select a directory such as `G:/projects/team/treemcp`.
-The skill checks the root that owns the task when the editor has several
-projects open.
+- A `project` server accepts its configured root. To share one directory of projects, append `"--workspace-mode", "multi-project"` to the command and configure its root as the parent directory. Only permitted descendants can be selected.
+- For another project, a `projectMismatch` result contains no search evidence. With permission, the agent can run the [CLI](../../integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md) for the requested root. The server continues serving its original project.
+- An explicit CLI request goes directly to the shell even with MCP connected. Configure a usable shell in the client and allow the intended command. The tested shell examples use Bash, including Git Bash on Windows. Carry over [directory exclusions](tools.md#directory-exclusions) and resource limits.
+- Stop on denied access, malformed results, tool failures or query errors. A partial or empty result is also no reason to switch interfaces.
 
-Pass the configured directory exclusion options to each CLI fallback call
-to reproduce the server's settings. [Directory exclusions](tools.md#directory-exclusions)
+When requesting CLI with MCP connected, the agent may split a Python
+inventory into two commands. To ask for both groups in one pass, specify
+one `search definitions --language python --scope src` command without
+`--kind`. For enforceable access restrictions configure permissions in the
+client and restrict the server root. A skill alone cannot enforce either.
+
+For custom Tree-sitter queries and syntax trees see [project selection](tools.md#search-a-project).

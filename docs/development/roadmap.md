@@ -16,7 +16,9 @@ Stages 0–7 shipped in v1.0.0. They covered stdio MCP, single and batch structu
 
 Start with Python and C++, the two languages covered by the existing OpenCode
 fixtures. Deliver a usable skeleton first, then reuse its symbol locations to
-root a call graph.
+root a call graph. [Stage 8.5](#85-plan-searches-and-verify-results-deterministically)
+replaces the standalone `file_skeleton` and `call_graph` tools from the earlier
+stages with [`symbol_search`](../user/tools.md#plan-a-search).
 
 ### 8.1 Extract a file skeleton
 
@@ -82,25 +84,25 @@ root a call graph.
 
 | User's question                                                | First action                                                                          | When to take another step                                                                                                                                           |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What API does this file expose?                                | Get its skeleton.                                                                     | Stop once the signatures answer the question. For implementation details, inspect only the chosen declaration with a focused capture or a client read of its range. |
+| What API does this file expose?                                | Request `symbol_search` with `outline`.                                                                     | Stop once the signatures answer the question. For implementation details, inspect only the chosen declaration with a focused capture or a client read of its range. |
 | Where does this syntax pattern occur?                          | Run one `structural_search` with a narrow capture.                                    | If the grammar is uncertain, inspect a shallow `syntax_tree` and check the query with `query_validate`.                                                             |
 | Where do several independent patterns occur in the same files? | Send one `batch_search` with shared paths and filters, an ID and grammar per query.   | Inspect each item's diagnostics and completion flags. Split different scopes and retry only the items that need correction.                                         |
-| Who calls this method? What does it call?                      | Run `call_graph` in the requested direction at depth one.                             | If the root is ambiguous, select it from the skeleton first. Inspect a reported call site before attributing an ambiguous target.                                   |
+| Who calls this method? What does it call?                      | Run `symbol_search` with `callers` or `callees` at depth one.                             | If the root is ambiguous, choose a qualified target or signature. Inspect a reported call site before attributing an ambiguous target.                                   |
 | How does execution reach another function?                     | Request a bounded multi-hop graph from the known endpoint, in the relevant direction. | Follow supported edges until the question is answered or the evidence runs out. Widen scope or depth only when a reported boundary affects the answer.              |
 
 - [x] Include an end-to-end example starting with an unfamiliar class, selecting
   one method from its skeleton, then tracing its callers. Pass the returned
   location into the graph request. Keep dependent steps sequential.
-  `batch_search` accepts Tree-sitter queries over a shared scope. Skeleton and
-  graph calls use their own tool schemas. Show how to report an incomplete scan,
+  `batch_search` accepts Tree-sitter queries over a shared scope. Outlines and
+  graphs share the `symbol_search` schema as of 8.5. Show how to report an incomplete scan,
   unresolved dispatch and zero-based rows in the final answer.
   [Example checks](testing.md#opencode)
 
 ### 8.4 Verify tool selection and token cost in OpenCode
 
 - [x] Run the OpenCode 2.1.4 scenarios against a fixed model profile.
-  Record the exact model and tokenizer revisions, quantization, runtime build,
-  chat template, decoding settings, context limit, skill and executable revision.
+  Keep the exact inference profile, runtime, skill and executable revisions
+  in a private run manifest.
   [Client scenarios](testing.md#opencode)
 - [x] Give the model task-only prompts for every row above, plus ambiguous roots,
   incomplete scans and disabled MCP. Run connected MCP and CLI fallback against
@@ -125,42 +127,57 @@ root a call graph.
 
 ### 8.5 Plan searches and verify results deterministically
 
-The model specifies the question, scope and evidence it needs. TreeMCP
-chooses the search strategy, validates arguments and reports what the
-results support. Keep the existing low-level tools available for custom
-queries and preserve their MCP and CLI contracts.
+TreeMCP owns the search logic. A portable skill explains how to select a
+project, choose an interface and interpret evidence. OpenCode serves as
+the test client. The [paired trials](planned-trials.md) measure direct
+MCP and a standalone CLI with no server. Both passed the Windows and Linux
+checks. In the paired trials 28 of 28 answers were correct, 27 followed
+the intended route and total tokens fell by 51.6% compared with 8.4.
+The one retry supplied the missing language for a C/C++ header.
+The [optional installed-skill check](planned-trials.md#optional-installed-skill-check)
+passed 10 of 12 live scenarios. Two explicit CLI requests with MCP
+connected split one inventory into two commands.
 
-- [ ] Share one request planner between MCP and CLI. Normalize the operation,
+#### Implemented search behavior
+
+- [x] Share one request planner between MCP and CLI. Normalize the operation,
   grammar, target, explicit file or directory scope, filters, limits and
   output fields. Reject conflicting or unsupported combinations before
   execution. Expose the same plan through an optional `dryRun` without
   requiring an extra validation call or claiming that files were scanned.
-- [ ] Start `symbol_search` with built-in templates for the Python definitions
+- [x] Start `symbol_search` with built-in templates for the Python definitions
   in the [8.4 tasks](opencode-trials.md#task-contracts). Choose a single
   search or a batch of independent queries with shared scope. For name-only
   results, capture identifiers and locations without function bodies.
-- [ ] Use `file_skeleton` for outlines. For caller and callee requests, resolve
+- [x] Use the skeleton extractor for outlines. For caller and callee requests, resolve
   a known root directly or select a unique declaration by signature within
-  the request. Pass its location internally to `call_graph`. Return bounded
+  the request. Pass its location internally to the graph. Return bounded
   candidates for ambiguous roots and diagnose stale selections. Never guess
   an overload or silently narrow a directory search to the root file.
-- [ ] Define a compact result contract for planned searches. Report status,
+- [x] Define a compact result contract for planned searches. Report status,
   requested and scanned scope, limits reached, per-item failures, evidence
   and the next action. Distinguish complete empty results from partial scans,
   clipped output, ambiguous targets, invalid requests, unsupported operations
   and execution failures. State when an absence claim is justified within
   the scanned scope and flag unresolved dispatch even on a complete scan.
-- [ ] Move workspace selection, one retry for a stale workspace ID and CLI
-  fallback on unavailable MCP into the OpenCode integration. Keep query,
-  permission and scope errors on the active transport. Simplify the skill
-  to describe intent, ask for missing choices and cite supported findings.
-- [ ] Test plan and result parity across MCP and CLI on Windows and Linux.
+- [x] Test plan and result parity across MCP and CLI on Windows and Linux.
   Cover invalid arguments, overloads, partial batches, file limits and
-  unresolved calls. Repeat the [8.4 comparison](testing.md#tool-selection-and-token-cost)
-  with fresh prompts and predefined routes for the new tools. Preserve
-  answer correctness and overview savings. Compare repeated route choices,
-  unnecessary calls, latency and total model-visible tokens, including
-  schemas, against the 8.4 workflow.
+  unresolved calls.
+
+#### Direct interfaces and verification
+
+- [x] Simplify workspace selection without widening access. Preserve the
+  editor project root when launched from a subdirectory. Ask when the
+  intended project is unclear. Verify the selected root before reading
+  files and keep concurrent projects isolated.
+- [x] Teach the skill to use direct MCP for a matching project and the
+  independent CLI when requested, when MCP is unavailable or when a
+  running server serves a different project. Respect permissions on each
+  interface. Never retry a denial or a query error through another interface.
+- [x] Qualify both interfaces on Windows and Linux without an external
+  JavaScript runtime for TreeMCP. Repeat the [paired comparison](testing.md#tool-selection-and-token-cost)
+  with fresh prompts. Preserve answer correctness and overview savings.
+  Compare route reliability, extra calls, latency and total visible tokens.
 
 ### 8.6 Qualify post-MVP runtime limits
 
@@ -203,7 +220,7 @@ queries and preserve their MCP and CLI contracts.
 - [ ] Add independent fixtures for all nine supported grammars as coverage is
   enabled. Verify positions, filters, freshness, clipping, cancellation and
   MCP/CLI parity.
-- [ ] Extend the installed OpenCode skill and CLI reference with node lookup
+- [ ] Extend the structural-search skill and CLI reference with node lookup
   after a location-based search and symbol lookup before custom Tree-sitter
   queries. Include unsupported grammar and partial-result cases.
 - [ ] Benchmark latency, memory, read/parse counts and model-visible token cost.
@@ -240,8 +257,8 @@ queries and preserve their MCP and CLI contracts.
 - [ ] Add hand-calculated metric fixtures and query explanation fixtures for
   supported grammar/metric combinations. Verify MCP/CLI parity, deterministic
   output and existing validation behavior.
-- [ ] Extend the OpenCode skill and CLI reference with metrics-driven code review
-  and query diagnostics; explain when the lighter `query_validate` suffices.
+- [ ] Extend the structural-search skill and CLI reference with metrics-driven
+  code review and query diagnostics. Explain when validation alone suffices.
 - [ ] Benchmark scoped metrics and explanation overhead, verify resource budgets
   and run the OpenCode routing/token scenarios. Qualify the stage using the
   [acceptance gates](testing.md#post-mvp-acceptance).

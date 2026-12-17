@@ -264,7 +264,10 @@ def check_skill_examples(executable):
             assert tool == params["name"] == name, (tool, params)
             args = params["arguments"]
             expected = json.loads(stdin)
-            if "path" in expected or "paths" in expected:
+            if name == "symbol_search":
+                assert args == dict(expected, projectRoot="<root>"), params
+                args["projectRoot"] = str(root)
+            elif "path" in expected or "paths" in expected:
                 assert args == dict(expected, workspaceId="<id>"), params
                 args["workspaceId"] = workspace_id
             else:
@@ -304,44 +307,44 @@ def check_skill_examples(executable):
         assert functions["truncated"] and len(functions["matches"]) == 1, functions
         assert classes["incomplete"] and classes["error"]["byteOffset"] == 1 and not classes["matches"], classes
 
-        module, api = example("file_skeleton")
-        assert module["path"] == "src/task.py" and not api["incomplete"] and not api["truncated"], api
-        entry, = api["entries"]
+        module, api = example("symbol_search")
+        assert module["file"] == "src/task.py" and api["status"] == "complete", api
+        entry, = api["evidence"]["entries"]
         assert entry["parent"] is None and entry["range"]["startRow"] == 0, entry
         assert entry["signature"] == "def dispatch():" and not entry["signatureTruncated"], entry
 
-        source, outline = example("file_skeleton")
-        assert [e["signature"] for e in outline["entries"]] == ["class Cache", "static int size()", "static void clear()"]
-        method = outline["entries"][2]
+        source, outline = example("symbol_search")
+        assert [e["signature"] for e in outline["evidence"]["entries"]] == ["class Cache", "static int size()", "static void clear()"]
+        method = outline["evidence"]["entries"][2]
         assert method["range"]["startRow"] == 7 and method["range"]["startByte"] == 79, method
-        incoming, graph = example("call_graph")
-        assert incoming == dict(source, qualifiedName=method["qualifiedName"], startByte=method["range"]["startByte"],
-                                direction="callers", depth=1, paths=["navigation"], maxFiles=2), incoming
-        assert graph["incomplete"] and graph["truncated"] and not graph["ambiguous"], graph
-        assert graph["scope"]["files"] == ["navigation/cache.h", "navigation/jobs.cpp"], graph
+        incoming, graph = example("symbol_search")
+        assert incoming == dict(source, target=method["qualifiedName"], startByte=method["range"]["startByte"],
+                                operation="callers", depth=1, scope=["navigation"], maxFiles=2), incoming
+        assert graph["status"] == "partial" and not graph["evidence"]["ambiguous"], graph
+        assert graph["scanned"]["files"] == ["navigation/cache.h", "navigation/jobs.cpp"], graph
         assert graph["diagnostics"][0]["path"] == "navigation/start.cpp", graph
-        assert [n["qualifiedName"] for n in graph["nodes"]] == ["Cache::clear", "reset"], graph
-        edge, = graph["edges"]
+        assert [n["qualifiedName"] for n in graph["evidence"]["nodes"]] == ["Cache::clear", "reset"], graph
+        edge, = graph["evidence"]["edges"]
         assert (edge["caller"], edge["callee"], edge["range"]["startRow"]) == (1, 0, 4), edge
-        site, = graph["unresolved"]
+        site, = graph["evidence"]["unresolved"]
         assert (site["spelling"], site["reason"], site["range"]["startRow"]) == ("other.clear", "dynamic", 10), site
 
-        limited, scan = example("call_graph")
-        assert limited == dict(source, qualifiedName="Cache::clear", direction="callers", depth=1,
-                               paths=["navigation"], maxFiles=1), limited
-        assert scan["scope"]["files"] == ["navigation/cache.h"] and scan["nodes"] == graph["nodes"][:1], scan
-        assert scan["incomplete"] and scan["truncated"] and not scan["edges"], scan
+        limited, scan = example("symbol_search")
+        assert limited == dict(source, target="Cache::clear", operation="callers", depth=1,
+                               scope=["navigation"], maxFiles=1), limited
+        assert scan["scanned"]["files"] == ["navigation/cache.h"] and scan["evidence"]["nodes"] == graph["evidence"]["nodes"][:1], scan
+        assert scan["status"] == "partial" and not scan["evidence"]["edges"], scan
 
-        direct_args, direct = example("call_graph")
-        chain_args, chain = example("call_graph")
+        direct_args, direct = example("symbol_search")
+        chain_args, chain = example("symbol_search")
         assert direct_args == dict(chain_args, depth=1), direct_args
-        assert direct["depth"] == 1 and not direct["incomplete"] and not direct["truncated"], direct
-        assert direct["nodes"] == chain["nodes"][:2] and direct["edges"] == chain["edges"][:1], direct
-        assert direct["nodes"][0]["range"]["startRow"] == 2, direct
-        assert chain["direction"] == "callees" and chain["depth"] == 2, chain
-        assert not chain["incomplete"] and not chain["truncated"], chain
-        assert [n["qualifiedName"] for n in chain["nodes"]] == ["main", "reset", "Cache::clear"], chain
-        assert [(e["caller"], e["callee"], e["range"]["startRow"]) for e in chain["edges"]] == [
+        assert direct["plan"]["depth"] == 1 and direct["status"] == "complete", direct
+        assert direct["evidence"]["nodes"] == chain["evidence"]["nodes"][:2] and direct["evidence"]["edges"] == chain["evidence"]["edges"][:1], direct
+        assert direct["evidence"]["nodes"][0]["range"]["startRow"] == 2, direct
+        assert chain["plan"]["operation"] == "callees" and chain["plan"]["depth"] == 2, chain
+        assert chain["status"] == "complete", chain
+        assert [n["qualifiedName"] for n in chain["evidence"]["nodes"]] == ["main", "reset", "Cache::clear"], chain
+        assert [(e["caller"], e["callee"], e["range"]["startRow"]) for e in chain["evidence"]["edges"]] == [
             (0, 1, 4), (1, 2, 4)], chain
         assert not examples and not commands, (examples, commands)
 

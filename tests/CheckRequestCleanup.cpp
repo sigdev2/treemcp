@@ -56,13 +56,14 @@ int main()
     }
     for (const auto& name : { QStringLiteral("structural_search"),
                               QStringLiteral("batch_search"),
-                              QStringLiteral("file_skeleton"),
-                              QStringLiteral("call_graph") })
+                              QStringLiteral("definitions"),
+                              QStringLiteral("outline"),
+                              QStringLiteral("callees") })
     {
         // Warm Qt resource and thread-local initialization before observing the next request.
         for (const bool measure : { false, true }) {
             const QByteArray identifier = measure ? "expected" : "warmup";
-            const QByteArray source = (name == "file_skeleton" || name == "call_graph")
+            const QByteArray source = (name == "outline" || name == "callees" || name == "definitions")
                 ? "def " + identifier + "(): " + identifier + "()"
                 : identifier;
             if (!file.open(QIODevice::WriteOnly) || file.write(source) != source.size()) {
@@ -78,17 +79,18 @@ int main()
             } else {
                 args = query;
             }
-            if (name == "call_graph") {
-                args = { { "language", "python" },
-                         { "path", "source.py" },
-                         { "paths", QJsonArray { "." } },
-                         { "qualifiedName", QString::fromLatin1(identifier) } };
-            } else if (name == "file_skeleton") {
-                args = { { "language", "python" }, { "path", "source.py" } };
+            const bool planned = name == "callees" || name == "outline" || name == "definitions";
+            if (planned) {
+                args = { { "operation", name }, { "file", "source.py" }, { "projectRoot", directory.path() } };
+                if (name == "callees") {
+                    args.insert("scope", ".");
+                    args.insert("target", QString::fromLatin1(identifier));
+                }
             } else {
                 args.insert("paths", QJsonArray { "." });
             }
-            const QJsonObject params { { "name", name }, { "arguments", args } };
+            const QJsonObject params { { "name", planned ? QStringLiteral("symbol_search") : name },
+                                       { "arguments", args } };
             {
                 std::lock_guard lock(mutex);
                 count = 0;
@@ -114,10 +116,16 @@ int main()
                 if (name == "batch_search") {
                     data = data.value("items").toArray().at(0).toObject();
                 }
+                if (planned) {
+                    data = data.value("evidence").toObject();
+                }
                 QJsonValue actual;
-                if (name == "call_graph") {
+                if (name == "callees") {
                     actual = data.value("edges").toArray().at(0).toObject().value("spelling");
-                } else if (name == "file_skeleton") {
+                } else if (name == "definitions") {
+                    const auto items = data.value("items").toArray();
+                    actual = items.at(1).toObject().value("matches").toArray().at(0).toObject().value("name");
+                } else if (name == "outline") {
                     actual = data.value("entries").toArray().at(0).toObject().value("name");
                 } else {
                     const auto match = data.value("matches").toArray().at(0).toObject();

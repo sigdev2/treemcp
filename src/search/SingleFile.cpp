@@ -1,7 +1,5 @@
 #include "SingleFile.hpp"
 
-#include "CallGraph.hpp"
-#include "FileSkeleton.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
 #include "Scheduler.hpp"
@@ -339,13 +337,6 @@ Result
     if (!grammar) {
         return QStringLiteral("Unknown language");
     }
-    if (name == "call_graph") {
-        const FileScope scope { strings(arguments.value("paths")),
-                                strings(arguments.value("include")),
-                                strings(arguments.value("exclude")),
-                                grammar->extensions };
-        return callGraph(arguments, workspace, scope, *grammar, stop);
-    }
     CompiledQuery compiled;
     if (name == "structural_search" || name == "query_validate") {
         const auto compilation = compiled.compile(grammar->language, arguments.value("query").toString(), stop);
@@ -382,15 +373,12 @@ Result
     } else {
         source = arguments.value("source").toString().toUtf8();
     }
-    if (name == "syntax_tree" || name == "file_skeleton") {
+    if (name == "syntax_tree") {
         const Tree tree = parseTree(source, grammar->language, stop);
         if (!tree) {
             return QStringLiteral("Cannot parse source");
         }
         const TSNode root = ts_tree_root_node(tree.get());
-        if (name == "file_skeleton") {
-            return fileSkeleton(root, source, arguments, stop);
-        }
         return dumpTree(root, arguments.value("maxDepth").toInt(), arguments.value("maxNodes").toInt(), stop);
     }
     SearchResults results;

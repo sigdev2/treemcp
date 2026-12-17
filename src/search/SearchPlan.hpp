@@ -1,0 +1,20 @@
+#ifndef TREEMCP_SEARCHPLAN_HPP
+#define TREEMCP_SEARCHPLAN_HPP
+
+#include <QJsonObject>
+
+namespace treemcp {
+struct Workspace;
+struct SearchStop;
+
+namespace SearchPlan {
+
+QJsonObject failure(const QString& status, const QString& message);
+// Normalize once, before worker admission. A nonempty reply ends the request.
+QJsonObject prepare(QJsonObject& arguments, int batchLimit);
+QJsonObject execute(const QJsonObject& plan, const Workspace& workspace, const SearchStop& stop);
+
+} // namespace SearchPlan
+} // namespace treemcp
+
+#endif // TREEMCP_SEARCHPLAN_HPP
