@@ -204,7 +204,7 @@ revision. Do not substitute token savings for correctness or resource bounds.
 
 ### Stage 8.6 workloads
 
-Use [qualify-runtime.py](../../scripts/qualify-runtime.py) with the matching
+Use [qualify-runtime.py](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/scripts/qualify-runtime.py) with the matching
 Release binaries. For the profile use a separate candidate built with
 `TREEMCP_SEARCH_PROFILE=ON`. Use fresh output paths. On Windows replace
 `python3` with `python` and supply the Qt and compiler runtime DLLs.

@@ -172,7 +172,7 @@ complexity. There is no metric selector. Unsupported options are rejected.
 | Java | `if_statement`, `for_statement`, `enhanced_for_statement`, `while_statement`, `do_statement`, `ternary_expression`, `catch_clause`, `switch_label` (including default) |
 
 With `details`, `maxEntries` limits functions across all files (default 256,
-range 1?1024). File and function lists have separate 64 and 96 KiB limits
+range 1–1,024). File and function lists have separate 64 and 96 KiB limits
 (`fileBytes` and `functionBytes`). Clipping shortens the lists only.
 A `partial` status takes priority over `clipped`. Check both before drawing
 conclusions about the whole scope.
@@ -665,8 +665,13 @@ use. See [runtime limits and isolation](../development/security.md#runtime-isola
 
 ### Scheduling
 
-All tools except `languages` accept `deadlineMs` (1–300,000 ms, default
-30,000). Over stdio, timing starts when the server reads the chunk containing
+`query_validate`, `syntax_tree`, `structural_search`, `batch_search` and
+`symbol_search` accept `deadlineMs` (1–300,000 ms, default 30,000).
+Omit it for `languages`, `check_workspace` and `release_workspace`.
+The [workspace check](../development/protocol.md#custom-queries-and-syntax-trees)
+has a fixed five-second budget.
+
+Over stdio, timing starts when the server reads the chunk containing
 the frame's final newline. Transport handoff and scheduler queue time count.
 An expired single call reports `Request deadline
 exceeded`. MCP clients can send `notifications/cancelled` with the original

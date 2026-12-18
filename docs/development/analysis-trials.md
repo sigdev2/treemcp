@@ -5,7 +5,7 @@ On 2026-12-18 the working tree passed Debug and Release on Windows
 36 tests, including request allocation cleanup for metrics and explanation.
 The MCP Python SDK 1.26.0
 validated the eight-tool catalog and example responses in project and
-multi-project modes. The [analysis suite](../../tests/check_analysis.py)
+multi-project modes. The [analysis suite](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/tests/check_analysis.py)
 checks both interfaces against hand-counted fixtures for all nine grammars.
 An early implementation carried decision depth across sibling subtrees.
 A Java fixture with a loop, a try block and a switch caught this. The
@@ -43,8 +43,8 @@ four excess requests and recovered after cancellation. Short calls and
 recovery stayed below the 200 ms p95 gate. The instrumented Linux run
 (two workers, two measured rounds) recorded 32 reads and parses for
 metrics, one compile and zero source reads or parses for explanation.
-Wire sizes were 162 bytes for plain validation, 604?605 for explanation
-and 29,126?29,127 for metrics, including IDs.
+Wire sizes were 162 bytes for plain validation, 604–605 for explanation
+and 29,126–29,127 for metrics, including IDs.
 
 On both platforms a Python function followed by a padded comment passed
 at the default 8 MiB and configured 32 MiB ceilings. One additional byte
@@ -82,7 +82,7 @@ def choose(xs):
 
 | Task | Expected evidence | Accepted candidate route |
 | --- | --- | --- |
-| Prioritize a review of each function in `review/check.py` by physical span, complexity (one plus if and loop decisions) and nesting | `clean` rows 1?2, score 1, depth 0. Review `choose` first, rows 4?8, score 3, depth 2. | One file `metrics` with details |
+| Prioritize a review of each function in `review/check.py` by physical span, complexity (one plus if and loop decisions) and nesting | `clean` rows 1–2, score 1, depth 0. Review `choose` first, rows 4–8, score 3, depth 2. | One file `metrics` with details |
 | Count Python lines under `review` with a one-file budget and report coverage | Only `check.py`, nine lines, seven code, one comment-only and one blank. Directory incomplete. | Scoped `metrics` with `maxFiles` 1 |
 | Explain the pattern count, captures and broad matching risk of Python `(_) @item` without running it | One pattern, capture `item`, potentially every named node | One `query_validate` with explanation |
 | Check Python `(unknown_node) @x` and give any error offset | Unknown node type at byte 1 | One ordinary `query_validate` |

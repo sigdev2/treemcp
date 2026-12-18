@@ -1,6 +1,14 @@
 # Install and update
 
-Install the latest stable release for your user. Linux v1.0.0 requires x86-64 and glibc 2.35 or newer (tested on Ubuntu 22.04). WSL uses the Linux package.
+The commands below install the latest stable release for your user. Linux v1.0.0 requires x86-64 and glibc 2.35 or newer (tested on Ubuntu 22.04). WSL uses the Linux package.
+
+This guide describes **1.1.0**. If `treemcp --version` reports 1.0.0,
+follow the [1.0.0 guide](https://github.com/sigdev2/treemcp/blob/v1.0.0/docs/README.md)
+for its five tools and matching skill. The `search` command, `symbol_search`,
+workspace selection tools and query explanations require 1.1.0.
+To use them before a stable upgrade, [build and stage this checkout](../development/build.md).
+Run the staged executable under `bin` by its full path and use the skill from
+the same installation. This keeps the stable installation available.
 
 **Windows x64** · PowerShell
 

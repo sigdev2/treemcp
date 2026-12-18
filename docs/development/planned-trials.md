@@ -18,7 +18,7 @@ fixture and a single client. They do not predict success on every run.
 
 ## Optional installed-skill check
 
-The [scenario driver](../../tests/check_opencode.py) ran 12 separate
+During stage 8.5 the [scenario driver](../../tests/check_opencode.py) ran 12 separate
 OpenCode sessions with explicit skill loading. Scripted tool choices
 passed all 12 scenarios. The live model passed 10 of 12. In both failed
 sessions the user explicitly requested CLI with MCP connected, once at
@@ -33,6 +33,18 @@ path and invalid query. Both root and nested sessions used the CLI for
 the intended project after `projectMismatch`. These checks are separate
 from the paired measurements, which preload the skill and disconnect MCP
 in the CLI sessions.
+
+### Follow-up on 2026-12-18
+
+OpenCode 2.6.3 on Windows ran the same 12 scenarios with the 1.1.0
+Release executable and the updated checkout skill loaded through the
+client's skill tool. An initial revision combined both Python groups
+correctly but went straight to the CLI in one mismatched-project case
+(11/12). The final instructions put interface selection first.
+The full repeat passed 12/12. Both explicit CLI requests used one command,
+and both mismatched-project requests received `projectMismatch` before
+switching to the CLI. This is one live run. The paired results below
+remain the original stage 8.5 measurements.
 
 ## Method
 
@@ -132,7 +144,7 @@ call when interpreting diagnostics.
 Append “Answer briefly. Cite each finding as project-relative path:row,
 numbering rows from zero.” to each question. Use the
 [fixture project](../../tests/fixtures/opencode) with the three `flow`
-sources from the [planner test](../../tests/check_plan.py). Add a
+sources from the [planner test](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/tests/check_plan.py). Add a
 292-line `compute.py` defining `scramble(value: int) -> int` at row zero,
 with 290 assignments of the form `value = (value * 31 + i) % 65521`
 using integer literals from 0 to 289, then `return value`. For the
@@ -158,7 +170,7 @@ at depths one and two, Select uses `callers` with a signature, Partial uses
 
 Release suites passed on Windows and Linux. The installed binaries handled
 both the native MCP catalog and standalone searches without a JavaScript
-runtime. [Parity tests](../../tests/check_plan.py) compared JSON evidence,
+runtime. [Parity tests](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/tests/check_plan.py) compared JSON evidence,
 including overloads and one-file scans. They also checked a persistent
 server serving one project while the CLI searched a second project with
 identical relative paths. The next MCP search still resolved the first

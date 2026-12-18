@@ -37,6 +37,20 @@ Record dated candidate and published-archive results separately. [Release eviden
 
 Run from the checkout with the binary's runtime libraries available.
 
+`docs.examples` checks local Markdown links and heading anchors, then runs
+the user guide and CLI reference examples on a temporary project. It parses
+the command arguments without executing shell scripts. Run it separately
+with `python -B scripts/check_docs.py <binary>`. After staging, run
+`python -B scripts/check-package.py <install-prefix>` to check links in the
+installed tree and compare MCP and CLI results, including `node_at`,
+`metrics` and `query_validate` with `explain`.
+
+`scheduler.stdio-gates` blocks the writer and the sole worker independently.
+It observes queue admission, deadline publication and a ping after cancellation
+before releasing either thread. It then checks all 96 catalog replies in order,
+the deadline response and continued service. `scheduler.stdio` exercises the
+production executable with a disconnected reader, stalled EOF and saturation.
+
 | Check | Prerequisites and command |
 | --- | --- |
 | SDK | Install `mcp==1.26.0` in a development environment. Run `python tests/check_sdk.py <binary>`. |
@@ -47,7 +61,7 @@ Run from the checkout with the binary's runtime libraries available.
 
 ## Metrics and query diagnostics
 
-Run `search.analysis` for the [hand-labelled fixtures](../../tests/check_analysis.py).
+Run `search.analysis` for the [hand-labelled fixtures](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/tests/check_analysis.py).
 Compare normal and explained validation, a scoped scan and a single file
 through MCP and CLI. Run the mixed Release matrix with
 `python -B scripts/qualify-runtime.py <binary> samples.json --analysis`.
@@ -57,13 +71,13 @@ without reads or parses for the explanation. [Stage 10 evidence](analysis-trials
 
 ## Position and definition searches
 
-`search.symbols` runs [independent fixtures](../../tests/check_symbols.py)
+`search.symbols` runs [independent fixtures](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/tests/check_symbols.py)
 over CLI and MCP. `search.queries` checks the shipped examples, including
 the method-to-node sequence. `scheduler.stdio-gates` fills the admission
 budget with a node lookup, six definition kinds and competing work.
 The read-only trace expects ten source reads including the lookup and metrics.
 
-Run the [runtime driver](../../scripts/qualify-runtime.py) with
+Run the [runtime driver](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/scripts/qualify-runtime.py) with
 `python -B scripts/qualify-runtime.py <release-binary> samples.json --symbols`.
 Use `--profile --workers 1 --repeats 1` on a separate instrumented build
 to compare phase counts with the results. The candidate workload adds a
@@ -186,7 +200,7 @@ skill text and results. Include reasoning in output counts.
 ## Soak
 
 CI runs a 30-second smoke test against Linux Release. The separate
-[Five-hour search soak](../../.github/workflows/soak.yml) runs only on manual
+[Five-hour search soak](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/.github/workflows/soak.yml) runs only on manual
 dispatch. In GitHub Actions, select **Five-hour search soak** → **Run workflow**
 and choose `main`, or use the GitHub CLI.
 
@@ -257,7 +271,7 @@ structural-search skill as each capability ships. Preserve the existing release 
 | Resource policy | Mixed workload and overload recovery at supported worker counts, admission release, bounded intermediate results, memory/handle cleanup, short-call progress and slow-reader behavior. Follow the [calibration procedure](search-performance.md#calibrate-admission-and-memory-budgets). |
 | Large source opt-in | Default and configured boundary tests, invalid startup values, identical MCP/CLI policy, unchanged other input limits, retries, concurrent large parses, cancellation and high-density trees. Keep the existing ceiling unless the larger range passes resource qualification. |
 | Isolation | Test the packaged Linux reference profile with read-only source, network denial, restricted filesystem access and configured resource ceilings. Verify procfs-dependent reads and normal stdio shutdown. Check the actual guarantees before declaring a Windows isolation profile supported. |
-| Agent integration | Exercise each tool via direct MCP and independent CLI with task-only prompts. Verify routing, arguments, evidence, handling of ambiguity and partial results, correctness relative to baseline, latency and model-visible token cost. |
+| Agent integration | Exercise each search and analysis tool via direct MCP and independent CLI with task-only prompts. Check discovery on both interfaces. Exercise `check_workspace` and `release_workspace` through MCP only. Verify routing, arguments, evidence, handling of ambiguity and partial results, correctness relative to baseline, latency and model-visible token cost. |
 
 Retain reproducible fixture expectations and candidate evidence. A passing
 syntax parse does not establish semantic call resolution, and a passing normal

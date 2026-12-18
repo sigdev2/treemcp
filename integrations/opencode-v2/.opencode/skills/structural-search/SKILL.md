@@ -19,6 +19,24 @@ For a known project your first action is the search itself. Use the supplied pat
 - **CLI requested or MCP unavailable** — go directly to shell. An explicit CLI request takes priority over a connected server. For Bash copy the whole command, replacing `<exe>` and `<root>` with the configured executable and absolute editor root. Keep exclusions, worker and configured source size limits before the mandatory `search` verb.
 - Only `status: projectMismatch` means another project is served. Use CLI for the original root if allowed. Never change the server root. Stop on denial, tool or query errors, invalid results and failed commands. Report the first diagnostic. Never bypass a refusal via another tool.
 
+### Python classes and functions together
+
+Two output groups take **one search**. Choose the interface first.
+
+- **Default with MCP available** — always start with `symbol_search` using `{"operation":"definitions","language":"python","scope":"src"}` plus `projectRoot`. Let that call check the root. Only a returned `projectMismatch` allows switching to CLI.
+- **Explicit CLI request, missing MCP or confirmed projectMismatch** — use exactly one shell command, even for two groups
+  `"<exe>" --workspace-root "<root>" search definitions --language python --scope src`
+
+Replace `src` with the requested scope. Omit `--kind` and `kinds` to get both groups. Format the two `evidence.items` separately with paths and zero-based rows. Functions include methods. Stop after this result.
+
+| Question | First action | Follow-up |
+| --- | --- | --- |
+| API of a file | One `outline` | Inspect a selected range only for implementation details. |
+| One custom pattern | `structural_search` with a narrow capture | For uncertain syntax, inspect a shallow `syntax_tree` and use `query_validate` first. |
+| Independent custom patterns in the same files | One `batch_search` | Check each ID and retry only failed items. |
+| Callers or callees | One `callers` or `callees` at depth one | Ask for a choice on an ambiguous root. |
+| Execution path | One bounded multi-hop search | Expand only at a relevant boundary. |
+
 ## Code review and line counts
 
 For line counts, complexity, nesting or function sizes, use one `metrics` search. Use details for per-function comparisons. Cite qualifiedName and range.startRow, rank by complexity then nesting. No source reads.
@@ -65,9 +83,7 @@ Replace `<scope>` with the requested directory. Choose exactly the requested gro
 
 For classes alone replace `function` with `class`.
 
-**Classes and functions together** use one unfiltered request
-`{"operation":"definitions","language":"python","scope":"<scope>"}`
-`"<exe>" --workspace-root "<root>" search definitions --language python --scope "<scope>"`
+For both groups use the combined inventory above. Never issue separate class and function commands for the same scope.
 
 For one file use `file` or `--file` instead of scope. Report names and rows only. Name captures cannot establish ownership.
 

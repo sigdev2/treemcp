@@ -48,10 +48,10 @@ a search are independent.
 - An explicit CLI request goes directly to the shell even with MCP connected. Configure a usable shell in the client and allow the intended command. The tested shell examples use Bash, including Git Bash on Windows. Carry over [directory exclusions](tools.md#directory-exclusions) and resource limits.
 - Stop on denied access, malformed results, tool failures or query errors. A partial or empty result is also no reason to switch interfaces.
 
-When requesting CLI with MCP connected, the agent may split a Python
-inventory into two commands. To ask for both groups in one pass, specify
-one `search definitions --language python --scope src` command without
-`--kind`. For enforceable access restrictions configure permissions in the
+For a Python inventory with classes and functions, expect one
+`search definitions --language python --scope src` command without
+`--kind` when requesting CLI. The two groups come from `evidence.items`
+in the same result. For enforceable access restrictions configure permissions in the
 client and restrict the server root. A skill alone cannot enforce either.
 
 For custom Tree-sitter queries and syntax trees see [project selection](tools.md#search-a-project).

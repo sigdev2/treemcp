@@ -135,8 +135,9 @@ checks. In the paired trials 28 of 28 answers were correct, 27 followed
 the intended route and total tokens fell by 51.6% compared with 8.4.
 The one retry supplied the missing language for a C/C++ header.
 The [optional installed-skill check](planned-trials.md#optional-installed-skill-check)
-passed 10 of 12 live scenarios. Two explicit CLI requests with MCP
-connected split one inventory into two commands.
+passed 10 of 12 live scenarios at stage 8.5. Two explicit CLI requests with
+MCP connected split one inventory into two commands. The [follow-up with
+the revised skill](planned-trials.md#follow-up-on-2026-12-18) passed 12 of 12.
 
 #### Implemented search behavior
 

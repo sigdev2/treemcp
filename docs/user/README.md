@@ -2,6 +2,11 @@
 
 [Install or update](install.md) · [Tool reference](tools.md) · [OpenCode setup](opencode.md)
 
+This guide covers **TreeMCP 1.1.0**. Run `treemcp --version` first.
+The first inline search below also works on 1.0.0. For that release use
+the [1.0.0 documentation](https://github.com/sigdev2/treemcp/blob/v1.0.0/docs/README.md).
+For `treemcp search` and the current skill, [install 1.1.0 or build it locally](install.md).
+
 ## First search from the terminal
 
 After installing TreeMCP, try this search in Bash or PowerShell. It searches

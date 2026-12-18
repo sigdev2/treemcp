@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 COMMON = {
-    "bootstrap.runtime", "bootstrap.cli", "bootstrap.broken-grammar",
+    "bootstrap.runtime", "bootstrap.cli", "bootstrap.broken-grammar", "docs.examples",
     "protocol.decoder", "protocol.stdio", "search.stdio", "search.cli",
     "search.queries", "search.skeleton", "search.graph", "scheduler.workers", "scheduler.stdio",
     "workspace.source-limits", "search.plan", "search.analysis", "search.symbols", "workspace.ignore-pattern", "workspace.ignore", "workspace.stdio",

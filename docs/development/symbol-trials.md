@@ -36,7 +36,7 @@ worker. A separate instrumented Linux run verified the read and parse counts.
 | Identifier at byte 4 of one Python file | 1 | 1 | 1,960 |
 | Five kinds with signatures over a directory and one overlapping file | 32 | 32 | 24,704 |
 
-The [grammar fixtures](../../tests/check_symbols.py) compare spelling,
+The [grammar fixtures](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/tests/check_symbols.py) compare spelling,
 field, range and signature evidence with hand-written expectations. They
 also exercise a late match beyond 1,024 declarations, a clipped 160 KiB
 result, UTF-8 boundary errors, deep nesting, partial scans and fresh edits.
@@ -57,7 +57,7 @@ and project-relative path and zero-based row citations. Each client sees
 only the task and citation convention in the user message.
 
 Start with [the OpenCode fixture](../../tests/fixtures/opencode). Add
-the three `flow` files from [the planner test](../../tests/check_plan.py).
+the three `flow` files from [the planner test](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/tests/check_plan.py).
 Add `compute.py` with one function, `def scramble(value: int) -> int:`,
 290 indented lines of `value = (value * 31 + i) % 65521` substituting the
 decimal integers 0 through 289 for `i`, then an indented `return value`.

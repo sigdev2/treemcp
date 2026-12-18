@@ -68,6 +68,9 @@ set(protocol_tests scheduler.workers scheduler.thread-start search.query-compile
     workspace.ignore-pattern workspace.entry-replacement scheduler.publication)
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME docs.examples COMMAND "${Python3_EXECUTABLE}" -B
+        "${PROJECT_SOURCE_DIR}/scripts/check_docs.py" "$<TARGET_FILE:treemcp>")
+    list(APPEND protocol_tests docs.examples)
     if(WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64" AND EXISTS "/lib64/ld-linux-x86-64.so.2"))
         add_test(NAME installer.local-release COMMAND "${Python3_EXECUTABLE}"
             -B "${CMAKE_CURRENT_SOURCE_DIR}/check_installer.py" "$<TARGET_FILE:treemcp>")

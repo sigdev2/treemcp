@@ -1,5 +1,12 @@
 # Release verification record
 
+## Stage 10 source analysis and query diagnostics
+
+The [stage 10 report](analysis-trials.md) records local checks on 2026-12-18
+for metrics and query explanations across all nine grammars. It includes
+resource measurements and paired client trials against stage 9. See the
+[publication checks](publication.md#qualify-and-publish) for release requirements.
+
 ## Stage 9 structural search
 
 The [stage 9 report](symbol-trials.md) records local platform, workload,

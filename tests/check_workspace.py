@@ -280,6 +280,10 @@ def check_projects(executable, base):
         with wire_session(executable, root, *flags, cwd=cwd) as (_, _, request):
             check_without_project(request)
             identifier = checked_project(request, b)
+            for control in (dict(name="languages", arguments={}), project_params(b), release_params(identifier)):
+                control["arguments"]["deadlineMs"] = 1000
+                result = request("tools/call", control)
+                assert result["isError"] and "deadlineMs" in result["content"][0]["text"], result
             for paths, _ in choices:
                 assert search(request, paths, identifier) == cli_results[tuple(paths)]
 

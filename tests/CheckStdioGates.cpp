@@ -108,7 +108,7 @@ TSQuery* __wrap_ts_query_new(const TSLanguage*, const char*, uint32_t, uint32_t*
 TSQuery* __wrap_ts_query_new(
     const TSLanguage* language, const char* source, uint32_t length, uint32_t* offset, TSQueryError* error)
 {
-    if (mode == "compile" && !entered.exchange(true)) {
+    if ((mode == "compile" || mode == "blocked-writer") && !entered.exchange(true)) {
         gate();
     } else if (mode == "compile-failure" && !entered.exchange(true)) {
         gate();
@@ -138,6 +138,9 @@ void wrappedSubmit(treemcp::Scheduler* scheduler, const QJsonValue& id, Job job)
         };
     }
     realSubmit(scheduler, id, std::move(job));
+    if (mode == "blocked-writer" && id == "expired") {
+        signal(QStringLiteral("queued"));
+    }
     if (mode == "queued-final" && id == 2) {
         signal(QStringLiteral("queued"));
     }
@@ -210,6 +213,19 @@ int main(int argc, char** argv)
     int attempts = 0;
     int writes = 0;
     QSemaphore writerWaiting;
+    if (mode == "blocked-writer") {
+        hooks.beforeWrite = [&writes] {
+            if (++writes == 2) {
+                gate(QStringLiteral("other-entered"), QStringLiteral("other-release"));
+            }
+        };
+        hooks.beforeEnqueue = [](QByteArray& line) {
+            const auto id = QJsonDocument::fromJson(line).object().value("id");
+            if (id == "ready" || id == "expired" || id == "fence") {
+                signal(id.toString());
+            }
+        };
+    }
     if (mode == "reader-start-failure") {
         hooks.onWriterWaiting = [&] { writerWaiting.release(); };
         hooks.beforeReaderStart = [&] {

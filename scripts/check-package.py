@@ -9,10 +9,13 @@ import subprocess
 import sys
 from threading import Timer
 
+from check_docs import check_links
+
 
 def check(root, image):
     windows = sys.platform == "win32"
     doc = Path("share/doc/treemcp")
+    check_links(root / doc)
     integration = root / doc / "integrations/opencode-v2"
     skill = integration / ".opencode/skills/structural-search"
     config = json.loads((integration / "opencode.json").read_bytes())["mcp"]["servers"]["treemcp"]
@@ -88,6 +91,12 @@ def check(root, image):
             graph = call(8, "symbol_search", dict(graph_args, projectRoot=str(workspace)))
             intent = dict(outline_args, operation="definitions", kinds="function")
             planned = call(9, "symbol_search", dict(intent, projectRoot=str(workspace)))
+            node_args = dict(outline_args, operation="node_at", language="python", row=1, column=8, maxTextBytes=32)
+            node = call(10, "symbol_search", dict(node_args, projectRoot=str(workspace)))
+            metrics_args = dict(outline_args, operation="metrics", details=True)
+            metrics = call(11, "symbol_search", dict(metrics_args, projectRoot=str(workspace)))
+            explain_args = dict(language="python", query="(_) @item", explain=True)
+            explained = call(12, "query_validate", explain_args)
             if call(7, "release_workspace", {"workspaceId": match["workspaceId"]}) != {"released": True}:
                 raise ValueError("Packaged workspace release failed")
         finally:
@@ -102,7 +111,7 @@ def check(root, image):
     if (init["id"] != 1 or init["result"]["protocolVersion"] != "2025-11-25" or
             catalog["id"] != 2 or set(names) != expected or len(names) != len(expected)):
         raise ValueError("Unexpected packaged MCP catalog or handshake")
-    for name in ("check_workspace", "release_workspace", "symbol_search"):
+    for name in ("check_workspace", "release_workspace", "symbol_search", "query_validate"):
         schema = json.loads((root / doc / f"schemas/{name}.json").read_bytes())
         if schema != next(tool for tool in catalog["result"]["tools"] if tool["name"] == name):
             raise ValueError(f"Packaged {name} schema disagrees with tools/list")
@@ -118,6 +127,23 @@ def check(root, image):
                                data=json.dumps(graph_args)))
     if graph != cli_graph or graph["evidence"]["nodes"][0]["qualifiedName"] != "Worker.refresh":
         raise ValueError(f"Unexpected packaged graph: {graph}")
+    for tool, options, expected_result in (("symbol_search", node_args, node),
+                                            ("symbol_search", metrics_args, metrics),
+                                            ("query_validate", explain_args, explained)):
+        cli = json.loads(run("--workspace-root", str(workspace), "call", tool, "--args", "-",
+                             data=json.dumps(options)))
+        if cli != expected_result:
+            raise ValueError(f"Packaged CLI and MCP results differ for {options}")
+    hit = node["evidence"]["node"]
+    if node["status"] != "complete" or (hit["type"], hit["field"], hit["text"]) != ("identifier", "name", "refresh"):
+        raise ValueError(f"Unexpected packaged node: {node}")
+    function, = metrics["evidence"]["functions"]
+    if (metrics["status"] != "complete" or metrics["evidence"]["totals"]["codeLines"] != 3
+            or (function["qualifiedName"], function["lines"], function["complexity"]) != ("Worker.refresh", 2, 1)):
+        raise ValueError(f"Unexpected packaged metrics: {metrics}")
+    pattern, = explained["explanation"]["patterns"]
+    if not explained["valid"] or pattern["warnings"] != ["leadingWildcard"] or pattern["captures"][0]["name"] != "item":
+        raise ValueError(f"Unexpected packaged query explanation: {explained}")
     result = json.loads(run("--workspace-root", str(workspace), "call", "structural_search", "--args", "-",
                             data=json.dumps(args)))
     match, = result["matches"]
@@ -125,7 +151,7 @@ def check(root, image):
     if (result != mcp_result or match["path"] != "src/worker.py" or capture["text"] != "refresh" or capture["textTruncated"] or
             match["capturesTruncated"] or any(result[k] for k in ("truncated", "incomplete", "hasSyntaxErrors"))):
         raise ValueError(f"Unexpected packaged CLI result: {result}")
-    print("Self-check, MCP catalog, project selection and release, file skeleton, call graph and CLI capture 'refresh' passed.")
+    print("Package self-check, MCP catalog, workspace selection, searches, metrics and query explanation passed.")
 
 
 if __name__ == "__main__":

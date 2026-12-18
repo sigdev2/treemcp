@@ -4,6 +4,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -356,6 +357,22 @@ def check_skill_examples(executable):
         assert node["range"] == hit["range"] and node["field"] == "name" and node["text"] == "refresh"
         assert lookup["evidence"]["ancestors"][0]["type"] == "function_definition"
         assert not examples and not commands, (examples, commands)
+
+        # The skill's combined inventory must work in one call on either interface.
+        skill = (guides.parent / "SKILL.md").read_text(encoding="utf-8")
+        section = skill.split("### Python classes and functions together\n", 1)[1].split("\n## ", 1)[0]
+        payload, = re.findall(r"`(\{.*?\})`", section)
+        command, = re.findall(r'`("<exe>" .+?)`', section)
+        args = json.loads(payload)
+        assert args == dict(operation="definitions", language="python", scope="src")
+        words = shlex.split(command)
+        assert words[:3] == ["<exe>", "--workspace-root", "<root>"] and "--kind" not in words
+        reply = request("tools/call", dict(name="symbol_search", arguments=dict(args, projectRoot=str(root))))
+        result = reply["structuredContent"]
+        cli_result = subprocess.check_output([executable, "--workspace-root", root, *words[3:]], timeout=10)
+        assert result == json.loads(cli_result) and result["status"] == "complete"
+        assert {item["kind"]: [hit["name"] for hit in item["matches"]]
+                for item in result["evidence"]["items"]} == {"class": ["Worker"], "function": ["dispatch", "refresh"]}
 
 
 if __name__ == "__main__":

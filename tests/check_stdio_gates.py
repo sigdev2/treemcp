@@ -288,6 +288,33 @@ def check_output_boundary(driver, root):
                 assert reply["id"] == ident and reply["result"] == {} and size == 8 * 1024 * 1024, reply
 
 
+def check_blocked_writer(driver, root):
+    # Hold the only worker and the writer independently. The event loop must
+    # expire queued work and accept cancellation before either is released.
+    with probe(driver, root, "blocked-writer", 1) as ((send, receive, request), gate, _):
+        running = send("tools/call", search(source="running"))
+        await_path(gate / "entered")
+        catalogs = [send("tools/list", {}) for _ in range(96)]
+        ready = send("ping", {}, ident="ready")
+        await_path(gate / "other-entered")
+        await_path(gate / "ready")
+        queued = send("tools/call", search(source="queued", deadlineMs=100), ident="expired")
+        await_path(gate / "queued")
+        await_path(gate / "expired")
+        cancel(send, queued)
+        cancel(send, running)
+        fence = send("ping", {}, ident="fence")
+        await_path(gate / "fence")
+        (gate / "release").touch()
+        (gate / "other-release").touch()
+        for ident in catalogs:
+            assert result_for(receive, ident)[0]["tools"], ident
+        assert result_for(receive, ready)[0] == {}
+        deadline(result_for(receive, queued)[0])
+        assert result_for(receive, fence)[0] == {}
+        success(request)
+
+
 def check_waiting_writer(driver, root):
     result = subprocess.run(
         [driver, "--workspace-root", root, "--workers", "4"], input=b"", capture_output=True, timeout=8,
@@ -617,6 +644,7 @@ if __name__ == "__main__":
             assert request("ping", {}) == {}
         check_navigation_costs(driver, root)
         check_output_boundary(driver, root)
+        check_blocked_writer(driver, root)
         check_waiting_writer(driver, root)
         check_publication(driver, root)
         check_late_batch(driver, root)

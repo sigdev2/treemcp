@@ -16,6 +16,10 @@ TypeScript, TSX, Go and Java.
 
 ## Install
 
+This branch documents **1.1.0**. Check `treemcp --version` after installation.
+For 1.0.0 use the [1.0.0 guide](https://github.com/sigdev2/treemcp/blob/v1.0.0/docs/README.md).
+To try the new search commands before upgrading, [build this checkout](docs/development/build.md).
+
 [Install TreeMCP on Windows, Linux or WSL](docs/user/install.md), then run
 `treemcp call languages` to check your installation. To use it with an AI
 assistant, configure TreeMCP as a local stdio server and point it at your project.
