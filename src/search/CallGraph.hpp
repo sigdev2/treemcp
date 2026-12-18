@@ -6,11 +6,13 @@
 namespace treemcp {
 struct LanguageDefinition;
 struct FileScope;
+struct PreparedGlobs;
 
 SingleFile::Result callGraph(
     const QJsonObject& arguments,
     const Workspace& workspace,
     const FileScope& scope,
+    const PreparedGlobs& globs,
     const LanguageDefinition& grammar,
     const SearchStop& stop);
 

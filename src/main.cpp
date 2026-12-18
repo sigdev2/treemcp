@@ -6,6 +6,7 @@
 #include "SelfCheck.hpp"
 #include "StdioServer.hpp"
 #include "Tools.hpp"
+#include "WorkerCount.hpp"
 #include "Workspace.hpp"
 
 #include <QCommandLineParser>
@@ -14,7 +15,6 @@
 #include <QJsonDocument>
 #include <QSet>
 #include <QTextStream>
-#include <QThread>
 #include <QTimer>
 
 #include <algorithm>
@@ -38,8 +38,8 @@
 namespace {
 
 // Qt 6.4 interprets a leading U+FEFF in a separate argument as a byte order
-// mark. Directory names must match the filesystem spelling, as in --option=NAME.
-QString restoreDirectoryNames(QStringList& args, const QStringList& options, [[maybe_unused]] char** argv)
+// mark. Preserve literal text just as in --option=VALUE.
+QString restoreTextArguments(QStringList& args, const QStringList& options, [[maybe_unused]] char** argv)
 {
 #ifdef Q_OS_WIN
     const QStringView command(GetCommandLineW());
@@ -50,7 +50,7 @@ QString restoreDirectoryNames(QStringList& args, const QStringList& options, [[m
     auto** wide = CommandLineToArgvW(GetCommandLineW(), &count);
     const auto cleanup = qScopeGuard([wide] { LocalFree(wide); });
     if (wide == nullptr || count != args.size()) {
-        return QStringLiteral("Cannot read directory names from the command line.");
+        return QStringLiteral("Cannot read text arguments from the command line.");
     }
 #endif
     for (qsizetype i = 1; i < args.size(); ++i) {
@@ -95,7 +95,9 @@ struct SearchOption {
 constexpr SearchOption SEARCH_OPTIONS[] = {
     { "file", "file", "One project-relative file. For calls, the definition file." },
     { "scope", "scope", "File or directory to search. Repeat to combine scopes.", Value::List },
-    { "language", "language", "Grammar ID. Required for directories and ambiguous extensions." },
+    { "language",
+      "language",
+      "Grammar ID. Required for node_at, scopes without --file, and unknown or ambiguous extensions." },
     { "kind", "kinds", "Definition kind. Repeat to combine. See languages for supported kinds.", Value::List },
     { "name", "name", "Exact local definition name." },
     { "details", "details", "Include definition signatures or per-function metrics.", Value::Flag },
@@ -196,39 +198,37 @@ int readArguments(const QString& input, QJsonObject& request, QTextStream& diagn
 int runCall(
     const QString& tool,
     const QJsonObject& args,
-    const treemcp::Workspace& workspace,
+    const QString& root,
+    QSet<QString> ignoredDirectories,
+    qsizetype maxFileBytes,
     int workers,
     int maxBatchQueries,
     QTextStream& diagnostics)
 {
     const auto received = std::chrono::steady_clock::now();
     const QJsonValue id(1);
-    const auto reply = treemcp::Tools::Catalog(maxBatchQueries, std::nullopt, workspace.maxFileBytes)
-                           .call(
-                               id,
-                               { { "name", tool }, { "arguments", args } },
-                               [&](const QString& name, const QJsonObject& validated) -> QJsonObject {
-                                   const std::atomic_bool cancelled { false };
-                                   const auto timeout =
-                                       std::chrono::milliseconds(validated.value("deadlineMs").toInt());
-                                   const treemcp::SearchStop stop { cancelled, received + timeout };
-                                   const bool pool = name == "batch_search" ||
-                                       (name == "structural_search" && validated.contains("paths") && workers > 1);
-                                   treemcp::Scheduler scheduler(pool ? workers : 0);
-                                   treemcp::FileJobs files;
-                                   auto result = treemcp::Tools::execute(
-                                       id,
-                                       name,
-                                       validated,
-                                       workspace,
-                                       stop,
-                                       scheduler,
-                                       pool ? &files : nullptr);
-                                   if (name == "symbol_search" && stop.requested()) {
-                                       return treemcp::Tools::planDeadline(id);
-                                   }
-                                   return stop.requested() ? treemcp::Tools::deadlineReply(id, result) : result;
-                               });
+    const auto run = [&](const QString& name, const QJsonObject& validated) -> QJsonObject {
+        // Planning and validation finish in the catalog without opening the project.
+        treemcp::Workspace workspace { root, std::move(ignoredDirectories) };
+        workspace.maxFileBytes = maxFileBytes;
+        if (workspace.root->kind() != treemcp::NodeKind::Directory) {
+            return treemcp::JsonRpc::error(id, -32602, QStringLiteral("Cannot open workspace root directory."));
+        }
+        const std::atomic_bool cancelled { false };
+        const auto timeout = std::chrono::milliseconds(validated.value("deadlineMs").toInt());
+        const treemcp::SearchStop stop { cancelled, received + timeout };
+        const bool pool =
+            name == "batch_search" || (name == "structural_search" && validated.contains("paths") && workers > 1);
+        treemcp::Scheduler scheduler(pool ? workers : 0);
+        treemcp::FileJobs files;
+        auto result = treemcp::Tools::execute(id, name, validated, workspace, stop, scheduler, pool ? &files : nullptr);
+        if (name == "symbol_search" && stop.requested()) {
+            return treemcp::Tools::planDeadline(id);
+        }
+        return stop.requested() ? treemcp::Tools::deadlineReply(id, result) : result;
+    };
+    const auto reply = treemcp::Tools::Catalog(maxBatchQueries, std::nullopt, maxFileBytes)
+                           .call(id, { { "name", tool }, { "arguments", args } }, run);
     if (!reply) {
         diagnostics << "Tool did not return a reply.\n";
         return 1;
@@ -280,7 +280,11 @@ int main(int argc, char* argv[])
         QStringLiteral("search"),
         QStringLiteral("Find definitions or syntax nodes, measure or outline code, or trace calls."),
         QStringLiteral("[search definitions|node_at|outline|callers|callees|metrics]"));
+    QStringList textFlags { "--workspace-root" };
     for (const auto& option : SEARCH_OPTIONS) {
+        if (option.value == Value::Text || option.value == Value::List) {
+            textFlags.append("--" + QString::fromLatin1(option.flag));
+        }
         arguments.addOption(QCommandLineOption(
             QString::fromLatin1(option.flag),
             QString::fromLatin1(option.description),
@@ -332,16 +336,17 @@ int main(int argc, char* argv[])
             "Other workspace filters still apply.")
             .arg(defaultIgnored.join(QStringLiteral(", "))));
     const auto directoryOptions = { &ignoreDirOption, &addIgnoreDirOption, &removeIgnoreDirOption };
-    QStringList directoryFlags;
     for (const auto* option : directoryOptions) {
         arguments.addOption(*option);
-        directoryFlags.append("--" + option->names().constFirst());
+        textFlags.append("--" + option->names().constFirst());
     }
     arguments.addOption(noDefaultIgnoreOption);
-    const int defaultWorkers = std::clamp(QThread::idealThreadCount(), 1, 8);
+    const int defaultWorkers = treemcp::WorkerCount::recommended();
     const QCommandLineOption workersOption(
         QStringList { QStringLiteral("workers"), QStringLiteral("batch-workers") },
-        QStringLiteral("Number of shared search workers (1 to 8, default %1).").arg(defaultWorkers),
+        QStringLiteral("Number of shared search workers (1 to %1, default %2).")
+            .arg(treemcp::WorkerCount::MAX_WORKERS)
+            .arg(defaultWorkers),
         QStringLiteral("count"),
         QString::number(defaultWorkers));
     arguments.addOption(workersOption);
@@ -364,8 +369,7 @@ int main(int argc, char* argv[])
 
     QTextStream diagnostics(stderr);
     auto commandLine = application.arguments();
-    directoryFlags.append({ "--workspace-root", "--file", "--scope", "--include", "--exclude" });
-    const auto directoryError = restoreDirectoryNames(commandLine, directoryFlags, argv);
+    const auto textError = restoreTextArguments(commandLine, textFlags, argv);
     if (!arguments.parse(commandLine)) {
         diagnostics << arguments.errorText() << '\n';
         return 2;
@@ -385,8 +389,8 @@ int main(int argc, char* argv[])
             return 2;
         }
     }
-    if (!directoryError.isEmpty()) {
-        diagnostics << directoryError << '\n';
+    if (!textError.isEmpty()) {
+        diagnostics << textError << '\n';
         return 2;
     }
     const auto positional = arguments.positionalArguments();
@@ -448,8 +452,9 @@ int main(int argc, char* argv[])
     }
     bool validWorkers = false;
     const int workers = arguments.value(workersOption).toInt(&validWorkers);
-    if (!validWorkers || workers < 1 || workers > 8) {
-        diagnostics << "Expected --batch-workers or --workers between 1 and 8.\n";
+    if (!validWorkers || workers < 1 || workers > treemcp::WorkerCount::MAX_WORKERS) {
+        diagnostics << "Expected --batch-workers or --workers between 1 and " << treemcp::WorkerCount::MAX_WORKERS
+                    << ".\n";
         return 2;
     }
     bool validBatchQueries = false;
@@ -472,12 +477,6 @@ int main(int argc, char* argv[])
         for (const auto& name : arguments.values(removeIgnoreDirOption)) {
             ignoredDirectories.remove(name);
         }
-        treemcp::Workspace workspace { arguments.value(workspaceOption), std::move(ignoredDirectories) };
-        workspace.maxFileBytes = maxFileBytes;
-        if (workspace.root->kind() != treemcp::NodeKind::Directory) {
-            diagnostics << "Cannot open workspace root directory.\n";
-            return 2;
-        }
         if (call) {
             try {
                 if (!search) {
@@ -488,7 +487,9 @@ int main(int argc, char* argv[])
                 return runCall(
                     search ? QStringLiteral("symbol_search") : positional.at(1),
                     request,
-                    workspace,
+                    arguments.value(workspaceOption),
+                    std::move(ignoredDirectories),
+                    maxFileBytes,
                     workers,
                     maxBatchQueries,
                     diagnostics);
@@ -499,6 +500,12 @@ int main(int argc, char* argv[])
                 diagnostics << "Tool execution failed.\n";
                 return 1;
             }
+        }
+        treemcp::Workspace workspace { arguments.value(workspaceOption), std::move(ignoredDirectories) };
+        workspace.maxFileBytes = maxFileBytes;
+        if (workspace.root->kind() != treemcp::NodeKind::Directory) {
+            diagnostics << "Cannot open workspace root directory.\n";
+            return 2;
         }
         return treemcp::StdioServer::run(application, workspace, workers, maxBatchQueries, {}, workspaceMode);
     }

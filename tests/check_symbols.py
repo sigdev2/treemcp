@@ -87,6 +87,25 @@ def check(binary, root, request):
         assert "signature" not in json.dumps(compact["evidence"])
         assert [i["matches"][0]["name"] for i in compact["evidence"]["items"]] == [expected[k] for k in entry["definitionKinds"]]
 
+    write(root, "names.go", "package p\nconst a, b, c, d = 1,2,3,4\nconst e = b\ntype A int\n"
+                            "func ( /* receiver */ a * /* type */ A) run(){}\n")
+    go = dict(operation="definitions", file="names.go", kinds="variable")
+    assert [m["name"] for m in call(go)["evidence"]["items"][0]["matches"]] == list("abcde")
+    assert len(call(dict(go, name="b"))["evidence"]["items"][0]["matches"]) == 1
+    assert call(dict(go, name="d", maxMatches=1))["evidence"]["items"][0]["matches"][0]["name"] == "d"
+    method, = call(dict(go, kinds="method", details=True))["evidence"]["items"][0]["matches"]
+    assert method["qualifiedName"] == "A.run"
+
+    for ext in ("ts", "tsx"):
+        file = "namespace." + ext
+        write(root, file, "namespace N {export function run(){return 1}}")
+        args = dict(operation="definitions", file=file, kinds="function", name="run", details=True)
+        hit, = call(args)["evidence"]["items"][0]["matches"]
+        assert hit["qualifiedName"] == "N.run"
+        ns, fn = call(dict(operation="outline", file=file))["evidence"]["entries"]
+        assert ns["kind"] == "namespace" and fn["qualifiedName"] == "N.run"
+        assert call(dict(operation="metrics", file=file))["evidence"]["totals"]["functions"] == 1
+
     args = dict(operation="definitions", language="cpp", scope="lib", kinds="method", name="run", details=True)
     for i in (1, 2, 3):
         write(root, f"lib/{i}.cpp", f"class Box{i} {{ void run() {{}} }};\n")

@@ -47,6 +47,7 @@ struct ProjectOpenError {
 
 // An empty result identifies a valid path that the server does not serve.
 using ProjectResolution = std::variant<std::monostate, ProjectWorkspace, ProjectOpenError>;
+bool validProjectRoot(const QString& projectRoot);
 ProjectResolution resolveProject(
     const Workspace& startup,
     WorkspaceMode mode,
@@ -55,7 +56,10 @@ ProjectResolution resolveProject(
 ProjectResolution
     openProject(const Workspace& startup, const QStringList& relativePath, const std::function<bool()>& stop);
 
-struct BinaryFile {};
+enum class BinaryFile {
+    ContainsNul,
+    InvalidUtf8
+};
 using SourceRead = std::variant<QByteArray, QString, BinaryFile>;
 SourceRead readText(
     const WorkspaceNode& parent,

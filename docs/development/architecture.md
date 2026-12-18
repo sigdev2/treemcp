@@ -117,9 +117,10 @@ search. The scanner orders directory entries for graphs, definitions and metrics
 within the existing scan-wide entry limit. Read the root first and skip that exact
 relative path in the filtered traversal.
 
-For each parse, the skeleton walker passes function locations and body handles
-to the collector. A second walk of that tree records scopes, bindings and
-call expressions. Release the source and tree before reading the next file.
+For each parse, the declaration walker passes function locations, body handles
+and C++ field names to the collector. A second walk records scopes, bindings
+and call expressions. An unvisited indexed body makes the result partial.
+Release the source and tree before reading the next file.
 Only bounded strings, ranges and indices survive into resolution. Cap the
 index at 16,384 definitions, 65,536 sites and an 8 MiB accounting budget
 charging 192 bytes per file, definition, additional lexical scope, binding
@@ -148,8 +149,11 @@ The MCP worker resolves the root per call without modifying the workspace
 registry used by custom queries.
 `SearchPlan::prepare` checks cross-field constraints, normalizes defaults
 and assigns a strategy. A dry run returns that plan before scheduler
-admission. A live request carries the same plan through the worker,
-excluding the absolute root from visible output.
+admission. It checks the syntax of the MCP root and compiles filters
+without opening the workspace. A live request carries the same plan through
+the worker, excluding the absolute root from visible output. The worker
+compiles the filters once before source reads, checks cancellation between
+patterns and passes the compiled filters to the scanner.
 
 The [definition templates](../user/tools.md#find-definitions-by-name)
 combine fixed single-capture queries and a streaming visitor over the
@@ -185,8 +189,9 @@ create no match cursor and open no source.
 
 Outlines reuse the skeleton extractor. Call traces share the graph admission
 slot. A unique definition needs no outline. For signature selection and
-ambiguous names the graph compares skeleton signatures and indexed ranges
-on the same root tree. An incomplete candidate set cannot select an overload.
+ambiguous names the graph compares streamed declarations with indexed
+offsets on the same root tree. Only the displayed candidate list has an
+eight-entry limit. An incomplete candidate set cannot select an overload.
 The selected definition ID roots traversal over the requested paths.
 
 Clients can start the executable as a direct stdio MCP server or run a

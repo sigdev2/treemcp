@@ -13,6 +13,34 @@ import tempfile
 from check_workspace import captures, wire_session, write
 
 
+def check_worker_default(executable):
+    def check_one():
+        output = subprocess.run([executable, "--help"], capture_output=True, timeout=5, check=True).stderr
+        assert b"shared search workers (1 to 8, default 1)" in b" ".join(output.split()), output
+        subprocess.run([executable, "--workers", "2", "call", "languages"], capture_output=True, timeout=5, check=True)
+
+    # Child processes inherit the test process's CPU affinity.
+    if os.name == "nt":
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = ctypes.c_void_p(-1)
+        mask, system = ctypes.c_size_t(), ctypes.c_size_t()
+        assert kernel.GetProcessAffinityMask(handle, ctypes.byref(mask), ctypes.byref(system))
+        if mask.value:
+            assert kernel.SetProcessAffinityMask(handle, ctypes.c_size_t(mask.value & -mask.value))
+            try:
+                check_one()
+            finally:
+                assert kernel.SetProcessAffinityMask(handle, mask)
+    elif hasattr(os, "sched_getaffinity"):
+        cpus = os.sched_getaffinity(0)
+        os.sched_setaffinity(0, {min(cpus)})
+        try:
+            check_one()
+        finally:
+            os.sched_setaffinity(0, cpus)
+
+
 def check_guide_shell(executable, base):
     guide = (Path(__file__).resolve().parents[1] / "integrations/opencode-v2/.opencode/skills" /
              "structural-search/references/cli-call.md").read_text(encoding="utf-8")
@@ -173,6 +201,7 @@ def check(executable, root, workers):
         assert rejected.returncode == 2 and diagnosis in rejected.stderr, rejected
     help_text = subprocess.run([executable, "--help"], capture_output=True, timeout=5, check=True).stderr
     assert b"--workspace-mode" in help_text and b"multi-project" in help_text, help_text
+    assert b"Required for node_at, scopes without --file" in b" ".join(help_text.split()), help_text
     invoke("syntax_tree", "--args", json.dumps({**language, "path": "../outside.py"}),
            exit_code=1, message=b"Expected a relative workspace path")
     invoke("structural_search", "--args", json.dumps({**single, "query": "(missing_node)"}),
@@ -285,6 +314,7 @@ def check_ignore_options(executable, root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         executable = Path(sys.argv[1]).resolve()
+        check_worker_default(executable)
         check_guide_shell(executable, Path(temp))
         for workers in (1, 8):
             root = Path(temp) / f"workspace with spaces {workers}"

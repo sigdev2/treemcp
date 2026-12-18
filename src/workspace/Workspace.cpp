@@ -121,8 +121,11 @@ std::optional<SourceRead> readOnce(
         return std::nullopt;
     }
     // Other control bytes can be valid in source literals and ignore-file comments.
-    if (bytes.contains('\0') || !bytes.isValidUtf8()) {
-        return BinaryFile {};
+    if (bytes.contains('\0')) {
+        return BinaryFile::ContainsNul;
+    }
+    if (!bytes.isValidUtf8()) {
+        return BinaryFile::InvalidUtf8;
     }
     return bytes;
 }
@@ -144,6 +147,11 @@ Workspace::Workspace(const QString& directory, QSet<QString> exclusions) :
 #endif
     root = std::make_shared<WorkspaceNode>(WorkspaceNode::openRoot(startupPath));
     startupIdentity = root->directoryIdentity();
+}
+
+bool validProjectRoot(const QString& projectRoot)
+{
+    return parseAbsolutePath(projectRoot).has_value();
 }
 
 ProjectResolution resolveProject(

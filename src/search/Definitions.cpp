@@ -47,7 +47,9 @@ QString pattern(const QString& language, const QString& kind, bool details)
         return "(import_statement source: (string) @name)";
     } else if (kind == "variable") {
         if (language == "go") {
-            return "(var_spec name: (identifier) @name) (const_spec name: (identifier) @name) "
+            // Only the first const name has a field in this grammar. Values
+            // are nested in expression_list, outside the direct children.
+            return "(var_spec name: (identifier) @name) (const_spec (identifier) @name) "
                    "(short_var_declaration left: (expression_list (identifier) @name))";
         }
         if (language == "rust") {

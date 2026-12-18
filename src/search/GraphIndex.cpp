@@ -71,12 +71,21 @@ public:
 
     QString run(TSNode root)
     {
-        const auto issue = visitFunctions(
-            root,
-            source,
-            index.arguments,
-            index.stop,
-            [&](const QString& name, TSNode range, TSNode node, TSNode body, bool member) {
+        const auto issue =
+            visitDeclarations(root, source, index.arguments, index.stop, [&](const Declaration& declaration) {
+                const auto& name = declaration.qualified;
+                if (declaration.kind == "field" && index.language == "cpp") {
+                    if (!index.charge(name.size())) {
+                        return false;
+                    }
+                    index.fields.insert(name);
+                }
+                const auto node = declaration.function;
+                const auto body = declaration.body;
+                if (ts_node_is_null(node) || ts_node_is_null(body)) {
+                    return true;
+                }
+                const bool member = declaration.member;
                 if (index.functions.size() == MAX_FUNCTIONS || !index.charge(name.size())) {
                     index.full = true;
                     return false;
@@ -108,13 +117,16 @@ public:
                 definitions.insert(node.id, { index.functions.size(), body });
                 index.functions.append({ index.files.size() - 1,
                                          name,
-                                         sourceRange(range),
+                                         sourceRange(declaration.range),
                                          dynamic,
                                          internal || name.contains("(anonymous)") });
                 return true;
             });
         if (!index.full) {
             walk(root, -1, file.scope, 0);
+            if (!index.full && !index.stop.requested() && visited != definitions.size() && walkIssue.isEmpty()) {
+                walkIssue = QStringLiteral("Could not inspect every indexed function body");
+            }
         }
         return issue.isEmpty() ? walkIssue : issue;
     }
@@ -129,11 +141,13 @@ private:
     File& file;
     QHash<const void*, Definition> definitions;
     QString walkIssue;
+    qsizetype visited = 0;
 
     qsizetype childScope(qsizetype parent)
     {
         auto& scope = index.scopes.emplaceBack();
         scope.parent = parent;
+        scope.namePrefix = index.scopes.at(parent).namePrefix;
         return index.scopes.size() - 1;
     }
 
@@ -163,7 +177,7 @@ private:
         }
     }
 
-    void pythonImport(TSNode node, Bindings& bindings)
+    void pythonImport(TSNode node, Bindings& bindings, bool conditional)
     {
         const bool from = typeOf(node) == "import_from_statement";
         auto path = text(field(node, "module_name"));
@@ -188,11 +202,11 @@ private:
                 const auto name = text(aliased ? field(child, "name") : child);
                 const auto local = aliased ? text(field(child, "alias")) : name;
                 if (from && path.isEmpty() && typeOf(field(node, "module_name")) == "relative_import") {
-                    bind(bindings, local, { name, {} });
+                    bind(bindings, local, { name, {}, false, conditional });
                 } else if (from) {
-                    bind(bindings, local, { path, name });
+                    bind(bindings, local, { path, name, false, conditional });
                 } else {
-                    bind(bindings, local, { QString(name).replace('.', '/'), {} });
+                    bind(bindings, local, { QString(name).replace('.', '/'), {}, false, conditional });
                 }
             }
             return !index.full && !index.stop.requested();
@@ -208,7 +222,7 @@ private:
         }
         const auto domain = QDir::cleanPath(directory(file.path) + path);
         const bool inferExtension = !explicitScriptExtension(domain);
-        const auto clause = ts_node_named_child(node, 0);
+        const auto clause = firstNamed(node, "import_clause");
         if (typeOf(clause) != "import_clause") {
             return;
         }
@@ -237,8 +251,12 @@ private:
             return;
         }
         const auto type = typeOf(node);
-        if (type == "identifier") {
+        if (type == "identifier" || type == "shorthand_property_identifier_pattern") {
             bind(bindings, text(node));
+        } else if (type == "pair_pattern") {
+            names(field(node, "value"), bindings, depth + 1);
+        } else if (type == "assignment_pattern" || type == "object_assignment_pattern") {
+            names(field(node, "left"), bindings, depth + 1);
         } else if (
             type != "attribute" && type != "subscript" && type != "field_expression" && type != "member_expression" &&
             type != "type" && type != "function_declarator")
@@ -261,6 +279,9 @@ private:
     // in a computed receiver, or arbitrary expressions inside a subscript.
     bool simpleCallee(TSNode node, QString& spelling, int depth)
     {
+        if (ts_node_is_null(node)) {
+            return false;
+        }
         const auto type = typeOf(node);
         if (isComment(type)) {
             return true;
@@ -283,7 +304,7 @@ private:
         if (depth >= MAX_DEPTH ||
             (type != "attribute" && type != "member_expression" && type != "field_expression" &&
              type != "selector_expression" && type != "qualified_identifier" && type != "scoped_identifier" &&
-             type != "pointer_expression" && type != "parenthesized_expression"))
+             type != "nested_identifier" && type != "pointer_expression" && type != "parenthesized_expression"))
         {
             return false;
         }
@@ -359,7 +380,8 @@ private:
         qsizetype scope,
         int depth,
         bool exported = false,
-        qsizetype declarationScope = -1)
+        qsizetype declarationScope = -1,
+        bool conditional = false)
     {
         if (depth >= MAX_DEPTH) {
             walkIssue = QStringLiteral("Graph depth limit reached");
@@ -369,11 +391,25 @@ private:
         if (callable(type)) {
             const auto it = definitions.constFind(node.id);
             if (it != definitions.cend()) {
+                ++visited;
                 auto& function = index.functions[it->id];
                 const auto declaredIn = declarationScope < 0 ? scope : declarationScope;
-                function.declaredIn = declaredIn == file.scope ? -1 : declaredIn;
+                auto& outer = index.scopes[declaredIn];
+                const bool namespaceExport = outer.namespaceScope && exported;
+                function.declaredIn = declaredIn == file.scope || namespaceExport ? -1 : declaredIn;
+                function.internal |= index.script && (!exported || (namespaceExport && !outer.exported));
+                if (index.language == "python" && !outer.imports.isEmpty()) {
+                    auto imported = outer.imports.find(function.name.mid(outer.namePrefix));
+                    if (imported != outer.imports.end()) {
+                        if (conditional) {
+                            imported->conditional = true;
+                        } else {
+                            outer.imports.erase(imported);
+                        }
+                    }
+                }
                 function.bodyScope = childScope(scope);
-                function.internal |= index.script && !exported;
+                index.scopes[function.bodyScope].namePrefix = function.name.size() + index.separator.size();
                 auto parameters = field(node, "parameters");
                 if (index.native) {
                     auto decl = field(node, "declarator");
@@ -387,6 +423,13 @@ private:
                 }
                 names(parameters, index.scopes[function.bodyScope]);
                 names(field(node, "parameter"), index.scopes[function.bodyScope]);
+                if (index.language == "go") {
+                    names(field(node, "receiver"), index.scopes[function.bodyScope]);
+                    const auto results = field(node, "result");
+                    if (typeOf(results) == "parameter_list") {
+                        names(results, index.scopes[function.bodyScope]);
+                    }
+                }
                 walk(it->body, it->id, function.bodyScope, depth + 1);
             }
             return;
@@ -402,9 +445,34 @@ private:
                         childType == "class_definition" || childType == "class_declaration" ||
                         childType == "class_specifier" || childType == "struct_specifier" ||
                         childType == "interface_declaration" || childType == "record_declaration" ||
-                        childType == "enum_declaration" || definitions.contains(item.id))
+                        childType == "enum_declaration" || childType.starts_with("preproc_") ||
+                        childType == "friend_declaration" || definitions.contains(item.id))
                     {
                         walk(item, -1, scope, depth + 1, exported);
+                    }
+                    return !index.full && !index.stop.requested();
+                });
+            }
+            return;
+        }
+        if (index.script && type == "internal_module") {
+            // Public members use qualified names. Private bindings stay in
+            // this namespace declaration, even when another block reopens it.
+            const auto body = field(node, "body");
+            if (!ts_node_is_null(body) && index.charge(0)) {
+                QString name;
+                if (!simpleCallee(field(node, "name"), name, 0)) {
+                    walkIssue = QStringLiteral("Cannot identify namespace");
+                    return;
+                }
+                const auto inner = childScope(scope);
+                auto& bindings = index.scopes[inner];
+                bindings.namespaceScope = true;
+                bindings.namePrefix += name.size() + 1;
+                bindings.exported = exported && (scope == file.scope || index.scopes.at(scope).exported);
+                children(body, [&](TSNode child, std::string_view) {
+                    if (ts_node_is_named(child) && !ts_node_is_extra(child)) {
+                        walk(child, owner, inner, depth + 1);
                     }
                     return !index.full && !index.stop.requested();
                 });
@@ -417,7 +485,10 @@ private:
         const bool scriptBlock = index.script &&
             (type == "statement_block" || type == "switch_body" || type == "catch_clause" || type == "for_statement" ||
              type == "for_in_statement");
-        if (comprehension || scriptBlock || (index.language == "rust" && type == "block")) {
+        const bool goBlock = index.language == "go" &&
+            (type == "for_statement" || type == "block" || type == "if_statement" ||
+             type == "expression_switch_statement" || type == "type_switch_statement");
+        if (comprehension || scriptBlock || goBlock || (index.language == "rust" && type == "block")) {
             if (!index.charge(0)) {
                 return;
             }
@@ -425,17 +496,27 @@ private:
         }
         const auto bindingScope = declarationScope < 0 ? scope : declarationScope;
         auto& bindings = index.scopes[bindingScope];
-        if (type == "package_clause" || type == "package_declaration") {
-            file.domain =
-                (type == "package_clause" ? directory(file.path) : QString()) + text(ts_node_named_child(node, 0));
+        if (type == "package_clause") {
+            file.domain = directory(file.path) + text(firstNamed(node, "package_identifier"));
+        } else if (type == "package_declaration") {
+            children(node, [&](TSNode part, std::string_view) {
+                if (typeOf(part) == "identifier" || typeOf(part) == "scoped_identifier") {
+                    QString package;
+                    if (simpleCallee(part, package, 0)) {
+                        file.domain = package;
+                    }
+                    return false;
+                }
+                return !index.stop.requested();
+            });
         } else if (index.language == "python" && (type == "import_from_statement" || type == "import_statement")) {
-            pythonImport(node, bindings);
+            pythonImport(node, bindings, conditional);
         } else if (index.script && type == "import_statement") {
             scriptImport(node, bindings);
         } else if (
             type == "assignment" || type == "augmented_assignment" || type == "short_var_declaration" ||
             type == "assignment_expression" || type == "for_statement" || type == "for_in_statement" ||
-            type == "for_in_clause")
+            type == "for_in_clause" || type == "range_clause")
         {
             names(field(node, "left"), bindings);
         } else if (index.language == "python" && (type == "as_pattern" || type == "except_clause")) {
@@ -444,7 +525,14 @@ private:
             names(field(node, "parameter"), bindings);
         } else if (type == "let_declaration") {
             names(field(node, "pattern"), bindings);
-        } else if (type == "variable_declarator" || type == "var_spec" || type == "named_expression") {
+        } else if (type == "var_spec") {
+            children(node, [&](TSNode child, std::string_view key) {
+                if (key == "name") {
+                    names(child, bindings);
+                }
+                return !index.full && !index.stop.requested();
+            });
+        } else if (type == "variable_declarator" || type == "named_expression") {
             const auto value = typeOf(field(node, "value"));
             if (value != "arrow_function" && value != "function_expression") {
                 names(field(node, "name"), bindings);
@@ -460,6 +548,9 @@ private:
             call(node, owner, scope);
         }
         bool firstIterable = comprehension;
+        conditional |= index.language == "python" &&
+            (type == "if_statement" || type == "try_statement" || type == "for_statement" ||
+             type == "while_statement" || type == "match_statement");
         children(node, [&](TSNode child, std::string_view) {
             if (!index.full && !index.stop.requested() && ts_node_is_named(child) && !ts_node_is_extra(child)) {
                 auto inner = scope;
@@ -470,14 +561,20 @@ private:
                     inner = index.scopes.at(scope).parent;
                     declaredIn = scope;
                     firstIterable = false;
+                } else if (type == "range_clause" && ts_node_eq(child, field(node, "right"))) {
+                    // A range expression is evaluated before its loop variables bind.
+                    inner = index.scopes.at(scope).parent;
                 } else if (index.script && type == "variable_declaration") {
                     // var is function-scoped. Its initializer and captured
                     // names still see the surrounding lexical block.
-                    declaredIn = owner < 0 ? file.scope : index.functions.at(owner).bodyScope;
+                    declaredIn = owner < 0 ? scope : index.functions.at(owner).bodyScope;
+                    while (declaredIn != file.scope && owner < 0 && !index.scopes.at(declaredIn).namespaceScope) {
+                        declaredIn = index.scopes.at(declaredIn).parent;
+                    }
                 } else if (type == "variable_declarator" && callable(typeOf(child))) {
                     declaredIn = bindingScope;
                 }
-                walk(child, owner, inner, depth + 1, exported || type == "export_statement", declaredIn);
+                walk(child, owner, inner, depth + 1, exported || type == "export_statement", declaredIn, conditional);
             }
             return !index.full && !index.stop.requested();
         });
@@ -539,7 +636,8 @@ void Index::resolve()
         const auto& fn = functions.at(i);
         const auto& file = files.at(fn.file);
         if (fn.declaredIn >= 0) {
-            nested[{ fn.declaredIn, fn.name.section(separator, -1) }].append(i);
+            // Strip the enclosing lexical scope. A local class still owns its methods.
+            nested[{ fn.declaredIn, fn.name.mid(scopes.at(fn.declaredIn).namePrefix) }].append(i);
         } else if (fn.internal) {
             local[{ file.path, fn.name }].append(i);
         } else {
@@ -571,12 +669,17 @@ void Index::resolve()
         };
         for (auto id = site.scope;; id = scopes.at(id).parent) {
             const auto& bindings = scopes.at(id);
-            if (bindings.shadowed.contains(head)) {
+            if ((language != "java" || dotted) && bindings.shadowed.contains(head)) {
                 site.reason = dotted ? "dynamic" : "shadowed";
                 break;
             }
             if (id != file.scope) {
-                site.candidates = nested.value({ id, spelling });
+                if (!bindings.imports.contains(head)) {
+                    site.candidates = nested.value({ id, spelling });
+                    if (bindings.namespaceScope && site.candidates.isEmpty()) {
+                        lookup(file.domain, caller.name.left(bindings.namePrefix) + spelling);
+                    }
+                }
                 if (!site.candidates.isEmpty()) {
                     break;
                 }
@@ -598,6 +701,14 @@ void Index::resolve()
                 }
             }
             if (imported != bindings.imports.cend()) {
+                // A conditional rebinding can leave either the import or a
+                // same-scope definition active after the module has loaded.
+                if (imported->conditional &&
+                    (id == file.scope ? symbols.contains({ file.domain, head }) : nested.contains({ id, head })))
+                {
+                    site.reason = "shadowed";
+                    break;
+                }
                 auto name = imported->name + spelling.mid(prefixLength);
                 if (name.startsWith('.')) {
                     name.remove(0, 1);
@@ -631,13 +742,18 @@ void Index::resolve()
                     auto prefix = caller.name;
                     for (int depth = 0; depth < MAX_DEPTH && prefix.contains(separator); ++depth) {
                         prefix.truncate(prefix.lastIndexOf(separator));
-                        lookup(file.domain, prefix + separator + spelling);
+                        const auto qualified = prefix + separator + spelling;
+                        if (native && fields.contains(qualified)) {
+                            site.reason = "shadowed";
+                            break;
+                        }
+                        lookup(file.domain, qualified);
                         if (!site.candidates.isEmpty()) {
                             break;
                         }
                     }
                 }
-                if (site.candidates.isEmpty()) {
+                if (site.candidates.isEmpty() && site.reason.isEmpty()) {
                     lookup(file.domain, spelling);
                 }
                 if (language == "rust" && site.candidates.isEmpty() && spelling.contains("::")) {

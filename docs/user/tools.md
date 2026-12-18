@@ -50,7 +50,7 @@ call is needed. A CLI example using JSON follows.
 | `outline` | One `file` | [Signatures and lexical parents](#outline-a-file) in `evidence.entries`. |
 | `callers`, `callees` | Definition `file`, search `scope` and `target` | [Calls](#trace-callers-and-callees) in `evidence.nodes` and `evidence.edges`, plus ambiguous and unresolved sites. |
 
-Specify `language` for `node_at`, directory inventories and unknown extensions.
+Specify `language` for `node_at`, any `scope` without a `file`, and unknown extensions.
 Other operations infer the grammar from the `file` extension when possible.
 C++ headers with `.hpp`, `.hh` and `.hxx` extensions need no language flag,
 even with a simple target name. For example, use
@@ -66,7 +66,9 @@ JSON arrays or repeat the corresponding option. Other JSON fields map to
 hyphenated options, e.g. `startByte` to `--start-byte`. A dry run
 (`--dry-run`) returns `status: planned` and the effective operation,
 grammar, filters, strategy, fields and limits. It validates the request
-without checking project availability or scanning files. The normalized
+without checking project availability or scanning files. MCP still requires
+an absolute `projectRoot` without `..`. The CLI accepts a relative or absolute
+`--workspace-root` and leaves the directory unopened. The normalized
 plan can occupy up to 16 KiB. Omit the flag to execute directly.
 
 ```json
@@ -147,7 +149,7 @@ them before recommending changes.
   functions. They are absent when there are no measured functions. Zero
   nesting means a measured body has no counted decisions.
 - `errorNodes` and `missingNodes` count parser recovery nodes. Syntax errors,
-  skipped files or exhausted traversal limits make the result `partial`.
+  errors reading eligible files or exhausted traversal limits make the result `partial`.
   Treat counts from recovered trees as provisional. For example, the C++
   grammar can insert missing nodes at valid `= {}` defaults. `analysis` in
   `limitsReached` indicates incomplete declaration extraction or a walk
@@ -204,7 +206,7 @@ before any scan. Use a custom pattern for other syntax.
 | C++ | Classes and function definitions. Methods include in-class definitions and explicitly qualified definitions. A namespace-qualified free function can also match. | C kinds and `using` aliases | Same as C | Include operand |
 | Rust | Functions and methods in implementations or traits | Structs, unions, enums, traits and type items | Simple `let`, `const` and `static` names | Whole `use` argument |
 | JavaScript | Classes, functions, generators, named variable-bound arrows and function expressions, class methods | Unsupported | Simple variable declarators, including function bindings | Static import source |
-| TypeScript, TSX | Same as JavaScript | Interfaces, aliases and enums | Same as JavaScript | Static import source |
+| TypeScript, TSX | JavaScript forms, including declarations inside namespaces | Interfaces, aliases and enums | Same as JavaScript | Static import source |
 | Go | Functions and receiver methods | Type declarations and aliases | `var`, `const` and simple short declaration names | Import path |
 | Java | Classes, records, constructors (including compact record constructors) and methods with bodies in classes, interfaces and enums | Interfaces and enums | Field and local declarators | Identifier or dotted path before any wildcard |
 
@@ -433,9 +435,14 @@ then `.ignore`, from the root down, including for tracked files. The last
 matching rule wins. A leading `!` can restore a file while its parent remains
 searchable. Patterns use Git syntax and match UTF-8 bytes case-sensitively.
 An unreadable or invalid ignore file skips its subtree and gives a diagnostic.
-Scoped searches skip hidden entries, symbolic links, reparse points, special
-files, files containing NUL and invalid UTF-8. These exclusions alone do
-not set `incomplete`. A single `path` returns a tool error for excluded files.
+Scoped searches (`scope` or `paths`) skip hidden entries, symbolic links,
+reparse points, special files, files containing NUL and invalid UTF-8.
+These exclusions alone leave the search complete. An empty result supports
+absence only among eligible sources. Binary files can still consume a file
+slot because the scanner checks their contents after selection. A single
+`path` returns a tool error for excluded files. An explicit `file`, including
+a call graph root, returns `failed` for NUL or invalid UTF-8 and identifies
+the reason in `message`.
 Source and ignore files may contain other control characters such as ESC.
 Regular files with hard links remain eligible.
 During enumeration, an entry observed as an excluded type can be skipped even
@@ -493,7 +500,7 @@ declarator ranges so each start is distinct.
 | C++ | `namespace`, `class`, `struct`, `union`, `enum`, `alias`, `field`, `variable`, `prototype` and `function`. Prototypes and definitions include methods. Keep explicit qualification and template arguments, e.g. `lib::Box<T>::get`. An out-of-line definition's parent is its lexical container. Unnamed scopes use `(anonymous)`. Local declarations inside functions and individual enumerators are omitted. |
 | C | Functions, prototypes, variables, typedefs, structs, unions, enums and fields. Choose `c` or `cpp` explicitly for a shared header. |
 | Rust | Modules, types, structs, enums, traits, implementations and functions. Qualification uses `::` and the implemented type. |
-| JavaScript, TypeScript, TSX | Classes, functions, methods and variable-bound arrows and function expressions. TypeScript and TSX also include interfaces, aliases and signatures. |
+| JavaScript, TypeScript, TSX | Classes, functions, methods and variable-bound arrows and function expressions. TypeScript and TSX also include namespaces, interfaces, aliases and signatures. |
 | Go | Type declarations, functions and methods. Receiver names qualify methods, e.g. `Box.Run`. |
 | Java | Classes, interfaces, records, enums, constructors and methods. Class names qualify methods, e.g. `Main.run`. |
 
@@ -526,6 +533,9 @@ For an overload, supply a signature, or copy `qualifiedName` and
 Refresh the selection after edits. A mismatched name or offset produces
 `stale`. A name matching several definitions produces `ambiguous`. The
 offset and name cannot detect a replacement that preserves both.
+Overload selection checks matching declarations independently of outline
+display limits. It shows up to eight candidates. If a candidate signature
+exceeds 2,048 UTF-8 bytes, use its `startByte` to disambiguate.
 
 The root file is always read first under the single-file rules. Specify
 `scope` explicitly for both incoming and outgoing calls.
@@ -567,8 +577,13 @@ may overlap. Imports only select among definitions in the scanned files.
 TreeMCP follows direct calls inside named function bodies when the syntax
 identifies a single candidate. Parameters and recognized assignments or
 local declarations conservatively shadow a name in their scope. The graph
-tracks JavaScript and TypeScript blocks and catch parameters, Rust blocks,
-Python comprehension targets and Python `with` and `except` aliases.
+tracks JavaScript and TypeScript blocks, destructured bindings and catch
+parameters, Rust blocks, Python comprehension targets and Python `with`
+and `except` aliases. Local class methods keep their class qualification.
+In Python, a later function definition can replace a same-scope import.
+Conditional rebinding between the two leaves the target unresolved.
+In Go, receivers, named results and range variables introduce bindings.
+Java uses separate lookup for method names and receiver variables.
 It does not infer types, evaluate build configuration or imports, choose
 overloads by argument types, or model control flow. Top-level execution,
 default arguments and anonymous callback bodies are outside the graph.
@@ -577,7 +592,7 @@ default arguments and anonymous callback bodies are outside the graph.
 | --- | --- |
 | Python | Nested functions, file-level definitions, explicit class qualification, `import` and `from … import` with aliases. Absolute module names start at the workspace root. Relative imports start at the file's directory. The longest matching imported module prefix wins within a scope. Instance calls such as `self.run()` are dynamic. |
 | C | Direct identifiers across selected files. File-local static definitions take priority in their own file. Function pointers are indirect or shadowed. |
-| C++ | As for C, plus lexical class and namespace prefixes and explicit `::` qualification. Receiver calls and definitions marked `virtual` are dynamic. No preprocessing, header inclusion, inherited lookup or template instantiation. A virtual declaration elsewhere may be invisible. |
+| C++ | As for C, plus lexical class and namespace prefixes and explicit `::` qualification. Fields can hide free functions. Methods inside conditional directives are inspected across branches. Receiver calls and definitions marked `virtual` are dynamic. No preprocessing, header inclusion, inherited lookup or template instantiation. A virtual declaration elsewhere may be invisible. |
 | Rust | Nested functions, lexical modules, qualified functions in the same file and `modname::function` in a sibling `modname.rs`. `crate::` starts at the current file's top level. No crate loading, traits, `use` expansion or receiver dispatch. |
 | JavaScript, TypeScript, TSX | Lexical functions, variable-bound arrows and function expressions, qualified static methods and named imports from relative modules with explicit exports. Each grammar searches its own extensions. An explicit supported extension selects that exact file. Extensionless lookup preserves dots in names such as `lib.test`. If several files share a stem, calls stay ambiguous or unresolved even when just one file exports the name. No package resolution or re-export traversal. |
 | Go | Direct functions in the same directory and package. Receiver methods can be roots. Selector calls stay dynamic. |
@@ -696,7 +711,16 @@ A repeated capture in any pattern can make the entire query ineligible on a
 large tree. Put independent patterns in separate batch items so that an item
 with a simple pattern can still return matches on the same file.
 
-Set `--workers N` (alias `--batch-workers`) to use 1–8 workers. The default
-uses available CPUs up to eight. One batch runs per session. If a call receives
+Set `--workers N` (alias `--batch-workers`) to use 1–8 shared search workers.
+The default uses the logical CPUs available to the process at startup,
+including CPU affinity, with a minimum of one and a maximum of eight.
+On Linux, TreeMCP also checks visible cgroup v2 CPU quotas under
+`/sys/fs/cgroup`. The tightest quota applies, rounded up to a whole CPU.
+For example, a quota of 1.5 CPUs allows two workers if the affinity mask
+permits both. An explicit worker count overrides this automatic choice.
+The count controls the shared pool. Each individual `symbol_search`
+request uses one worker.
+
+One batch runs per session. If a call receives
 overload error `-32001`, let outstanding work finish before retrying. Start a
 fresh process if the session has used all 16,384 request IDs.

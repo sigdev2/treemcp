@@ -303,7 +303,93 @@ def lookup_boundaries(root, call):
     assert result["nodes"][1]["qualifiedName"] == "User.check", result
 
 
+def declaration_scopes(root, call):
+    def graph(file, target="run", operation="callees", **options):
+        return call(dict(file=file, target=target, operation=operation, **options), "complete")["evidence"]
+
+    def callees(result):
+        return [(e["spelling"], result["nodes"][e["callee"]]["qualifiedName"]) for e in result["edges"]]
+
+    def shadowed(result):
+        assert not result["edges"] and [s["reason"] for s in result["unresolved"]] == ["shadowed"], result
+
+    write(root, "guard.cpp", "void leaf(){}\nstruct C {\n#if 1\n#if 0\n#elif 0\n#else\n"
+                             " void run(){leaf();}\n#endif\n#endif\n};\n")
+    for target, operation in (("C::run", "callees"), ("leaf", "callers")):
+        assert callees(graph("guard.cpp", target, operation)) == [("leaf", "leaf")]
+    write(root, "ptr.cpp", "void leaf(){} struct C {void (*leaf)(); void run(){leaf(); ::leaf();}};")
+    result = graph("ptr.cpp", "C::run")
+    assert callees(result) == [("::leaf", "leaf")] and result["unresolved"][0]["reason"] == "shadowed", result
+    assert callees(graph("ptr.cpp", "leaf", "callers")) == [("::leaf", "leaf")]
+
+    for file, source, sep in [
+        ("local.py", "def leaf():pass\ndef run():\n    class C:\n        @staticmethod\n"
+                     "        def leaf():pass\n    C.leaf()\n    leaf()\n", "."),
+        ("local.js", "function leaf(){} function run(){class C {static leaf(){}} C.leaf(); leaf()}", "."),
+        ("local.rs", "fn leaf(){} fn run(){struct C; impl C {fn leaf(){}} C::leaf();leaf();}", "::"),
+    ]:
+        write(root, file, source)
+        method = "C" + sep + "leaf"
+        assert callees(graph(file)) == [(method, "run" + sep + method), ("leaf", "leaf")]
+        assert callees(graph(file, "run" + sep + method, "callers")) == [(method, "run" + sep + method)]
+        assert callees(graph(file, "leaf", "callers", startByte=0)) == [("leaf", "leaf")]
+
+    for ext in ("js", "ts", "tsx"):
+        file = "pattern." + ext
+        write(root, file, "function leaf(){} function run({leaf}){leaf()}")
+        shadowed(graph(file))
+        write(root, file, "function leaf(){} function run(o){const {cb:leaf} = o; leaf()}")
+        shadowed(graph(file))
+        write(root, file, "function leaf(){} function run({leaf:other = leaf}){leaf()}")
+        assert callees(graph(file)) == [("leaf", "leaf")]
+
+    for ext in ("ts", "tsx"):
+        file = "namespace." + ext
+        write(root, file, "function leaf(){} namespace P {const leaf = other} "
+                          "namespace N {function leaf(){} export function run(){leaf()}} "
+                          "function outer(){N.run();leaf()}")
+        assert callees(graph(file, "N.run")) == [("leaf", "N.leaf")]
+        assert callees(graph(file, "outer")) == [("N.run", "N.run"), ("leaf", "leaf")]
+        write(root, file, "namespace A.B { export function leaf(){} export function run(){leaf()} }")
+        assert callees(graph(file, "A.B.run")) == [("leaf", "A.B.leaf")]
+
+    for body in ("func run(){var a,leaf = leaf,func(){}; leaf(); _ = a}",
+                 "type F func()\nfunc (leaf F) run(){leaf()}",
+                 "func run()(leaf func()){leaf(); return}"):
+        write(root, "bind.go", "package p\nfunc leaf(){}\n" + body + "\n")
+        shadowed(graph("bind.go"))
+    write(root, "bind.go", "package p\nfunc leaf()[]func(){return nil}\n"
+                           "func run(){for _,leaf:=range leaf(){leaf()}; leaf()}\n")
+    result = graph("bind.go")
+    assert callees(result) == [("leaf", "leaf")] * 2 and result["unresolved"][0]["reason"] == "shadowed"
+
+    write(root, "b.py", "def leaf():pass\n")
+    local, imported = "def leaf():pass\n", "from b import leaf\n"
+    for prefix, target in ((local + imported, "b.py"), (imported + local, "a.py")):
+        write(root, "a.py", prefix + "def run():leaf()\n")
+        assert graph("a.py", scope=["a.py", "b.py"])["nodes"][1]["path"] == target
+    for first, second in ((local, imported), (imported, local)):
+        write(root, "a.py", first + "if flag:\n    " + second + "def run():leaf()\n")
+        result = graph("a.py", scope=["a.py", "b.py"])
+        assert not result["edges"] and result["unresolved"], result
+
+    write(root, "X.java", "package /* docs */ a. /* part */ b; class X { static void run(){ Y.leaf(); } }")
+    for package, connected in (("a.b", True), ("/* docs */ c.b", False)):
+        write(root, "Y.java", "package " + package + "; public class Y { public static void leaf(){} }")
+        result = graph("X.java", scope=["X.java", "Y.java"])
+        assert bool(result["edges"]) == connected and bool(result["unresolved"]) != connected, result
+    write(root, "A.java", "class A {static void leaf(){} static void run(int leaf){leaf();}}")
+    assert callees(graph("A.java")) == [("leaf", "A.leaf")]
+
+
 def budgets(root, call):
+    write(root, "wide.py", "".join(f"class T{i}: pass\n" for i in range(1600)) + "def run(): pass\n")
+    wide = dict(file="wide.py", target="run")
+    assert call(dict(wide, signature="def run():"), "empty")["evidence"] == call(wide, "empty")["evidence"]
+    call(dict(wide, signature="def run(x):"), "stale")
+    write(root, "wide.py", "def run(x='" + "a" * 2100 + "'): pass\n")
+    clipped = call(dict(wide, signature="def run():"), "partial")
+    assert clipped["clipped"] and clipped["limitsReached"] == ["maxSignatureBytes"]
     args = dict(language="python", file="many.py", target="start", maxEdges=1024)
     write(root, "many.py", "def start():\n" + ("    " + "x"*700 + "()\n")*500)
     large = call(args)
@@ -351,6 +437,7 @@ def check(program, root, request, sizes):
     cpp_graph(root, call)
     matrix(root, call)
     lookup_boundaries(root, call)
+    declaration_scopes(root, call)
     budgets(root, call)
 
 

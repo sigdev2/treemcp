@@ -1,21 +1,50 @@
 #include "Scheduler.hpp"
 #include "SearchProfile.hpp"
-#include <stdexcept>
-#ifdef TREEMCP_SEARCH_PROFILE
-#include <QTemporaryDir>
-#endif
+#include "WorkerCount.hpp"
 
+#include <QDir>
+#include <QFile>
 #include <QSemaphore>
+#include <QTemporaryDir>
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 namespace {
 
 using Clock = std::chrono::steady_clock;
+
+bool checkWorkerCount()
+{
+    const auto workers = treemcp::WorkerCount::recommended();
+    if (workers < 1 || workers > treemcp::WorkerCount::MAX_WORKERS) {
+        return false;
+    }
+#ifdef Q_OS_LINUX
+    QTemporaryDir root;
+    if (!root.isValid() || !QDir(root.path()).mkpath("parent/child")) {
+        return false;
+    }
+    const auto setQuota = [&](const QString& group, const QByteArray& contents) {
+        QFile file(root.path() + group + "/cpu.max");
+        return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+    };
+    const auto count = [&](int available, const QByteArray& membership = "0::/parent/child\n") {
+        return treemcp::WorkerCount::withCpuQuota(available, root.path(), membership);
+    };
+    return count(6) == 6 && setQuota("", "max 100000\n") && setQuota("/parent", "150000 100000\n") &&
+        setQuota("/parent/child", "300000 100000\n") && count(6) == 2 && count(1) == 1 &&
+        count(6, "1:cpu:/parent\n") == 6 && count(6, "0::/../parent\n") == 6 &&
+        setQuota("/parent/child", "10000 100000\n") && count(6) == 1 && setQuota("/parent/child", "10000 0\n") &&
+        count(6) == 2 && setQuota("", "100000 100000\n") && count(6, "0::/\n") == 1 && count(6) == 1;
+#else
+    return true;
+#endif
+}
 
 bool checkFairness()
 {
@@ -280,8 +309,8 @@ bool checkExceptions()
 
 int main()
 {
-    return checkFairness() && checkCapacity() && checkCancelledChildren() && checkOwnerIsolation() &&
-            checkReservation() && checkInlineCapacity() && checkExceptions()
+    return checkWorkerCount() && checkFairness() && checkCapacity() && checkCancelledChildren() &&
+            checkOwnerIsolation() && checkReservation() && checkInlineCapacity() && checkExceptions()
         ? 0
         : 1;
 }

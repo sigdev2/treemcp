@@ -32,6 +32,8 @@ def check(binary, root, request):
                  {k: v for k, v in graph.items() if k != "scope"}, dict(graph, maxMatches=2)]:
         call(dict(args, dryRun=True), "invalid")
     call(dict(names, dryRun="true"), "invalid")
+    for args in (dict(names, include=["src/"]), dict(graph, exclude=["../bad"]), dict(names, exclude=["a//b"])):
+        assert call(args, "invalid") == call(dict(args, dryRun=True), "invalid")
     call(dict(names, language="c", kinds="class"), "unsupported")
     call(dict(names, operation="unknown"), "unsupported")
     call(dict(names, language="unknown"), "unsupported")
@@ -84,6 +86,23 @@ def check(binary, root, request):
         return json.loads(result.stdout)
 
     batch = call(both, "complete")
+    duplicate = call(dict(both, include=["*.py"] * 64, exclude=["b.py"] * 2), "complete")
+    assert duplicate["scanned"]["files"] == ["src/a.py"]
+    for option, op, value, extra in (
+        ("name", "definitions", "dispatch", []),
+        ("target", "callees", "dispatch", ["--scope", "src"]),
+        ("signature", "callees", "def dispatch():", ["--scope", "src", "--target", "dispatch"]),
+    ):
+        text = "\ufeff" + value
+        argv = [op, "--file", "src/b.py", *extra]
+        separate = search(*argv, "--" + option, text)
+        assert separate == search(*argv, "--" + option + "=" + text)
+        assert separate["plan"][option] == text
+        opts = dict(operation=op, file="src/b.py")
+        if op == "callees":
+            opts.update(scope="src", target="dispatch")
+        opts[option] = text
+        assert separate == call(opts, "empty" if op == "definitions" else "stale")
     assert search("definitions", "--scope", "src", "--language", "python",
                   "--kind", "class", "--kind", "function") == batch
     assert search("outline", "--file", "src/a.py") == call(outline, "complete")
@@ -167,6 +186,24 @@ def check(binary, root, request):
     assert nodes[edge["caller"]]["qualifiedName"] == "reset"
     assert nodes[edge["callee"]]["qualifiedName"] == "Cache::clear"
 
+    write(root, "valid.py", "def dispatch(): pass\n")
+    for content, reason in ((b"x\0y", "NUL"), (b"\xff", "invalid UTF-8")):
+        (root / "binary.py").write_bytes(content)
+        scope = ["valid.py", "binary.py"]
+        raw = dict(paths=scope, language="python", query="(identifier) @name")
+        low = subprocess.check_output([binary, "--workspace-root", root, "call", "structural_search", "--args", "-"],
+                                      input=json.dumps(raw).encode(), timeout=20)
+        assert not json.loads(low)["incomplete"]
+        for operation, status in (("definitions", "complete"), ("metrics", "complete"), ("callers", "empty")):
+            opts = dict(operation=operation, scope=scope, language="python")
+            if operation == "callers":
+                opts.update(file="valid.py", target="dispatch")
+            result = call(opts, status)
+            assert result["scanned"]["files"] == ["valid.py"] and "diagnostics" not in result
+            if operation != "callers":
+                del opts["scope"]
+            assert reason in call(dict(opts, file="binary.py"), "failed")["message"]
+
 
 def check_roots(binary, parent):
     a, b = parent / "A", parent / "B with spaces"
@@ -196,6 +233,17 @@ def check_roots(binary, parent):
         for invalid in (dict(args), dict(args, projectRoot="."), dict(args, projectRoot=str(a / ".." / "B"))):
             reply = request("tools/call", dict(name="symbol_search", arguments=invalid))
             assert reply.get("isError") or reply["structuredContent"]["status"] == "invalid", reply
+            reply = request("tools/call", dict(name="symbol_search", arguments=dict(invalid, dryRun=True)))
+            assert reply["structuredContent"]["status"] == "invalid", reply
+        missing = a / "unopened"
+        dry = dict(args, dryRun=True)
+        reply = request("tools/call", dict(name="symbol_search", arguments=dict(dry, projectRoot=str(missing))))
+        assert reply["structuredContent"]["status"] == "planned"
+        for command in (["call", "symbol_search", "--args", "-"],
+                        ["search", "definitions", "--file", args["file"], "--kind", "function", "--dry-run"]):
+            output = subprocess.check_output([binary, "--workspace-root", missing, *command],
+                                             input=json.dumps(dry).encode(), timeout=20)
+            assert json.loads(output) == reply["structuredContent"]
         for root, expected in ((b, "second"), (a, "first")):
             output = subprocess.check_output([binary, "--workspace-root", root, "search", "definitions",
                                               "--file", "src/same.py", "--kind", "function"], cwd=b / "nested")

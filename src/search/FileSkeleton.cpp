@@ -95,7 +95,6 @@ public:
         QByteArrayView sourceBytes,
         const QJsonObject& options,
         const SearchStop& observer,
-        const FunctionVisitor* visitor = nullptr,
         const DeclarationVisitor* declarations = nullptr) :
             source(sourceBytes),
             stop(observer),
@@ -103,7 +102,6 @@ public:
             python(language == "python"),
             native(language == "cpp" || language == "c"),
             separator(native || language == "rust" ? "::" : "."),
-            visit(visitor),
             emitDeclaration(declarations),
             maxEntries(options.value("maxEntries").toInt()),
             maxSignature(options.value("maxSignatureBytes").toInt())
@@ -120,7 +118,7 @@ public:
         if (!issue.isEmpty()) {
             output.insert("issue", issue);
         }
-        if (!visit && !emitDeclaration) {
+        if (!emitDeclaration) {
             QJsonArray limits;
             if (!issue.isEmpty()) {
                 limits.append("analysis");
@@ -146,7 +144,6 @@ private:
     const bool python;
     const bool native;
     const QString separator;
-    const FunctionVisitor* const visit;
     const DeclarationVisitor* const emitDeclaration;
     const int maxEntries;
     const int maxSignature;
@@ -210,9 +207,10 @@ private:
             TSNode nameNode,
             TSNode range,
             const Text& signature,
-            TSNode body = TSNode {})
+            TSNode body = TSNode {},
+            TSNode function = TSNode {})
     {
-        if (!visit && !emitDeclaration && entries.size() == maxEntries) {
+        if (!emitDeclaration && entries.size() == maxEntries) {
             full = truncated = true;
             return {};
         }
@@ -250,6 +248,8 @@ private:
             spelling = QString::fromUtf8(qualifiedText.bytes);
             if (typeOf(nameNode) == "qualified_identifier") {
                 spelling.replace(" ::", "::").replace(":: ", "::");
+            } else if (typeOf(nameNode) == "nested_identifier") {
+                spelling.replace(" .", ".").replace(". ", ".");
             }
             name = spelling;
             if (!ts_node_eq(local, nameNode)) {
@@ -275,16 +275,21 @@ private:
         if (emitDeclaration) {
             const bool member = parent.member || typeOf(nameNode) == "qualified_identifier";
             if (!ts_node_is_null(local) &&
-                !(*emitDeclaration)(
-                    { kind, name, qualified, local, range, signature.bytes, signature.clipped, member, body }))
+                !(*emitDeclaration)({ kind,
+                                      name,
+                                      qualified,
+                                      local,
+                                      range,
+                                      signature.bytes,
+                                      signature.clipped,
+                                      member,
+                                      body,
+                                      function }))
             {
                 full = true;
                 return {};
             }
             return Scope { qualified, QJsonValue::Null, container || kind == "impl" || kind == "trait" };
-        }
-        if (visit) {
-            return Scope { qualified, QJsonValue::Null, container };
         }
         const QJsonObject entry { { "kind", kind },
                                   { "name", name },
@@ -319,16 +324,16 @@ private:
         }
         Text signature;
         const auto end = ts_node_is_null(body) ? ts_node_end_byte(node) : ts_node_start_byte(body);
-        if (!visit) {
+        if (maxSignature) {
             render(signature, outer, end, maxSignature);
         }
         Scope container = parent;
         if (language == "go" && typeOf(node) == "method_declaration") {
             const auto receiver = field(node, "receiver");
             if (!ts_node_is_null(receiver)) {
-                auto type = field(ts_node_named_child(receiver, 0), "type");
+                auto type = field(firstNamed(receiver, "parameter_declaration"), "type");
                 if (typeOf(type) == "pointer_type") {
-                    type = ts_node_named_child(type, 0);
+                    type = firstNamed(type);
                 }
                 if (!ts_node_is_null(type)) {
                     Text text;
@@ -338,12 +343,8 @@ private:
                 }
             }
         }
-        const auto scope = add(container, kind, name, outer, signature, body);
+        const auto scope = add(container, kind, name, outer, signature, body, kind == "function" ? node : TSNode {});
         if (!scope || ts_node_is_null(body)) {
-            return;
-        }
-        if (visit && kind == "function" && !(*visit)(scope->qualified, outer, node, body, container.member)) {
-            full = true;
             return;
         }
         if ((kind != "enum" || language == "java") && (!native || kind != "function")) {
@@ -364,7 +365,9 @@ private:
         }
         // Shared type and template prefix for e.g. "int a, *b, f();".
         Text prefix;
-        render(prefix, outer, ts_node_start_byte(first), maxSignature);
+        if (maxSignature) {
+            render(prefix, outer, ts_node_start_byte(first), maxSignature);
+        }
         // The type and its members already occupy the start of "struct S { ... } s;".
         bool separateRanges = inlineType;
         children(node, [&](TSNode child, std::string_view key) {
@@ -385,7 +388,7 @@ private:
                     return true;
                 }
                 Text signature = prefix;
-                if (!signature.clipped) {
+                if (maxSignature && !signature.clipped) {
                     render(signature, item, ts_node_end_byte(item), maxSignature);
                 }
                 QString kind = parent.member ? "field" : "variable";
@@ -420,6 +423,8 @@ private:
             kind = "impl";
         } else if (type == "mod_item") {
             kind = "module";
+        } else if (type == "internal_module") {
+            kind = "namespace";
         } else if (type == "trait_item") {
             kind = "trait";
         } else if (type == "enum_declaration" || type == "enum_item") {
@@ -443,15 +448,11 @@ private:
                     return;
                 }
                 Text signature;
-                if (!visit) {
+                if (maxSignature) {
                     render(signature, node, ts_node_start_byte(body), maxSignature);
                 }
-                auto scope = add(parent, "function", field(node, "name"), node, signature, body);
+                auto scope = add(parent, "function", field(node, "name"), node, signature, body, value);
                 if (scope) {
-                    if (visit && !(*visit)(scope->qualified, node, value, body, false)) {
-                        full = true;
-                        return;
-                    }
                     walk(body, *scope, depth + 1);
                 }
             }
@@ -520,14 +521,7 @@ private:
             }
         } else {
             if (type == "declaration" || type == "field_declaration" || type == "type_definition") {
-                if (!visit) {
-                    declaration(node, outer, parent, depth);
-                } else {
-                    const TSNode inner = field(node, "type");
-                    if (!ts_node_is_null(field(inner, "body"))) {
-                        walk(inner, parent, depth + 1);
-                    }
-                }
+                declaration(node, outer, parent, depth);
                 return;
             }
             if (type == "namespace_definition" || type == "class_specifier" || type == "struct_specifier" ||
@@ -566,17 +560,6 @@ QString visitDeclarations(
     const QJsonObject& arguments,
     const SearchStop& stop,
     const DeclarationVisitor& visit)
-{
-    const auto result = Outline(source, arguments, stop, nullptr, &visit).extract(root);
-    return result.value("issue").toString();
-}
-
-QString visitFunctions(
-    TSNode root,
-    QByteArrayView source,
-    const QJsonObject& arguments,
-    const SearchStop& stop,
-    const FunctionVisitor& visit)
 {
     const auto result = Outline(source, arguments, stop, &visit).extract(root);
     return result.value("issue").toString();

@@ -56,6 +56,7 @@ QJsonObject scan(
     const QJsonObject& plan,
     const Workspace& workspace,
     const LanguageDefinition& grammar,
+    const PreparedGlobs& globs,
     const SearchStop& stop,
     Collector& search)
 {
@@ -89,7 +90,7 @@ QJsonObject scan(
         }
         const auto* source = std::get_if<QByteArray>(&read);
         if (!source) {
-            report(path, "Expected UTF-8 source", ScanFailure::File);
+            // Scoped searches skip binary entries. readWorkspaceFile rejects them for explicit files.
             return;
         }
         ++filesRead;
@@ -137,7 +138,7 @@ QJsonObject scan(
                 return !stop.requested() && !search.finished();
             },
             report,
-            { plan.value("maxFiles").toInt(), [&] { return stop.requested(); }, nullptr, true });
+            { plan.value("maxFiles").toInt(), [&] { return stop.requested(); }, &globs, true });
         if (!error.isEmpty()) {
             return failure("failed", error);
         }
@@ -163,10 +164,11 @@ QJsonObject definitions(
     const QJsonObject& plan,
     const Workspace& workspace,
     const LanguageDefinition& grammar,
+    const PreparedGlobs& globs,
     const SearchStop& stop)
 {
     Definitions::Search search(plan, grammar.language, stop);
-    auto data = scan(plan, workspace, grammar, stop, search);
+    auto data = scan(plan, workspace, grammar, globs, stop, search);
     if (data.contains("status")) {
         return data;
     }
@@ -290,11 +292,6 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
     {
         return invalid("Filter or limit does not apply to this operation and scope");
     }
-    PreparedGlobs globs;
-    const auto error = globs.prepare(strings(args.value("include")), strings(args.value("exclude")), {});
-    if (!error.isEmpty()) {
-        return invalid(error);
-    }
     const auto setDefault = [&](const QString& key, int value) {
         if (!args.contains(key)) {
             args.insert(key, value);
@@ -381,6 +378,14 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
     if (!dry) {
         return {};
     }
+    if (args.contains("projectRoot") && !validProjectRoot(args.value("projectRoot").toString())) {
+        return invalid("Expected an unambiguous absolute projectRoot without '..'");
+    }
+    PreparedGlobs globs;
+    const auto error = globs.prepare(strings(plan.value("include")), strings(plan.value("exclude")), {});
+    if (!error.isEmpty()) {
+        return invalid(error);
+    }
     auto reply = result("planned", "execute");
     reply.insert("plan", plan);
     return reply;
@@ -397,9 +402,16 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace& workspace, co
     const bool metrics = strategy == "file_metrics";
     QJsonObject data;
     const auto* grammar = LanguageRegistry::getLanguage(plan.value("language").toString());
+    // Compile live filters once on the worker, before reading even the graph root.
+    PreparedGlobs globs;
+    const auto globError =
+        globs.prepare(strings(plan.value("include")), strings(plan.value("exclude")), [&] { return stop.requested(); });
+    if (!globError.isEmpty()) {
+        return failure("invalid", globError);
+    }
     if (graph) {
         const auto scope = searchScope(plan, *grammar);
-        auto raw = callGraph(plan, workspace, scope, *grammar, stop);
+        auto raw = callGraph(plan, workspace, scope, globs, *grammar, stop);
         if (const auto* error = std::get_if<QString>(&raw)) {
             data = failure("failed", *error);
         } else {
@@ -422,12 +434,12 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace& workspace, co
         }
     } else if (metrics) {
         FileMetrics search(plan, stop);
-        data = scan(plan, workspace, *grammar, stop, search);
+        data = scan(plan, workspace, *grammar, globs, stop, search);
         if (!data.contains("status")) {
             search.finish(data);
         }
     } else {
-        data = definitions(plan, workspace, *grammar, stop);
+        data = definitions(plan, workspace, *grammar, globs, stop);
     }
     if (data.contains("status")) {
         data.insert("plan", plan);

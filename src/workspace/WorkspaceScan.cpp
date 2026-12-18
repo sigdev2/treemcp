@@ -405,10 +405,15 @@ QString PreparedGlobs::prepare(
     const std::function<bool()>& stop)
 {
     const auto prepare = [&](const QStringList& patterns, QList<WorkspaceGlob>& output) {
+        QSet<QString> seen;
         for (const auto& pattern : patterns) {
             if (stop && stop()) {
                 return true;
             }
+            if (seen.contains(pattern)) {
+                continue;
+            }
+            seen.insert(pattern);
             auto glob = WorkspaceGlob::compile(pattern);
             if (!glob) {
                 return false;
@@ -457,7 +462,10 @@ SourceRead readWorkspaceFile(const Workspace& workspace, const QString& path, co
         scope,
         [&](const QString&, SelectedFile file) {
             auto read = std::move(file).read(stop);
-            if (!std::holds_alternative<BinaryFile>(read)) {
+            if (const auto* binary = std::get_if<BinaryFile>(&read)) {
+                result = *binary == BinaryFile::ContainsNul ? QStringLiteral("Workspace file contains NUL")
+                                                            : QStringLiteral("Workspace file contains invalid UTF-8");
+            } else {
                 result = std::move(read);
             }
             return false;

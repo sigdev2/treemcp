@@ -226,41 +226,46 @@ QJsonObject selectRoot(const Graph::Index& index, TSNode root, const QByteArray&
         rootId = matches.first();
         return {};
     }
-    auto options = args;
-    options.insert("maxEntries", 1024);
-    options.insert("maxSignatureBytes", 2048);
-    const auto outline = fileSkeleton(root, source, options, index.stop);
-    QHash<qint64, qsizetype> offsets;
+    // Candidate selection must not depend on the display budget of an outline.
+    QHash<uint32_t, qsizetype> offsets;
     for (auto id : std::as_const(matches)) {
         offsets.insert(index.functions.at(id).range.start_byte, id);
     }
     int selected = 0;
-    for (const auto item : outline.value("entries").toArray()) {
-        const auto entry = item.toObject();
-        const auto offset = entry.value("range").toObject().value("startByte").toInteger();
-        if (entry.value("kind") != "function" || !offsets.contains(offset)) {
-            continue;
+    bool signatureClipped = false;
+    auto options = args;
+    options.insert("maxSignatureBytes", 2048);
+    const auto issue = visitDeclarations(root, source, options, index.stop, [&](const Declaration& decl) {
+        const auto offset = ts_node_start_byte(decl.range);
+        if (decl.kind != "function" || !offsets.contains(offset)) {
+            return true;
         }
-        const auto id = offsets.take(offset);
-        if (entry.value("qualifiedName") != index.functions.at(id).name || entry.value("signatureTruncated").toBool()) {
-            return problem("partial", "Cannot verify a complete signature");
+        const auto id = offsets.value(offset);
+        if (decl.qualified != index.functions.at(id).name || decl.clipped) {
+            signatureClipped = decl.clipped;
+            clipped |= signatureClipped;
+            return false;
         }
-        const auto text = entry.value("signature").toString();
+        offsets.remove(offset);
+        const auto text = QString::fromUtf8(decl.signature);
         if (signature.isEmpty() || text == signature || text.endsWith(" " + signature)) {
             ++selected;
             rootId = id;
         }
         if (candidates.size() < 8) {
-            candidates.append(QJsonObject { { "qualifiedName", entry.value("qualifiedName") },
+            candidates.append(QJsonObject { { "qualifiedName", decl.qualified },
                                             { "signature", text },
-                                            { "startRow", entry.value("range").toObject().value("startRow") },
-                                            { "startByte", offset } });
+                                            { "startRow", qint64 { ts_node_start_point(decl.range).row } },
+                                            { "startByte", qint64 { offset } } });
         } else {
             clipped = true;
         }
-    }
-    if (!offsets.isEmpty() || outline.value("incomplete").toBool()) {
-        return problem("partial", "Cannot verify all candidate signatures");
+        return !offsets.isEmpty();
+    });
+    if (!offsets.isEmpty() || !issue.isEmpty()) {
+        auto reply = problem("partial", "Cannot verify all candidate signatures");
+        reply.insert("limitsReached", QJsonArray { signatureClipped ? "maxSignatureBytes" : "analysis" });
+        return reply;
     }
     if (selected == 0) {
         return problem("stale", "No matching signature");
@@ -277,6 +282,7 @@ SingleFile::Result callGraph(
     const QJsonObject& arguments,
     const Workspace& workspace,
     const FileScope& scope,
+    const PreparedGlobs& globs,
     const LanguageDefinition& grammar,
     const SearchStop& stop)
 {
@@ -310,7 +316,7 @@ SingleFile::Result callGraph(
         }
         const auto* bytes = std::get_if<QByteArray>(&read);
         if (!bytes) {
-            return QStringLiteral("Expected UTF-8 source");
+            return {};
         }
         ++filesRead;
         const auto [tree, parseError] = parseTree(*bytes, grammar.language, stop);
@@ -387,7 +393,7 @@ SingleFile::Result callGraph(
                 return !stopped();
             },
             report,
-            { 10000, stopped, nullptr, true });
+            { 10000, stopped, &globs, true });
         if (!scanError.isEmpty()) {
             return scanError;
         }

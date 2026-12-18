@@ -51,5 +51,21 @@ void children(TSNode node, const Visitor& visit)
     }
 }
 
+// Comments can occupy any named child position, including the first.
+inline TSNode firstNamed(TSNode node, std::string_view type = {})
+{
+    TSNode result {};
+    children(node, [&](TSNode child, std::string_view) {
+        if (ts_node_is_named(child) && !ts_node_is_extra(child) && !isComment(typeOf(child)) &&
+            (type.empty() || typeOf(child) == type))
+        {
+            result = child;
+            return false;
+        }
+        return true;
+    });
+    return result;
+}
+
 } // namespace treemcp::Syntax
 #endif // TREEMCP_SYNTAX_HPP

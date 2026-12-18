@@ -9,19 +9,8 @@
 namespace treemcp {
 struct SearchStop;
 
-// Node handles are borrowed for this parse only. Returning false stops extraction.
-using FunctionVisitor =
-    std::function<bool(const QString& qualified, TSNode range, TSNode function, TSNode body, bool member)>;
-// Returns the first extraction issue, or an empty string on success.
-QString visitFunctions(
-    TSNode root,
-    QByteArrayView source,
-    const QJsonObject& arguments,
-    const SearchStop& stop,
-    const FunctionVisitor& visit);
-
-// Stream declarations before outline display limits. All views and nodes
-// expire on return from the callback.
+// Stream declarations before outline display limits. Text views expire on
+// callback return. Nodes borrow the input tree. Returning false stops extraction.
 struct Declaration {
     QString kind;
     QString name;
@@ -32,6 +21,7 @@ struct Declaration {
     bool clipped;
     bool member;
     TSNode body;
+    TSNode function; // Inner callable, without decorators or a variable binding.
 };
 using DeclarationVisitor = std::function<bool(const Declaration&)>;
 // Returns the first extraction issue, or an empty string on success.

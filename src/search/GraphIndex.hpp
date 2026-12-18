@@ -14,10 +14,14 @@ struct Target {
     QString domain;
     QString name;
     bool inferExtension = false;
+    bool conditional = false;
 };
 
 struct Bindings {
     qsizetype parent = -1;
+    qsizetype namePrefix = 0;
+    bool namespaceScope = false;
+    bool exported = false;
     QSet<QString> shadowed;
     QHash<QString, Target> imports;
 };
@@ -64,6 +68,7 @@ struct Index {
     QList<File> files;
     QList<Function> functions;
     QList<Site> sites;
+    QSet<QString> fields;
     static constexpr qsizetype BUDGET = 8 * 1024 * 1024;
     qsizetype remaining = BUDGET;
     bool full = false;
