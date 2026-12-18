@@ -59,7 +59,8 @@ struct Index {
     QList<File> files;
     QList<Function> functions;
     QList<Site> sites;
-    qsizetype remaining = 8 * 1024 * 1024;
+    static constexpr qsizetype BUDGET = 8 * 1024 * 1024;
+    qsizetype remaining = BUDGET;
     bool full = false;
     bool incomplete = false;
 };

@@ -77,7 +77,7 @@ def check_capacity(executable, root, weighted):
         if weighted:
             pending.append(send("tools/call", params([query(str(i)) for i in range(16)], paths=["big.py"])))
             # A padded workspace check costs four units but reserves only a small reply.
-            # Capacity is 132 units. The running call and batch leave room for 27 checks.
+            # Capacity is 132 units. The single (2) and batch (6+16) leave room for 27 checks.
             check = dict(project_params(root), _meta={"padding": "x" * (3 * 65536)})
             for _ in range(27):
                 pending.append(send("tools/call", check))

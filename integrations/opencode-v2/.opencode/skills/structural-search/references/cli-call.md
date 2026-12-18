@@ -2,7 +2,8 @@
 
 Run TreeMCP directly in the selected project, including when a server
 is connected to another project. Keep the configured directory exclusions,
-worker and batch limits before the command. Use one shell invocation per
+worker, batch and source size limits before the command. Preserve an
+operator-supplied `--max-file-size` without raising it on errors. Use one shell invocation per
 search. Never pass projectRoot or workspaceId in CLI JSON.
 
 For JSON use `call symbol_search --args -` and the same fields as in the

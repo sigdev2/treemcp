@@ -185,6 +185,32 @@ clean shutdowns and a final `end` event with `passed: true` after at least
 18,000 seconds.
 [Verified five-hour run](release-evidence.md#five-hour-search-soak)
 
+## Runtime limits and isolation
+
+`workspace.source-limits` checks the default, a non-MiB value, 16 MiB and
+32 MiB just below, at and above the boundary. It compares MCP and CLI,
+exercises selected subprojects, passes an outline offset beyond 8 MiB to
+both graph interfaces, checks discovery, rejects malformed startup values and
+tool overrides, checks unchanged input limits and verifies recovery from
+dense parses and cancellation. `workspace.changed-read` covers the retry,
+`search.graph` exercises both count and byte exhaustion, and
+`scheduler.stdio-gates` checks the exact cost boundary, cancellation and
+readmission. Run [the workload matrix](search-performance.md#stage-86-workloads)
+on both platforms. Keep the ordinary release gates in place.
+
+On a disposable Linux host with a trusted extracted package, a C compiler
+and the [container prerequisites](security.md#linux-reference-container),
+run `sudo python3 -B tests/check_isolated.py /path/to/package` from a
+trusted checkout. The Linux package smoke job runs the same check.
+Require a real outline, two concurrent dense parse diagnostics and ping,
+the configured live cgroup values, no OOM kill, clean EOF and cgroup
+removal. A second fresh bundle runs a probe under the same policy.
+It checks UID/GID, PID, capability bounding set, no new privileges,
+descriptors, procfs, visibility of an outside file and actual write,
+socket and fork denials. On Windows `workspace.read-only` applies
+temporary deny ACLs, tests write attempts and exercises all MCP tools.
+[Evidence and scope](release-evidence.md#stage-86-runtime-limits)
+
 ## Post-MVP acceptance
 
 Apply these gates to each stage before release. Planned capabilities are not

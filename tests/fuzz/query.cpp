@@ -30,7 +30,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     }
     // Match the valid UTF-8 source contract of the inline tool.
     const QByteArray source = split < 0 ? QByteArray("x = x") : QString::fromUtf8(input.sliced(split + 1)).toUtf8();
-    const auto tree = treemcp::parseTree(source, language, stop);
+    const auto [tree, parseError] = treemcp::parseTree(source, language, stop);
     if (tree) {
         int visited = 0;
         bool incomplete = false;

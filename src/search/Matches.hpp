@@ -10,7 +10,13 @@
 
 namespace treemcp {
 
-Tree parseTree(const QByteArray& source, const TSLanguage* language, const SearchStop& stop);
+// Install before starting any workers or using Tree-sitter.
+void installParseBudget();
+struct ParsedTree {
+    Tree tree;
+    QString error;
+};
+ParsedTree parseTree(const QByteArray& source, const TSLanguage* language, const SearchStop& stop);
 
 struct MatchCapture {
     QByteArrayView name;

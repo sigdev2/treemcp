@@ -28,8 +28,12 @@ flowchart LR
 
 **Admission and fairness.** With W workers, the session admits at most
 `W + max(32, 4 × W)` searches and four times that number in cost units.
-Charge one unit per request, one per full 64 KiB of input, three for a path
-scope and one per batch item. Count completed replies awaiting publication.
+Charge the normalized operation before queueing. A workspace check or
+validation costs 1 unit, an inline or single file costs 2, a scope costs 4,
+a batch costs 6 and a call graph costs 12. Add one per query or normalized
+definition kind, one per full 64 KiB of incoming frame and, for workspace
+source calls, one per additional started 8 MiB of the configured file cap.
+A graph replaces the scope charge. Count completed replies awaiting publication.
 A queued single releases admission on cancellation. Running work holds it
 until cleanup.
 
@@ -117,10 +121,11 @@ to the collector. A second walk of that tree records scopes, bindings and
 call expressions. Release the source and tree before reading the next file.
 Only bounded strings, ranges and indices survive into resolution. Cap the
 index at 16,384 definitions, 65,536 sites and an 8 MiB accounting budget
-charging 128 bytes per definition, binding or site plus its UTF-16 text.
-This budget excludes container overhead, paths and the current parse. The
-[calibration work](roadmap.md#86-qualify-post-mvp-runtime-limits) covers
-aggregate memory reservations.
+charging 192 bytes per file, definition, binding or site plus its UTF-16
+text. Charge file paths twice to allow for a module name. Refuse the next
+record before appending it and mark the result partial with limit `index`.
+Actual container overhead, resolution tables and the current parse can add
+to this estimate. [Measurements](release-evidence.md#stage-86-runtime-limits)
 
 Group candidates by lexical owner, file, module or package. Resolve once,
 then scan sites in stable order for each breadth-first level. A node index
@@ -204,7 +209,18 @@ actual arguments and declared bounds, not just its tool name.
 | Scoped scan | Scoped `structural_search`, `symbol_search`, `file_metrics` |
 | Heavy aggregation | `batch_search`, call traces |
 
-Choose numeric weights, batch costs and memory reservations from the
+Each file job occupies one of W worker slots, including an inline loan to
+a coordinator. Keep one source and one current grammar tree per slot.
+A growth probe goes into a fixed 64 KiB read buffer. Reject a changed
+length before growing the source array. Tree-sitter allocator hooks count
+cumulative requests during each parse, including the full new size on
+reallocation. At 192 MiB, stop at the next parser checkpoint and discard
+even a tree returned before the next checkpoint. Reset the per-thread
+counter on every exit. This cooperative allowance excludes Qt objects,
+allocator overhead and allocations outside the parser hooks. Use OS
+limits for a hard process ceiling.
+
+The weights above and memory limits follow the
 [calibration procedure](search-performance.md#calibrate-admission-and-memory-budgets).
 Keep values fixed in the implementation for a given release; do not add
 adaptive scheduling, per-user weight settings or persistent profiling.

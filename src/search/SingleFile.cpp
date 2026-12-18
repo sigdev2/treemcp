@@ -116,9 +116,9 @@ QString searchSource(
     SearchResults& results,
     const SearchStop& stop)
 {
-    const Tree tree = parseTree(source, language, stop);
+    const auto [tree, parseError] = parseTree(source, language, stop);
     if (!tree) {
-        return QStringLiteral("Cannot parse source");
+        return parseError;
     }
     const TSNode root = ts_tree_root_node(tree.get());
     results.syntaxErrors |= ts_node_has_error(root);
@@ -374,9 +374,9 @@ Result
         source = arguments.value("source").toString().toUtf8();
     }
     if (name == "syntax_tree") {
-        const Tree tree = parseTree(source, grammar->language, stop);
+        const auto [tree, parseError] = parseTree(source, grammar->language, stop);
         if (!tree) {
-            return QStringLiteral("Cannot parse source");
+            return parseError;
         }
         const TSNode root = ts_tree_root_node(tree.get());
         return dumpTree(root, arguments.value("maxDepth").toInt(), arguments.value("maxNodes").toInt(), stop);

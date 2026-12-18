@@ -181,14 +181,18 @@ connected split one inventory into two commands.
 
 ### 8.6 Qualify post-MVP runtime limits
 
-- [ ] Calibrate admission weights, batch costs and intermediate memory budgets
+- [x] Calibrate admission weights, batch costs and intermediate memory budgets
   for the existing scheduler and the new navigation tools. Follow the
   [performance procedure](search-performance.md#calibrate-admission-and-memory-budgets).
-- [ ] Implement and qualify the startup-only source-file size option under the
+- [x] Implement and qualify the startup-only source-file size option under the
   [size policy](security.md#source-file-size-policy).
-- [ ] Document and test the Linux isolated reference profile, Windows
+- [x] Document and test the Linux isolated reference profile, Windows
   least-privilege guidance and the applicable
   [release acceptance checks](testing.md#post-mvp-acceptance).
+
+[Local evidence](release-evidence.md#stage-86-runtime-limits) covers
+the 8 MiB default, the 32 MiB opt-in, scheduling under load and the
+[evaluated deployment profiles](security.md#runtime-isolation-policy).
 
 ## 9. Simplified structural search
 

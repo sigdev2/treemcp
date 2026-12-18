@@ -399,13 +399,20 @@ Index::Index(const QJsonObject& options, const SearchStop& observer) :
 bool Index::charge(qsizetype characters)
 {
     // Reserve space for each record even for empty or repeated spellings.
-    remaining -= 128 + characters * 2;
-    full |= remaining < 0;
-    return !full;
+    const auto bytes = 192 + characters * 2;
+    if (bytes > remaining) {
+        full = true;
+        return false;
+    }
+    remaining -= bytes;
+    return true;
 }
 
 void Index::collect(const QString& path, const QByteArray& source, TSNode root)
 {
+    if (!charge(2 * path.size())) {
+        return;
+    }
     files.append({ path, native || language == "java" ? QString() : module(path) });
     Collector(*this, source).run(root);
 }

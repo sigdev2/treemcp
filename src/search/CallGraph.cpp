@@ -4,6 +4,7 @@
 #include "GraphIndex.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
+#include "SearchProfile.hpp"
 #include "Workspace.hpp"
 
 #include <QJsonArray>
@@ -316,10 +317,10 @@ SingleFile::Result callGraph(
             return QStringLiteral("Expected UTF-8 source");
         }
         ++filesRead;
-        const auto tree = parseTree(*bytes, grammar.language, stop);
+        const auto [tree, parseError] = parseTree(*bytes, grammar.language, stop);
         ++treeBuilds;
         if (!tree) {
-            return QStringLiteral("Cannot parse source");
+            return parseError;
         }
         const auto root = ts_tree_root_node(tree.get());
         if (ts_node_has_error(root)) {
@@ -376,6 +377,9 @@ SingleFile::Result callGraph(
             return scanError;
         }
     }
+#ifdef TREEMCP_SEARCH_PROFILE
+    SearchProfile::bufferBytes("graphIndexBytes", Graph::Index::BUDGET - index.remaining);
+#endif
     index.resolve();
     GraphResult graph(index);
     auto output = graph.expand(rootId);

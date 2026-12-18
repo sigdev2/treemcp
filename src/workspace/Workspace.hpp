@@ -16,6 +16,9 @@ enum class WorkspaceMode {
     MultiProject
 };
 
+inline constexpr qsizetype MAX_FILE_BYTES = 8 * 1024 * 1024;
+inline constexpr qsizetype FILE_SIZE_CEILING = 32 * 1024 * 1024;
+
 struct Workspace {
     Workspace(const QString& directory, QSet<QString> exclusions);
     Workspace(WorkspaceNode directory, QSet<QString> exclusions) :
@@ -25,6 +28,7 @@ struct Workspace {
     }
     std::shared_ptr<const WorkspaceNode> root;
     QSet<QString> ignoredDirectories;
+    qsizetype maxFileBytes = MAX_FILE_BYTES;
     QString startupPath;
     QString startupMatchPath;
     std::optional<DirectoryIdentity> startupIdentity;
@@ -79,6 +83,7 @@ struct SelectedFile {
     std::shared_ptr<const WorkspaceNode> parent;
     QString name;
     WorkspaceNode node;
+    qsizetype maxFileBytes = MAX_FILE_BYTES;
     SourceRead read(const std::function<bool()>& stop) &&;
 };
 
@@ -95,8 +100,6 @@ QString scanWorkspace(
     const FileVisitor& visit,
     const ScanDiagnostic& report,
     const ScanOptions& options = {});
-
-inline constexpr qsizetype MAX_FILE_BYTES = 8 * 1024 * 1024;
 
 } // namespace treemcp
 #endif // TREEMCP_WORKSPACE_HPP

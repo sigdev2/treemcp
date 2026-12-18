@@ -392,7 +392,7 @@ private:
         }
         ++files;
         SearchProfile::count(SearchProfile::Phase::Selected);
-        stopped = !visit(path, { parent, name, std::move(node) });
+        stopped = !visit(path, { parent, name, std::move(node), workspace.maxFileBytes });
         return true;
     }
 };
@@ -445,7 +445,7 @@ SourceRead SelectedFile::read(const std::function<bool()>& stop) &&
 {
     const SearchProfile::Timer read(SearchProfile::Phase::Read);
     const WorkspaceNode opened = std::move(node);
-    return readText(*parent, name, opened, MAX_FILE_BYTES, stop);
+    return readText(*parent, name, opened, maxFileBytes, stop);
 }
 
 SourceRead readWorkspaceFile(const Workspace& workspace, const QString& path, const std::function<bool()>& stop)

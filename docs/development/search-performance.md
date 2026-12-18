@@ -178,7 +178,7 @@ binaries to qualify production latency and memory.
   graph workloads as they become available. Include mixed short/long requests,
   competing coordinators, saturated queues, cancellation and a slow reader.
 - Vary scope size, file size, syntax-tree density, match density, query count,
-  retained result size and graph fan-out. For the proposed large-file opt-in,
+  retained result size and graph fan-out. For the large-file opt-in,
   compare 8, 16 and 32 MiB cases, including inputs near and above the active cap.
 - Record request/queue latency, short-request p95, throughput, read/parse counts,
   peak and steady-state RSS or working set, retained bytes where measurable,
@@ -201,3 +201,53 @@ For each new tool also benchmark its own representative workloads and compare
 model-visible schema, skill and response tokens in the OpenCode scenarios.
 Use the same model profile across runs and record the exact model/runtime
 revision. Do not substitute token savings for correctness or resource bounds.
+
+### Stage 8.6 workloads
+
+Use [qualify-runtime.py](../../scripts/qualify-runtime.py) with the matching
+Release binaries. For the profile use a separate candidate built with
+`TREEMCP_SEARCH_PROFILE=ON`. Use fresh output paths. On Windows replace
+`python3` with `python` and supply the Qt and compiler runtime DLLs.
+
+```sh
+python3 -B scripts/qualify-runtime.py "$candidate" trial.json --reference "$reference" --repeats 3
+python3 -B scripts/qualify-runtime.py "$candidate" sizes.json --sizes --repeats 1
+python3 -B scripts/qualify-runtime.py "$candidate" hold.json --reference "$reference" --holdout
+python3 -B scripts/qualify-runtime.py "$candidate" large.json --sizes --holdout --repeats 2
+python3 -B scripts/qualify-runtime.py "$profile" phases.json --profile --repeats 1
+python3 -B scripts/qualify-runtime.py "$profile" cleanup.json --profile --sizes --workers 1 8 --repeats 1
+```
+
+Use 1, 2, 4 and 8 workers with a fresh process per configuration and
+one discarded warm-up cycle. The comparison changes from 32 to 48 files
+on holdout. It includes one, 16 and 64 queries, single and scoped searches,
+a narrow trace, graph fan-out, outlines, a paused reader, competing
+coordinators and 18 simultaneous singles against 14 MiB of tool output.
+Measure short-call latency four times per cycle. In the size series
+require correct outlines at each cap and controlled diagnostic failures
+on dense files. The profiled size series waits 150 ms before cancellation
+to include in-flight parsing. Use the independent boundary and retry
+tests in [runtime acceptance](testing.md#runtime-limits-and-isolation).
+
+Freeze the [costs](architecture.md#a-request-through-the-server), parser
+allowance and index charges before holdout. In the 32-file trial a 64-query
+batch took about 17 times the single-query batch time at one worker.
+Charge each additional query to bound fan-out, while leaving room for
+singles even at the 64-query maximum. A graph holds a separate index
+across files, so charge three scoped scans and allow one graph at a time.
+The 192-byte record allowance includes a margin over the earlier 128-byte
+estimate, and the 8 MiB index cap accommodates about four of the measured
+32-file graph charges. A 192 MiB parser allowance accommodates the ordinary
+fixtures with substantial headroom while stopping the dense control early.
+See [measured peaks and limitations](release-evidence.md#stage-86-runtime-limits).
+
+The stage gates require identical retained data for equivalent scopes,
+median latency no greater than 1.4 times the reference plus 4 ms,
+short and recovery p95 below 200 ms, each measured interval below 15 s
+and peak process memory below 2560 MiB. Compare final recovery with the
+first measured recovery. Allow at most four more handles or descriptors
+and 128 MiB more resident memory. Review profiles separately for parse
+counts, queue time, index charges, retained batch text and cancellation
+through release. Recovery latency measures the next successful query,
+which may finish before the last cancelled worker. The pre-tag gates
+above still apply.

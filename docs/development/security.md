@@ -128,44 +128,80 @@ not a substitute for an operating-system security boundary.
 | Standard (default) | Run under a least-privilege account with only the required source and runtime access. No additional sandbox is required for supported normal operation. |
 | Isolated (opt-in) | The operator supplies a container or OS policy with read-only source exposure, minimal filesystem access, network denial and process/memory limits. Deny child process creation where the platform profile supports it. |
 
-Provide and test a Linux container reference profile for release packages.
-Run without elevated privileges, drop unnecessary capabilities, prevent
-privilege escalation, restrict writable paths and preserve stdin, stdout,
-stderr and the required `/proc/self/fd` access. Do not mount host secrets, the
-Docker socket or unrelated project trees. Size the external resource ceilings
-for the selected worker count and input limits. Do not claim that the reference
-container configuration alone enforces every possible OS restriction.
+### Linux reference container
 
-For Windows, document least-privilege execution and restrictive ACLs first.
-A stronger Windows isolation profile may be called supported only after
-platform-specific tests demonstrate its guarantees. Keep deployment helpers
-separate from the runtime executable; no sandbox libraries or platform-specific
-sandbox engine are required in TreeMCP itself. Publish the exact restrictions
-and limitations of any supported profile and link its release evidence.
+The package includes [a single-use OCI bundle generator](../../config/linux-isolated.py).
+The tested host is Ubuntu 22.04 x86-64 with cgroup v2, seccomp, procfs
+`subset=pid`, Python 3.10 and runc. The operator prepares a fresh bundle
+in a private, trusted directory on a native Linux filesystem. Use a verified
+package and a dedicated source tree readable by UID/GID 65534. Keep the
+bundle and its parent directories outside the project and protected against
+replacement. The privileged operator runs the runtime. Never grant an MCP
+client unrestricted sudo or runc access.
 
-These are release and deployment requirements, not evidence that the isolated
-profile has already been delivered or verified.
+```sh
+package=/opt/treemcp
+project=/srv/selected-source
+bundle=/var/lib/treemcp/job-1
+umask 022
+python3 "$package/share/doc/treemcp/config/linux-isolated.py" "$package" "$project" "$bundle"
+runc run --bundle "$bundle" treemcp-job-1
+```
+
+Connect the last command's stdin and stdout to the client. Use
+`projectRoot: "/work"` inside this container. The generator copies the
+package executable and libraries, plus the host glibc libraries and loader.
+Regenerate after updates. Use a new bundle for each launch.
+
+- The container has a read-only root and one read-only source bind at
+  `/work` with `nosuid,nodev,noexec`. The private PID namespace has a
+  read-only procfs with process entries including `/proc/self/fd`.
+  Keep secrets and unrelated files out of the project. A bind mount
+  exposes ignored files too. The host can still modify its own files.
+- TreeMCP runs as 65534 with empty capabilities and no new privileges.
+  A private network namespace and seccomp deny socket creation. Seccomp
+  also denies fork, vfork and non-thread clone, and returns ENOSYS for
+  clone3 so glibc can create worker threads with clone. Supply only stdio
+  pipes, never inherited sockets or extra descriptors.
+- Two workers use the default 8 MiB source limit. The cgroup allows
+  1 GiB memory, zero swap, 24 tasks including threads and two CPUs of
+  quota. The process has 512 descriptors and core dumps disabled.
+  Exceeding an OS memory limit can terminate the server.
+- The host kernel and runtime remain trusted. The syscall filter denies
+  selected operations and allows others by default. It neither prevents
+  replacing the process image nor isolates a compromised host.
+  Review [OCI Linux configuration](https://github.com/opencontainers/runtime-spec/blob/main/config-linux.md)
+  and [clone flags](https://man7.org/linux/man-pages/man2/clone.2.html)
+  before changing the profile.
+
+### Windows least privilege
+
+Use a dedicated standard account without administrative privileges or
+unnecessary group memberships. Grant read and execute access to the
+trusted package and its DLLs, list and traverse access to required
+directories and read access to selected sources. Remove effective write,
+modify and delete grants on these trees, including inherited group grants.
+Keep the working directory outside writable source or download directories.
+Inspect ACLs with [icacls](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/icacls)
+and check effective access as the intended account. On disposable files
+verify that opening source for append and creating a sibling both fail,
+then verify a successful search. Avoid applying blanket denies to a live
+checkout. Keep secrets outside the account's readable scope.
+
+The Windows test exercises actual ACL denials for source and working
+directory writes. It establishes no network, child-process or process-memory
+confinement. Windows has no qualified isolated profile.
+[Local verification](release-evidence.md#stage-86-runtime-limits)
 
 ## Source-file size policy
 
-The existing 8 MiB source-file limit remains the default and the active limit
-until the opt-in is implemented and validated. The approved design is a
-startup-only `--max-file-size BYTES` option shared by MCP and one-shot CLI.
-The proposed upper bound is 32 MiB (33554432 bytes), subject to resource
-qualification; 8 MiB is 8388608 bytes. Do not ship a higher limit unless tests
-show that concurrent reads and parsing remain bounded. If qualification fails,
-retain the 8 MiB hard limit until the issue is resolved.
+`--max-file-size BYTES` accepts one decimal value in 8388608 through
+33554432, inclusive. The default remains 8388608. MCP and CLI use the
+same startup policy for project roots, selected subprojects, queued reads
+and changed-read retries. Tool arguments cannot override the cap.
+[Source limits](../user/tools.md#workspace-source-size)
 
-Reject invalid, overflowing and out-of-range startup values. An operator may
-raise the ceiling at startup; a tool call must not raise it, disable it or
-trigger an automatic increase. Apply the effective source-file limit uniformly
-to existing and future workspace-source tools, on every read and changed-read
-retry. Do not change the separate inline-source, ignore-file, query, transport
-or response limits. Preserve workspace checks and deadline/cancellation behavior.
-
-Reserve memory conservatively for source buffers and parse/analysis data. Test
-adversarial high-node-density inputs, concurrent work and cancellation, not
-only typical large source files. Tree size is not bounded by source bytes alone.
-Document the accepted option range in the user guide only when it ships.
-See [resource accounting](architecture.md#admission-and-resource-accounting)
-and [release acceptance](testing.md#post-mvp-acceptance).
+The separate [parser and admission budgets](architecture.md#admission-and-resource-accounting)
+still apply. Keep the 512 KiB inline limit, 64 KiB ignore and query limits,
+transport bounds and reply budgets independent. Requalify any increase
+with concurrent dense trees, cancellation and overload recovery.

@@ -72,7 +72,7 @@ bool captureLimit(const TSLanguage* language, const SearchStop& stop)
         source.append("1\n");
     }
     for (uint32_t count : { 21845U, 21846U }) {
-        const auto tree = parseTree(source, language, stop);
+        const auto [tree, parseError] = parseTree(source, language, stop);
         if (!tree) {
             return false;
         }

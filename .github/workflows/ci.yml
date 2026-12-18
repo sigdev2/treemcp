@@ -279,6 +279,10 @@ jobs:
           cmake -E tar xf "${archive[0]}"
           docker pull "$RUNTIME_IMAGE"
           python ../scripts/check-package.py treemcp-*/ --image "$RUNTIME_IMAGE"
+      - name: Check packaged Linux isolation and resource limits
+        if: runner.os == 'Linux'
+        timeout-minutes: 3
+        run: sudo python3 -B tests/check_isolated.py unpacked/treemcp-*/
 
   sign:
     if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')

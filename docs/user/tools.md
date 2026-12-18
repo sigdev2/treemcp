@@ -445,7 +445,7 @@ file/grammar parses and `queryExecutions` counts item/file searches.
 
 | Resource                | Limit                                                                                                                                                                                                                                                                              |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Workspace input         | 8 MiB per file, 64 path components, 4,096 UTF-8 bytes per selector. Up to 64 selectors and 64 patterns per filter list, 512 UTF-8 bytes per pattern.                                                                                                                               |
+| Workspace input         | 8 MiB per file by default, 64 path components, 4,096 UTF-8 bytes per selector. Up to 64 selectors and 64 patterns per filter list, 512 UTF-8 bytes per pattern.                                                                                                                               |
 | Workspace scan          | 10,000 candidate files, 100,000 directory entries across the main traversal, up to 16 diagnostics. On POSIX a fallback listing to verify ignore filenames or reopen a changed file has its own 100,000-entry limit. The two ignore filenames share a single listing per directory. |
 | Ignore rules            | 64 KiB per file, 512 UTF-8 bytes per pattern, 256 active rules including ancestors                                                                                                                                                                                                 |
 | Inline source and query | 512 KiB source, 65,536 UTF-8 bytes per query, at least one pattern. Up to 128 nested pattern levels, including field prefixes, groups and alternations. Sibling patterns reuse the same level.                                                                                     |
@@ -453,6 +453,31 @@ file/grammar parses and `queryExecutions` counts item/file searches.
 | Single search           | `maxMatches` defaults to 100 (1–1,000). Up to 64 captures per match and 1,024 UTF-8 bytes of text per capture.                                                                                                                                                                     |
 | Complex queries         | Three capture bindings per query step, 256 in-progress matches. A query with a repeated capture accepts trees of up to 21,845 nodes.                                                                                                                                               |
 | Single response         | 240 KiB for node, skeleton or match entries, 1 MiB for the wire reply. Incoming MCP records can contain 1 MiB before the newline. |
+
+### Workspace source size
+
+The operator can set `--max-file-size BYTES` once at process startup. Both
+stdio MCP and standalone CLI accept decimal bytes from 8388608 (default)
+through 33554432. For example, to allow 16 MiB files on each interface, use
+
+```sh
+treemcp --workspace-root /project --max-file-size 16777216
+treemcp --workspace-root /project --max-file-size 16777216 search outline --file src/api.py
+```
+
+The limit covers every workspace source read, including a retry after a
+change. Tool arguments cannot change it. The `startByte` maximum in
+`symbol_search` discovery tracks the configured cap so you can select a
+declaration beyond the default 8 MiB. Inline input, ignore files,
+queries, protocol frames and replies keep their own limits.
+
+A dense tree can exhaust the separate parser allocation budget even in a
+small file. Increasing the byte limit will not fix this. A failed parse
+returns a diagnostic, and a scan can return partial results. Avoid claims
+of absence for skipped files. Reduce `--workers` to reduce concurrent memory
+use. See [runtime limits and isolation](../development/security.md#runtime-isolation-policy).
+
+### Scheduling
 
 All tools except `languages` accept `deadlineMs` (1–300,000 ms, default
 30,000). Over stdio, timing starts when the server reads the chunk containing

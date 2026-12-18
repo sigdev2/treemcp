@@ -48,7 +48,7 @@ Session::Session(
     std::function<qsizetype()> availableOutput) :
         workspace(searchWorkspace),
         workspaceMode(mode),
-        catalog(maxBatchQueries, mode),
+        catalog(maxBatchQueries, mode, searchWorkspace.maxFileBytes),
         maxRequests(std::max(32, 4 * workers) + workers),
         publish(std::move(writer)),
         outputCapacity(std::move(availableOutput)),
@@ -385,16 +385,20 @@ std::optional<QJsonObject> Session::schedule(
     if (!batch && Clock::now() >= deadline) {
         return name == "symbol_search" ? Tools::planDeadline(id) : Tools::deadlineReply(id);
     }
-    // Charge retained input, recursive scope and batch fan-out before capturing the request.
+    // Charge normalized work before retaining arguments. Workers, not queue entries, own parse buffers.
     const bool scoped = args.contains("paths") || args.contains("scope");
-    const int cost = 1 + static_cast<int>(frameBytes / 65536) + (scoped ? 3 : 0) +
-        static_cast<int>(args.value("queries").toArray().size()) + (args.value("strategy") == "batch_search" ? 2 : 0);
+    const bool sourceFile = scoped || args.contains("path") || args.contains("file");
+    const int extraBlocks = sourceFile ? static_cast<int>((workspace.maxFileBytes - 1) / MAX_FILE_BYTES) : 0;
+    const int items = batch ? static_cast<int>(args.value("queries").toArray().size())
+                            : static_cast<int>(args.value("kinds").toArray().size());
+    const int weight = graph ? 12 : batch ? 6 : scoped ? 4 : sourceFile || args.contains("source") ? 2 : 1;
+    const int cost = weight + items + extraBlocks + static_cast<int>(frameBytes / 65536);
     const qsizetype outputBytes = batch ? args.value("maxResponseBytes").toInt()
         : checking                      ? 64 * 1024
                                         : Tools::MAX_RESPONSE_BYTES;
     // Two streaming levels, a pinned project, the current directory, rule
     // files and transient descriptors for checked opens or a read retry.
-    const int descriptors = checking ? 5 : scoped || args.contains("path") || args.contains("file") ? 12 : 0;
+    const int descriptors = checking ? 5 : sourceFile ? 12 : 0;
     if (descriptors && projects.size() + descriptors > availableDescriptors) {
         return JsonRpc::error(id, -32001, QStringLiteral("Workspace file descriptor budget at capacity"));
     }
@@ -477,6 +481,9 @@ std::optional<QJsonObject> Session::schedule(
             return internalError(id);
         }
     }
+#ifdef TREEMCP_SEARCH_PROFILE
+    SearchProfile::event(id, "admitted", Clock::now());
+#endif
     active.insert(id, work);
     admittedCost += cost;
     reservedOutput += outputBytes;
@@ -489,6 +496,9 @@ std::optional<QJsonObject> Session::schedule(
         deadlines.start(delay);
     }
     auto run = [this, id, work, batch, checking, check, execute] {
+#ifdef TREEMCP_SEARCH_PROFILE
+        SearchProfile::event(id, "dequeued", Clock::now());
+#endif
         try {
             if (checking) {
                 auto result = check();

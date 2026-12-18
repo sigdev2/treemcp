@@ -16,6 +16,10 @@ Install the latest stable release for your user. Linux v1.0.0 requires x86-64 an
 
 Run `treemcp --version` to check the installation. The installer checks the archive checksum and runs a self-check before switching versions.
 
+Run under an account with read access to the required projects.
+See [Windows permissions and the optional Linux container](../development/security.md#runtime-isolation-policy)
+for the deployment profiles available in builds from this checkout.
+
 ## Optional OpenCode skill
 
 Run the installer from your project to include project-specific locations in

@@ -30,7 +30,7 @@ class Catalog {
 public:
     Catalog();
     // A catalog without a workspace mode is used by the one-shot CLI.
-    Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode);
+    Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode, qsizetype maxFileBytes);
     using Runner = std::function<std::optional<QJsonObject>(const QString&, const QJsonObject&)>;
     QJsonObject list(const QJsonValue& id, const QJsonObject& params) const;
     std::optional<QJsonObject> call(const QJsonValue& id, const QJsonObject& params, const Runner& run) const;

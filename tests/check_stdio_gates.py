@@ -219,6 +219,36 @@ def check_post_failure(driver, root):
             assert time.monotonic() - started < 3
 
 
+def check_navigation_costs(driver, root):
+    with probe(driver, root, "read", 1) as ((send, receive, request), gate, _):
+        def planned(op, **args):
+            return dict(name="symbol_search", arguments=dict(operation=op, projectRoot=str(root), **args))
+
+        def padded(cost):
+            return dict(project_params(root), _meta={"padding": "x"*((cost-1)*65536)})
+
+        first = send("tools/call", search(path="src/one.py"))
+        await_path(gate / "entered")
+        # Exactly 132 units. Hold the worker so no admission can expire during the test.
+        specs = [planned("callers", file="src/one.py", target="one", scope="src"),
+                 planned("outline", file="src/one.py"),
+                 planned("definitions", language="python", scope="src"),
+                 dict(name="query_validate", arguments=dict(language="python", query="(identifier)")),
+                 search(paths=["src"])]
+        assert 2 + 12 + 2 + (4+2) + 1 + 4 + 10*10 + 5 == 132
+        queued = [send("tools/call", spec) for spec in specs + [padded(10)]*10 + [padded(5)]]
+        overflow = send("tools/call", project_params(root))
+        busy, _ = receive()
+        assert busy["id"] == overflow and busy["error"]["code"] == -32001, busy
+        cancel(send, queued[0])
+        replacement = send("tools/call", specs[0])
+        assert request("ping", {}) == {}
+        for ident in [replacement, *queued[1:], first]:
+            cancel(send, ident)
+        (gate / "release").touch()
+        success(request)
+
+
 def check_output_boundary(driver, root):
     # Reserve the full tool budget without writing any of the worker replies.
     with probe(driver, root, "read", 1) as ((send, receive, request), gate, _):
@@ -580,6 +610,7 @@ if __name__ == "__main__":
         with probe(driver, root, "idle", 1) as ((_, _, request), _, __):
             time.sleep(0.3)
             assert request("ping", {}) == {}
+        check_navigation_costs(driver, root)
         check_output_boundary(driver, root)
         check_waiting_writer(driver, root)
         check_publication(driver, root)

@@ -210,6 +210,11 @@ def budgets(root, call):
     write(root, "many.py", "def start(): pass\n" + "def f(): pass\n"*16384)
     bounded = call(dict(args, startByte=0))
     assert bounded["status"] == "partial" and "index" in bounded["limitsReached"]
+    # Hit the byte cap well before the site count, without expanding a single edge.
+    write(root, "many.py", "def start():\n" + ("    " + "x"*700 + "()\n")*5500)
+    bounded = call(args)
+    assert bounded["status"] == "partial" and bounded["limitsReached"] == ["index"]
+    assert not bounded["absenceSupported"] and bounded == call(args)
     write(root, "many.py", "def start(): f()\n" + "def f(): pass\n"*9)
     overloads = call(args)
     assert overloads["clipped"] and overloads["evidence"]["ambiguous"][0]["candidatesTruncated"]

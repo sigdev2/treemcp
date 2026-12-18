@@ -1,6 +1,7 @@
 #include "treemcp/Version.hpp"
 
 #include "JsonRpc.hpp"
+#include "Matches.hpp"
 #include "Scheduler.hpp"
 #include "SelfCheck.hpp"
 #include "StdioServer.hpp"
@@ -195,7 +196,7 @@ int runCall(
 {
     const auto received = std::chrono::steady_clock::now();
     const QJsonValue id(1);
-    const auto reply = treemcp::Tools::Catalog(maxBatchQueries, std::nullopt)
+    const auto reply = treemcp::Tools::Catalog(maxBatchQueries, std::nullopt, workspace.maxFileBytes)
                            .call(
                                id,
                                { { "name", tool }, { "arguments", args } },
@@ -257,6 +258,7 @@ int runCall(
 
 int main(int argc, char* argv[])
 {
+    treemcp::installParseBudget();
     QCoreApplication application(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("treemcp"));
     QCoreApplication::setApplicationVersion(QString::fromLatin1(treemcp::VERSION));
@@ -336,6 +338,14 @@ int main(int argc, char* argv[])
         QStringLiteral("count"),
         QString::number(defaultWorkers));
     arguments.addOption(workersOption);
+    const QCommandLineOption fileSizeOption(
+        QStringLiteral("max-file-size"),
+        QStringLiteral("Workspace source byte limit (%1 to %2, default %1).")
+            .arg(treemcp::MAX_FILE_BYTES)
+            .arg(treemcp::FILE_SIZE_CEILING),
+        QStringLiteral("BYTES"),
+        QString::number(treemcp::MAX_FILE_BYTES));
+    arguments.addOption(fileSizeOption);
     const QCommandLineOption batchQueriesOption(
         QStringLiteral("max-batch-queries"),
         QStringLiteral("Maximum queries in a batch (1 to %1, default %2).")
@@ -418,6 +428,17 @@ int main(int argc, char* argv[])
         diagnostics << "--workspace-mode multi-project is only available over MCP. Use --workspace-root for call.\n";
         return 2;
     }
+    const auto sizeText = arguments.value(fileSizeOption);
+    bool validSize = false;
+    const auto maxFileBytes = sizeText.toLongLong(&validSize);
+    if (arguments.values(fileSizeOption).size() != 1 || !validSize ||
+        !std::all_of(sizeText.cbegin(), sizeText.cend(), [](QChar c) { return c >= '0' && c <= '9'; }) ||
+        maxFileBytes < treemcp::MAX_FILE_BYTES || maxFileBytes > treemcp::FILE_SIZE_CEILING)
+    {
+        diagnostics << "Expected --max-file-size once, between " << treemcp::MAX_FILE_BYTES << " and "
+                    << treemcp::FILE_SIZE_CEILING << " bytes.\n";
+        return 2;
+    }
     bool validWorkers = false;
     const int workers = arguments.value(workersOption).toInt(&validWorkers);
     if (!validWorkers || workers < 1 || workers > 8) {
@@ -444,7 +465,8 @@ int main(int argc, char* argv[])
         for (const auto& name : arguments.values(removeIgnoreDirOption)) {
             ignoredDirectories.remove(name);
         }
-        const treemcp::Workspace workspace { arguments.value(workspaceOption), std::move(ignoredDirectories) };
+        treemcp::Workspace workspace { arguments.value(workspaceOption), std::move(ignoredDirectories) };
+        workspace.maxFileBytes = maxFileBytes;
         if (workspace.root->kind() != treemcp::NodeKind::Directory) {
             diagnostics << "Cannot open workspace root directory.\n";
             return 2;

@@ -111,6 +111,10 @@ std::optional<SourceRead> readOnce(
         if (count == 0) {
             break;
         }
+        // A growth probe must not double the reserved buffer before retrying.
+        if (count > before->size - bytes.size()) {
+            return std::nullopt;
+        }
         bytes.append(buffer.data(), count);
     }
     if (file.entryStamp(parent, name) != before || bytes.size() != before->size) {

@@ -240,11 +240,11 @@ struct Batch {
             if (!acceptsFile(*grammar, path)) {
                 continue;
             }
-            const Tree tree = parseTree(source, grammar->language, stop);
+            const auto [tree, parseError] = parseTree(source, grammar->language, stop);
             if (!tree) {
                 if (!stop.requested()) {
                     std::lock_guard lock(mutex);
-                    diagnostic(path, QStringLiteral("Cannot parse source"));
+                    diagnostic(path, parseError);
                     for (auto* item : queries) {
                         item->incomplete = true;
                     }
@@ -394,6 +394,13 @@ struct Batch {
         // finalization window. Explicit cancellation still takes effect between entries.
         const auto now = std::chrono::steady_clock::now();
         const SearchStop outputStop { stop.cancelled, batchOutputDeadline(stop.deadline, now) };
+#ifdef TREEMCP_SEARCH_PROFILE
+        qsizetype retainedBytes = 0;
+        for (const auto& item : items) {
+            retainedBytes += item.textBytes;
+        }
+        SearchProfile::bufferBytes("batchTextBytes", retainedBytes);
+#endif
         QJsonObject data = metadata();
         // Charge the empty envelope (including LF), then each entry in both structured and escaped text content.
         qsizetype remaining =

@@ -187,11 +187,11 @@ QJsonObject dataReply(const QJsonValue& id, const QJsonObject& data)
 }
 
 Catalog::Catalog() :
-        Catalog(DEFAULT_BATCH_QUERIES, WorkspaceMode::Project)
+        Catalog(DEFAULT_BATCH_QUERIES, WorkspaceMode::Project, MAX_FILE_BYTES)
 {
 }
 
-Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode) :
+Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode, qsizetype maxFileBytes) :
         workspaceMode(mode),
         batchLimit(maxBatchQueries)
 {
@@ -223,11 +223,29 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode) :
         }
         auto schema = descriptor.value("inputSchema").toObject();
         auto properties = schema.value("properties").toObject();
-        if (name == "symbol_search" && !mode) {
-            properties.remove("projectRoot");
+        if (name == "symbol_search") {
+            // A location from an outline must be usable in both the request and the returned plan.
+            const auto setOffsetLimit = [maxFileBytes](QJsonObject& fields) {
+                auto offset = fields.value("startByte").toObject();
+                offset.insert("maximum", maxFileBytes);
+                fields.insert("startByte", offset);
+            };
+            setOffsetLimit(properties);
+            if (!mode) {
+                properties.remove("projectRoot");
+                schema.insert("required", QJsonArray { "operation" });
+            }
             schema.insert("properties", properties);
-            schema.insert("required", QJsonArray { "operation" });
             descriptor.insert("inputSchema", schema);
+            auto output = descriptor.value("outputSchema").toObject();
+            auto fields = output.value("properties").toObject();
+            auto plan = fields.value("plan").toObject();
+            auto planFields = plan.value("properties").toObject();
+            setOffsetLimit(planFields);
+            plan.insert("properties", planFields);
+            fields.insert("plan", plan);
+            output.insert("properties", fields);
+            descriptor.insert("outputSchema", output);
         }
         if (properties.contains("workspaceId") && name != "release_workspace") {
             if (!mode) {

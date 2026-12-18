@@ -78,6 +78,8 @@ if(Python3_Interpreter_FOUND)
     list(APPEND protocol_tests workspace.read-only)
     add_test(NAME search.cli COMMAND "${Python3_EXECUTABLE}"
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_cli.py" "$<TARGET_FILE:treemcp>")
+    add_test(NAME workspace.source-limits COMMAND "${Python3_EXECUTABLE}"
+        -B "${CMAKE_CURRENT_SOURCE_DIR}/check_source_limits.py" "$<TARGET_FILE:treemcp>")
     add_test(NAME search.plan COMMAND "${Python3_EXECUTABLE}"
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_plan.py" "$<TARGET_FILE:treemcp>")
     add_test(NAME search.graph COMMAND "${Python3_EXECUTABLE}"
@@ -122,7 +124,7 @@ if(Python3_Interpreter_FOUND)
             -B "${CMAKE_CURRENT_SOURCE_DIR}/check_benchmark.py" "$<TARGET_FILE:treemcp>")
         list(APPEND protocol_tests benchmark.serialization)
     endif()
-    list(APPEND protocol_tests scheduler.stdio search.cli search.plan search.queries search.skeleton search.graph workspace.stdio workspace.ignore batch.correctness batch.corpus)
+    list(APPEND protocol_tests scheduler.stdio search.cli search.plan search.queries search.skeleton search.graph workspace.source-limits workspace.stdio workspace.ignore batch.correctness batch.corpus)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -192,6 +194,7 @@ if(TARGET check-stdio-gates)
     set_tests_properties(scheduler.stdio-gates PROPERTIES TIMEOUT 60)
 endif()
 if(Python3_Interpreter_FOUND)
+    set_tests_properties(workspace.source-limits PROPERTIES TIMEOUT 300)
     set_tests_properties(batch.corpus PROPERTIES TIMEOUT 600)
 endif()
 if(WIN32)

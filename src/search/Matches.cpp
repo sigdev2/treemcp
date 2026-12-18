@@ -2,13 +2,32 @@
 #include "SearchProfile.hpp"
 
 #include <QJsonArray>
+#include <QScopeGuard>
 #include <QStringDecoder>
 
 #include <algorithm>
+#include <cstdlib>
 #include <limits>
 
 namespace treemcp {
 namespace {
+
+// Tree-sitter requires successful allocations. Count cumulative requests,
+// including reallocations, and stop cooperatively at parser checkpoints.
+// No allocation header or ownership information survives the parse.
+constexpr size_t PARSE_BUDGET = 192 * 1024 * 1024;
+thread_local size_t* remaining = nullptr;
+
+void* account(void* ptr, size_t bytes)
+{
+    if (!ptr && bytes) {
+        std::abort(); // Same allocation failure contract as Tree-sitter.
+    }
+    if (remaining) {
+        *remaining -= std::min(*remaining, bytes);
+    }
+    return ptr;
+}
 
 QJsonObject range(uint32_t start, uint32_t end, TSPoint first, TSPoint last)
 {
@@ -18,6 +37,15 @@ QJsonObject range(uint32_t start, uint32_t end, TSPoint first, TSPoint last)
 }
 
 } // namespace
+
+void installParseBudget()
+{
+    ts_set_allocator(
+        [](size_t size) { return account(std::malloc(size), size); },
+        [](size_t n, size_t size) { return account(std::calloc(n, size), n * size); },
+        [](void* ptr, size_t size) { return account(std::realloc(ptr, size), size); },
+        std::free);
+}
 
 TSRange sourceRange(TSNode node)
 {
@@ -34,13 +62,21 @@ QJsonObject nodeRange(TSNode node)
     return nodeRange(sourceRange(node));
 }
 
-Tree parseTree(const QByteArray& source, const TSLanguage* language, const SearchStop& stop)
+ParsedTree parseTree(const QByteArray& source, const TSLanguage* language, const SearchStop& stop)
 {
     const SearchProfile::Timer parse(SearchProfile::Phase::Parse);
+    size_t available = PARSE_BUDGET;
+    remaining = &available;
+    const auto finish = qScopeGuard([&] {
+        remaining = nullptr;
+#ifdef TREEMCP_SEARCH_PROFILE
+        SearchProfile::bufferBytes("parseAllocationBytes", static_cast<qsizetype>(PARSE_BUDGET - available));
+#endif
+    });
     const Parser parser { ts_parser_new(), ts_parser_delete };
     Tree tree { nullptr, ts_tree_delete };
     if (!parser || !ts_parser_set_language(parser.get(), language)) {
-        return tree;
+        return { std::move(tree), QStringLiteral("Cannot parse source") };
     }
     struct Input {
         QByteArrayView bytes;
@@ -60,10 +96,16 @@ Tree parseTree(const QByteArray& source, const TSLanguage* language, const Searc
                           TSInputEncodingUTF8,
                           nullptr };
     const TSParseOptions options { &state, [](TSParseState* progress) {
-                                      return static_cast<const Input*>(progress->payload)->stop.requested();
+                                      return !*remaining ||
+                                          static_cast<const Input*>(progress->payload)->stop.requested();
                                   } };
     tree.reset(ts_parser_parse_with_options(parser.get(), nullptr, input, options));
-    return tree;
+    if (!available) {
+        tree.reset();
+        return { std::move(tree), QStringLiteral("Source exceeds parser allocation budget") };
+    }
+    const auto error = tree ? QString() : QStringLiteral("Cannot parse source");
+    return { std::move(tree), error };
 }
 
 SearchMatch copyMatch(

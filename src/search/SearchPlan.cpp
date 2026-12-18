@@ -110,9 +110,9 @@ QJsonObject definitions(
             report(path, "Expected UTF-8 source", ScanFailure::File);
             return;
         }
-        const auto tree = parseTree(*source, grammar.language, stop);
+        const auto [tree, parseError] = parseTree(*source, grammar.language, stop);
         if (!tree) {
-            report(path, "Cannot parse source", ScanFailure::File);
+            report(path, parseError, ScanFailure::File);
             return;
         }
         ++parsed;
@@ -378,9 +378,9 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace& workspace, co
         const auto source =
             readWorkspaceFile(workspace, plan.value("file").toString(), [&] { return stop.requested(); });
         if (const auto* bytes = std::get_if<QByteArray>(&source)) {
-            const auto tree = parseTree(*bytes, grammar->language, stop);
-            data = tree ? fileSkeleton(ts_tree_root_node(tree.get()), *bytes, plan, stop)
-                        : failure("failed", "Cannot parse source");
+            const auto [tree, parseError] = parseTree(*bytes, grammar->language, stop);
+            data =
+                tree ? fileSkeleton(ts_tree_root_node(tree.get()), *bytes, plan, stop) : failure("failed", parseError);
         } else {
             const auto* error = std::get_if<QString>(&source);
             data = failure("failed", error ? *error : QStringLiteral("Expected UTF-8 source"));

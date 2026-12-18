@@ -34,6 +34,15 @@ bool atomicSaveAfterSelection(const QString& directory)
             return false;
         }
     }
+    treemcp::SelectedFile growing { workspace.root, name, workspace.root->child(name), 3 };
+    if (!save("four")) {
+        return false;
+    }
+    const auto oversized = std::move(growing).read({});
+    const auto* limit = std::get_if<QString>(&oversized);
+    if (!limit || *limit != "Workspace file exceeds byte limit") {
+        return false;
+    }
     treemcp::SelectedFile removed { workspace.root, name, workspace.root->child(name) };
     if (!QFile::remove(path)) {
         return false;
