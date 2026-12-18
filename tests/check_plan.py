@@ -226,7 +226,13 @@ if __name__ == "__main__":
         with wire_session(exe, workspace.parent, "--workspace-mode", "multi-project") as session:
             check(exe, workspace, session[2])
         with wire_session(exe, workspace, "--max-batch-queries", "1") as (_, _, request):
-            result = request("tools/call", {"name": "symbol_search", "arguments": {
-                "language": "python", "operation": "definitions", "projectRoot": str(workspace),
-                "scope": ["."], "dryRun": True}})
+            tool = next(t for t in request("tools/list", {})["tools"] if t["name"] == "symbol_search")
+            assert tool["inputSchema"]["properties"]["kinds"]["anyOf"][1]["maxItems"] == 1
+            output = tool["outputSchema"]["properties"]
+            assert output["plan"]["properties"]["kinds"]["maxItems"] == 1
+            assert output["evidence"]["properties"]["items"]["maxItems"] == 1
+            args = dict(language="python", operation="definitions", projectRoot=str(workspace), scope=["."], dryRun=True)
+            explicit = request("tools/call", dict(name="symbol_search", arguments=dict(args, kinds="function")))
+            assert explicit["structuredContent"]["plan"]["kinds"] == ["function"]
+            result = request("tools/call", dict(name="symbol_search", arguments=args))
             assert result["structuredContent"]["status"] == "invalid"

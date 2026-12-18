@@ -100,6 +100,11 @@ def check(program, root):
         assert result == json.loads(cli.stdout) and result["status"] == "complete"
         assert result["evidence"]["nodes"][1]["qualifiedName"] == "caller"
         write(root, "large.py", b"a=b\n" * (8*MIB))
+        write(root, "root.py", "def run(): pass\n")
+        trace = dict(operation="callees", file="root.py", target="run", scope="large.py", projectRoot=str(root))
+        graph = request("tools/call", dict(name="symbol_search", arguments=trace))["structuredContent"]
+        assert graph["status"] == "partial" and graph["scanned"]["filesRead"] == 2
+        assert graph["scanned"]["treeBuilds"] == 1 and graph["scanned"]["files"] == ["root.py"]
         active = [send("tools/call", plan()) for _ in range(2)]
         assert request("ping", {}) == {}
         for ident in active:

@@ -187,7 +187,8 @@ treemcp search definitions --file src/worker.py --kind variable --kind import
 `name` compares the entire local spelling, case sensitively, before applying
 display limits. It is literal data, with no pattern syntax or normalization.
 Omit it to inventory names. Omit `kinds` for `function` plus `class` where
-available. Function results include methods. To restrict the result
+available. With `--max-batch-queries 1`, select a single kind explicitly
+when both would apply. Function results include methods. To restrict the result
 to methods, use `method`. Selecting both deliberately lists a method twice,
 once per kind. Use an outline for supported prototypes without bodies.
 
@@ -205,7 +206,7 @@ before any scan. Use a custom pattern for other syntax.
 | JavaScript | Classes, functions, generators, named variable-bound arrows and function expressions, class methods | Unsupported | Simple variable declarators, including function bindings | Static import source |
 | TypeScript, TSX | Same as JavaScript | Interfaces, aliases and enums | Same as JavaScript | Static import source |
 | Go | Functions and receiver methods | Type declarations and aliases | `var`, `const` and simple short declaration names | Import path |
-| Java | Classes, records, constructors and methods | Interfaces and enums | Field and local declarators | Identifier or dotted path before any wildcard |
+| Java | Classes, records, constructors (including compact record constructors) and methods with bodies in classes, interfaces and enums | Interfaces and enums | Field and local declarators | Identifier or dotted path before any wildcard |
 
 Keep quotes or angle brackets when filtering literal import paths. These
 are syntactic matches. No package resolution, destructuring expansion,
@@ -218,14 +219,20 @@ also include `qualifiedName`, `signature`, `signatureTruncated` and
 and `range.startByte` to inspect the name. Imports, Python type aliases
 and variables outside C/C++ use spelling captures only. Signatures use
 the outline byte limits. Name captures can be shortened at 1,024 bytes
-(`nameTruncated`). An unrepresentable qualified name can make extraction
-partial. These cases do not support absence claims.
+(`nameTruncated`, limit `nameBytes`). Later names can still appear. If a
+declaration or qualified name cannot be extracted, check `analysis` in
+`limitsReached` and the file diagnostic. These cases do not support absence
+claims.
 
 Paths follow sorted depth-first traversal, then declaration or query cursor
 order within each kind. Kinds share one read and parse per eligible file
 and 160 KiB of result entries. `scanned.filesRead` counts source buffers
 received and `treeBuilds` counts successful parses. Per-kind limits and
 completion flags still apply when the overall result is partial or clipped.
+After every kind has overflowed its result budget, the scan stops.
+`scanned` and diagnostics cover only the visited prefix. Returning exactly
+`maxMatches` entries leaves the group open until the next match or the end
+of the scan. Metrics continue to count files even when details are clipped.
 
 ## Inspect a syntax node
 
@@ -532,6 +539,7 @@ may overlap. Imports only select among definitions in the scanned files.
   `nodes[0]` is the root. Each node has a path, qualified name and declaration
   range. The zero-based `caller` and `callee` indices in `edges` always point
   in the direction of the call. `spelling` names the expression being called.
+  Insignificant whitespace and comments between name components are omitted.
   The edge's `range` spans the call including arguments in the caller's file.
 - Each level visits the root file first, then other files in depth-first
   order with case-sensitive UTF-16 filename sorting. Sites within a file
@@ -541,6 +549,8 @@ may overlap. Imports only select among definitions in the scanned files.
   candidate locations. `unresolved` reports `shadowed` names, `indirect`
   expressions, `dynamic` dispatch or `notFound`. Complex targets such as
   immediately invoked lambdas use `(expression)` to omit their bodies.
+  A complex receiver with an identifiable method keeps the final name,
+  for example `(expression).save`.
   Both lists include the caller location. Incoming searches show ambiguous
   sites containing a current target and unresolved sites with a matching
   final name. These are leads for inspection. Neither list expands the graph.
@@ -556,18 +566,20 @@ may overlap. Imports only select among definitions in the scanned files.
 
 TreeMCP follows direct calls inside named function bodies when the syntax
 identifies a single candidate. Parameters and recognized assignments or
-local declarations conservatively shadow a name throughout their function.
+local declarations conservatively shadow a name in their scope. The graph
+tracks JavaScript and TypeScript blocks and catch parameters, Rust blocks,
+Python comprehension targets and Python `with` and `except` aliases.
 It does not infer types, evaluate build configuration or imports, choose
 overloads by argument types, or model control flow. Top-level execution,
 default arguments and anonymous callback bodies are outside the graph.
 
 | Grammar | Supported lookup and boundaries |
 | --- | --- |
-| Python | Nested functions, file-level definitions, explicit class qualification, `import` and `from … import` with aliases. Absolute module names start at the workspace root. Relative imports start at the file's directory. Instance calls such as `self.run()` are dynamic. |
+| Python | Nested functions, file-level definitions, explicit class qualification, `import` and `from … import` with aliases. Absolute module names start at the workspace root. Relative imports start at the file's directory. The longest matching imported module prefix wins within a scope. Instance calls such as `self.run()` are dynamic. |
 | C | Direct identifiers across selected files. File-local static definitions take priority in their own file. Function pointers are indirect or shadowed. |
 | C++ | As for C, plus lexical class and namespace prefixes and explicit `::` qualification. Receiver calls and definitions marked `virtual` are dynamic. No preprocessing, header inclusion, inherited lookup or template instantiation. A virtual declaration elsewhere may be invisible. |
 | Rust | Nested functions, lexical modules, qualified functions in the same file and `modname::function` in a sibling `modname.rs`. `crate::` starts at the current file's top level. No crate loading, traits, `use` expansion or receiver dispatch. |
-| JavaScript, TypeScript, TSX | Lexical functions, variable-bound arrows and function expressions, qualified static methods and named imports from relative modules with explicit exports. Each grammar searches its own extensions. No package resolution or re-export traversal. |
+| JavaScript, TypeScript, TSX | Lexical functions, variable-bound arrows and function expressions, qualified static methods and named imports from relative modules with explicit exports. Each grammar searches its own extensions. An explicit supported extension selects that exact file. Extensionless lookup preserves dots in names such as `lib.test`. If several files share a stem, calls stay ambiguous or unresolved even when just one file exports the name. No package resolution or re-export traversal. |
 | Go | Direct functions in the same directory and package. Receiver methods can be roots. Selector calls stay dynamic. |
 | Java | Lexical classes and explicit class qualification within one package. Follow static, private and final methods. Instance dispatch and external imports are outside the supported rules. |
 

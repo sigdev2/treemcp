@@ -16,18 +16,17 @@ from check_workspace import captures, wire_session, write
 def check_guide_shell(executable, base):
     guide = (Path(__file__).resolve().parents[1] / "integrations/opencode-v2/.opencode/skills" /
              "structural-search/references/cli-call.md").read_text(encoding="utf-8")
-    project = base / "project \u03b2"
+    project = base / "project \u03b2's $root"
     cwd = project / "modules"
     write(project, "src/worker.py", "def editor_marker(): pass\n")
     write(cwd, "src/worker.py", "def cwd_marker(): pass\n")
-    binary = base / "tool \u03b2" / executable.name
+    binary = base / "tool \u03b2's $bin" / executable.name
     binary.parent.mkdir()
-    env = dict(os.environ, TREEMCP_EXECUTABLE=str(binary), TEST_EDITOR_ROOT=str(project))
+    env = dict(os.environ, TREEMCP_EXECUTABLE=str(binary), TREEMCP_PROJECT_ROOT=str(project))
     if os.name == "nt":
         shutil.copy2(executable, binary)
         env["PATH"] = str(executable.parent) + os.pathsep + env["PATH"]
         script = re.search(r"```powershell\n(.*?)\n```", guide, re.S)[1]
-        script = re.sub(r"^\$projectRoot = .*", "$projectRoot = $env:TEST_EDITOR_ROOT", script, count=1)
         powershell = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         script = "$ProgressPreference = 'SilentlyContinue'\n" + script + "\nexit $LASTEXITCODE"
         encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
@@ -35,10 +34,18 @@ def check_guide_shell(executable, base):
     else:
         binary.symlink_to(executable)
         script = re.search(r"```sh\n(.*?)\n```", guide, re.S)[1]
-        script = re.sub(r"^project_root=.*", 'project_root="$TEST_EDITOR_ROOT"', script, count=1)
         command = ["bash", "-eu", "-c", script]
     result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, timeout=10, check=True)
     assert not result.stderr and captures(json.loads(result.stdout)) == [("src/worker.py", "editor_marker")], result
+    if os.name != "nt":
+        skill = (Path(__file__).resolve().parents[1] / "integrations/opencode-v2/.opencode/skills" /
+                 "structural-search/SKILL.md").read_text(encoding="utf-8")
+        script = re.search(r"```sh\n(.*?)\n```", skill, re.S)[1]
+        write(project, "team's $sources/lib.py", "def literal(): pass\n")
+        result = subprocess.run(["bash", "-eu", "-c", script], cwd=cwd, env=env,
+                                capture_output=True, check=True, timeout=10)
+        hit, = json.loads(result.stdout)["evidence"]["items"][0]["matches"]
+        assert not result.stderr and (hit["path"], hit["name"]) == ("team's $sources/lib.py", "literal")
 
 
 def check_input_schema(spec):

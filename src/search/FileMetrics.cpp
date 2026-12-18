@@ -54,15 +54,6 @@ bool decision(std::string_view type)
         type == "case_statement";
 }
 
-bool callable(std::string_view type)
-{
-    return type == "function_definition" || type == "function_declaration" ||
-        type == "generator_function_declaration" || type == "generator_function" || type == "function_item" ||
-        type == "method_definition" || type == "method_declaration" || type == "constructor_declaration" ||
-        type == "lambda" || type == "lambda_expression" || type == "arrow_function" || type == "function_expression" ||
-        type == "func_literal" || type == "closure_expression";
-}
-
 } // namespace
 
 FileMetrics::FileMetrics(const QJsonObject& options, const SearchStop& observer) :
@@ -100,7 +91,7 @@ QJsonObject FileMetrics::Counts::json() const
     return result;
 }
 
-void FileMetrics::collect(TSNode root, const QByteArray& source, const QString& path)
+QString FileMetrics::collect(TSNode root, const QByteArray& source, const QString& path)
 {
     Counts counts;
     // Stream disjoint comment ranges and the gaps between them. No line bitmap.
@@ -127,11 +118,11 @@ void FileMetrics::collect(TSNode root, const QByteArray& source, const QString& 
             }
         }
     };
-    incomplete |= !walk(root, stop, [&](TSNode node, int) {
+    bool incomplete = !walk(root, stop, [&](TSNode node, int) {
         counts.errorNodes += ts_node_is_error(node);
         counts.missingNodes += ts_node_is_missing(node);
         const auto type = typeOf(node);
-        if (type == "comment" || type == "line_comment" || type == "block_comment" || type == "html_comment") {
+        if (isComment(type)) {
             consume(ts_node_start_byte(node), false);
             consume(ts_node_end_byte(node), true);
             return false;
@@ -142,7 +133,7 @@ void FileMetrics::collect(TSNode root, const QByteArray& source, const QString& 
     if (!source.isEmpty() && !source.endsWith('\n')) {
         endLine();
     }
-    incomplete |= !visitDeclarations(root, source, plan, stop, [&](const Declaration& decl) {
+    const auto issue = visitDeclarations(root, source, plan, stop, [&](const Declaration& decl) {
         ++counts.declarations;
         if (decl.kind != "function" || ts_node_is_null(decl.body)) {
             return !stop.requested();
@@ -192,6 +183,7 @@ void FileMetrics::collect(TSNode root, const QByteArray& source, const QString& 
         file.insert("path", path);
         filesFull = !SingleFile::appendEntry(files, file, fileBytes);
     }
+    return incomplete && issue.isEmpty() ? QStringLiteral("Metrics depth limit reached") : issue;
 }
 
 void FileMetrics::finish(QJsonObject& data) const
@@ -209,10 +201,6 @@ void FileMetrics::finish(QJsonObject& data) const
     }
     if (functionsFull) {
         limits.append(functions.size() == maxEntries ? "maxEntries" : "functionBytes");
-    }
-    if (incomplete) {
-        data.insert("incomplete", true);
-        limits.append("analysis");
     }
     data.insert("limitsReached", limits);
     data.insert("truncated", data.value("truncated").toBool() || filesFull || functionsFull);

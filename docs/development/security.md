@@ -18,9 +18,12 @@ subdirectory on Windows can still deny renames and deletion while a request
 holds its handle. Shutdown releases all remaining registrations after draining
 completed replies. The check budget includes worker queue time.
 The directory walk applies scoped ignore and filter rules before reading source.
-POSIX streams the first two directory levels and buffers deeper names within
-the scan's entry limit. It closes the iterator before descending and verifies
-each directory identity from the pinned root before resuming siblings.
+On POSIX, unordered scans stream the first two directory levels and buffer
+deeper names. Ordered scans for definitions, metrics and call graphs buffer
+and sort names in each directory, starting at the root. Both modes respect
+the scan's entry limit. For buffered directories the scanner closes the
+iterator before descending and verifies directory identity from the pinned
+root before resuming siblings.
 Windows keeps the protected directory handles open during descent.
 [Workspace inputs, filters and active limits](../user/tools.md#workspace-files)
 

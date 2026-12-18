@@ -16,18 +16,30 @@ If several editor projects could own the task and none is selected, ask which pr
 For a known project your first action is the search itself. Use the supplied paths directly. TreeMCP checks that they exist. Skip skill reloads, guide reads, workspace checks, directory listings, dry runs and verification calls for these operations.
 
 - **MCP available and no CLI request** — call `symbol_search` (often `treemcp_symbol_search`) with `projectRoot` set to the absolute editor root plus the JSON below. It checks the project in the same call.
-- **CLI requested or MCP unavailable** — go directly to shell. An explicit CLI request takes priority over a connected server. For Bash copy the whole command, replacing `<exe>` and `<root>` with the configured executable and absolute editor root. Keep exclusions, worker and configured source size limits before the mandatory `search` verb.
+- **CLI requested or MCP unavailable** — use the CLI directly. An explicit CLI request takes priority over a connected server. Keep exclusions, worker and configured source size limits before the `search` or `call` verb.
 - Only `status: projectMismatch` means another project is served. Use CLI for the original root if allowed. Never change the server root. Stop on denial, tool or query errors, invalid results and failed commands. Report the first diagnostic. Never bypass a refusal via another tool.
+
+### Pass CLI arguments safely
+
+Prefer a client argument array. In the examples, `"<exe>"`, `"<root>"`, file names, scopes and signatures each stand for one argument. Never interpolate user or project text into a shell command, even inside double quotes. In Bash use quoted environment variables when they match the selected executable and editor root. Otherwise shell-escape each entire argument separately, including any apostrophes (for example with `shlex.quote`).
+
+For arbitrary paths, names, signatures and queries, serialize the arguments as single-line JSON. Pass it to `call` on standard input using a quoted here-document delimiter. Omit `projectRoot` in CLI JSON.
+
+```sh
+"$TREEMCP_EXECUTABLE" --workspace-root "$TREEMCP_PROJECT_ROOT" call symbol_search --args - <<'JSON'
+{"operation":"definitions","language":"python","scope":"team's $sources","kinds":"function"}
+JSON
+```
 
 ### Python classes and functions together
 
 Two output groups take **one search**. Choose the interface first.
 
 - **Default with MCP available** — always start with `symbol_search` using `{"operation":"definitions","language":"python","scope":"src"}` plus `projectRoot`. Let that call check the root. Only a returned `projectMismatch` allows switching to CLI.
-- **Explicit CLI request, missing MCP or confirmed projectMismatch** — use exactly one shell command, even for two groups
+- **Explicit CLI request, missing MCP or confirmed projectMismatch** — use exactly one CLI invocation, even for two groups
   `"<exe>" --workspace-root "<root>" search definitions --language python --scope src`
 
-Replace `src` with the requested scope. Omit `--kind` and `kinds` to get both groups. Format the two `evidence.items` separately with paths and zero-based rows. Functions include methods. Stop after this result.
+Pass the requested scope as the `src` argument. Omit `--kind` and `kinds` to get both groups. Format the two `evidence.items` separately with paths and zero-based rows. Functions include methods. Stop after this result.
 
 | Question | First action | Follow-up |
 | --- | --- | --- |
@@ -75,7 +87,7 @@ Other kinds include type, variable and import. On unsupported combinations (e.g.
 
 ### Python names
 
-Replace `<scope>` with the requested directory. Choose exactly the requested groups. Methods are functions. Include classes only when requested.
+Pass the requested directory as the `<scope>` argument. Choose exactly the requested groups. Methods are functions. Include classes only when requested.
 
 **Names only** for functions (including methods) need the function filter
 `{"operation":"definitions","language":"python","scope":"<scope>","kinds":"function"}`
@@ -119,7 +131,7 @@ When `next` is `cite`, finish without any more calls. Cite path and range.startR
 
 For query questions always call `query_validate` directly, even without source. Preserve the exact query. For explanations, captures or risks include `explain`. For validity alone omit explain. No workspace check, source or query execution. Report an invalid query's diagnostic and byteOffset and stop. Warnings are heuristic. For a leading wildcard, `(_)` matches named nodes only, while bare `_` also matches anonymous tokens.
 `{"language":"python","query":"(identifier) @name","explain":true}`
-CLI only or MCP disabled, use one Bash command
+CLI only or MCP disabled, pass this fixed example as one command. For a supplied query use JSON on standard input as shown above.
 `"<exe>" --workspace-root "<root>" call query_validate --args '{"language":"python","query":"(identifier) @name","explain":true}'`
 
 For custom file searches, use structural_search or batch_search. For these MCP file calls first use check_workspace with projectRoot and pass workspaceId on a confirmed match. On matches=false use CLI if allowed. Stop on failed or malformed checks. See [custom queries](references/workflows.md) and [CLI syntax](references/cli-call.md).

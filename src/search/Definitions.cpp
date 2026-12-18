@@ -140,12 +140,18 @@ void Search::add(Item& item, const QString& path, TSNode node, const QString& na
     }
 }
 
-void Search::collect(TSNode root, const QByteArray& source, const QString& path)
+bool Search::finished() const
 {
+    return std::all_of(items.begin(), items.end(), [](const Item& item) { return item.full || !item.error.isEmpty(); });
+}
+
+QString Search::collect(TSNode root, const QByteArray& source, const QString& path)
+{
+    QString issue;
     const auto active = [](const Item& item) { return item.error.isEmpty() && !item.full; };
     const auto declaration = [&](const Item& item) { return active(item) && !item.query.query; };
     if (std::any_of(items.begin(), items.end(), declaration)) {
-        const bool complete = visitDeclarations(root, source, options, stop, [&](const Declaration& decl) {
+        issue = visitDeclarations(root, source, options, stop, [&](const Declaration& decl) {
             if (!filter.isEmpty() && filter != decl.name) {
                 return true;
             }
@@ -167,7 +173,7 @@ void Search::collect(TSNode root, const QByteArray& source, const QString& path)
             }
             return std::any_of(items.begin(), items.end(), declaration);
         });
-        if (!complete) {
+        if (!issue.isEmpty()) {
             for (auto& item : items) {
                 if (!item.query.query) {
                     item.partial = true;
@@ -195,7 +201,7 @@ void Search::collect(TSNode root, const QByteArray& source, const QString& path)
                 QJsonObject extra;
                 if (hit.clipped()) {
                     extra.insert("nameTruncated", true);
-                    limit(item, "outputBytes");
+                    limit(item, "nameBytes", false);
                 }
                 add(item, path, node, QString::fromUtf8(hit.captures.front().text), extra);
                 return !item.full;
@@ -203,5 +209,6 @@ void Search::collect(TSNode root, const QByteArray& source, const QString& path)
             item.partial,
             stop);
     }
+    return issue;
 }
 } // namespace treemcp::Definitions

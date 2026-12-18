@@ -133,6 +133,48 @@ def check(binary, root, request):
     imports = call(dict(operation="definitions", file="imports.py", kinds="import"))
     assert [m["name"] for m in imports["evidence"]["items"][0]["matches"]] == ["path", "sys", "sin", "cosine"]
 
+    for file, source in [
+        ("flow.js", "function run(x){if(x){} else {const inner=()=>3; return inner()}}"),
+        ("flow.ts", "function run(){try{} catch(e){const inner=()=>3; inner()}}"),
+        ("flow.tsx", "function run(x){switch(x){case 1:{const inner=()=>3;return inner()}}}"),
+        ("flow.rs", "fn run(){ if true { fn inner(){} inner(); } }"),
+    ]:
+        write(root, file, source)
+        data = call(dict(operation="definitions", file=file, name="inner", details=True, kinds="function"))
+        hit, = data["evidence"]["items"][0]["matches"]
+        assert hit["range"]["startByte"] == source.index("inner") and hit["qualifiedName"].endswith("inner")
+    write(root, "I.java", "interface I { default int /* MARKER */ f(){return 1;} }")
+    method = call(dict(operation="definitions", file="I.java", kinds="method", details=True))
+    hit, = method["evidence"]["items"][0]["matches"]
+    assert hit["qualifiedName"] == "I.f" and hit["signature"] == "default int f()"
+    write(root, "User.java", "record User(int id) { User { if(id<0) throw new IllegalArgumentException(); } }")
+    entries = call(dict(operation="outline", file="User.java"))["evidence"]["entries"]
+    assert [e["qualifiedName"] for e in entries] == ["User", "User.User"]
+    totals = call(dict(operation="metrics", file="User.java"))["evidence"]["totals"]
+    assert totals["functions"] == 1 and totals["maxComplexity"] == 2
+    write(root, "E.java", "enum E { A; public static int leaf(){return 1;} }")
+    assert call(dict(operation="metrics", file="E.java"))["evidence"]["totals"]["functions"] == 1
+
+    write(root, "limited/a.py", "def foo():pass\ndef bar():pass\n")
+    write(root, "limited/b.py", "class Next: pass\n")
+    scan = dict(operation="definitions", language="python", scope="limited", kinds="function", maxMatches=1)
+    first = call(scan, "clipped")
+    assert first["scanned"]["files"] == ["limited/a.py"] and first["scanned"]["treeBuilds"] == 1
+    both = call(dict(scan, kinds=["function", "class"]), "clipped")
+    assert both["scanned"]["treeBuilds"] == 2 and both["evidence"]["items"][0]["matches"][0]["name"] == "Next"
+    write(root, "limited/a.py", "def foo():pass\n")
+    assert call(scan)["scanned"]["treeBuilds"] == 2
+    write(root, "long.py", "class " + "A"*1025 + ": pass\nclass Foo: pass\n")
+    long = dict(operation="definitions", file="long.py", kinds="class")
+    data = call(long, "clipped")
+    first, second = data["evidence"]["items"][0]["matches"]
+    assert first["nameTruncated"] and second["name"] == "Foo" and data["limitsReached"] == ["nameBytes"]
+    for opts in (dict(long, details=True), dict(operation="outline", file="long.py"),
+                 dict(operation="metrics", file="long.py")):
+        data = call(opts, "partial")
+        assert "analysis" in data["limitsReached"] and data["diagnostics"][0]["path"] == "long.py"
+        assert "1024" in data["diagnostics"][0]["message"], data
+
     file = "point.py"
     source = "# café\r\ndef π(x):\r\n    return x\r\n".encode()
     path = write(root, file, source)

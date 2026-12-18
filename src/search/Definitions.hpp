@@ -26,7 +26,8 @@ struct Item {
 class Search {
 public:
     Search(const QJsonObject& plan, const TSLanguage* grammar, const SearchStop& stop);
-    void collect(TSNode root, const QByteArray& source, const QString& path);
+    bool finished() const;
+    QString collect(TSNode root, const QByteArray& source, const QString& path);
     const std::vector<Item>& results() const
     {
         return items;

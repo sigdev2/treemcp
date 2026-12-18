@@ -103,7 +103,8 @@ supplies the range start. No symbol table survives the call.
 
 Bound traversal, name resolution and signature walks to 96 levels each.
 Skip names that cannot be represented within 1,024 UTF-8 bytes and mark
-extraction incomplete. Limit signature buffers while appending complete
+extraction incomplete. Report the first extraction issue for each affected
+file within the diagnostic budget. Limit signature buffers while appending complete
 UTF-8 characters. Reuse the 240 KiB serialized entry budget and final 1 MiB
 wire check. Cancellation and deadline expiry follow the single-call policy.
 [Result contract](../user/tools.md#outline-a-file)
@@ -112,8 +113,8 @@ wire check. Cancellation and deadline expiry follow the single-call policy.
 
 A `callers` or `callees` search occupies one worker and one graph slot until publication or
 cleanup. It uses the same deadline, cancellation and wire checks as a single
-search. The scanner orders directory entries for graphs and definition searches, within the
-existing scan-wide entry limit. Read the root first and skip that exact
+search. The scanner orders directory entries for graphs, definitions and metrics
+within the existing scan-wide entry limit. Read the root first and skip that exact
 relative path in the filtered traversal.
 
 For each parse, the skeleton walker passes function locations and body handles
@@ -121,14 +122,20 @@ to the collector. A second walk of that tree records scopes, bindings and
 call expressions. Release the source and tree before reading the next file.
 Only bounded strings, ranges and indices survive into resolution. Cap the
 index at 16,384 definitions, 65,536 sites and an 8 MiB accounting budget
-charging 192 bytes per file, definition, binding or site plus its UTF-16
-text. Charge file paths twice to allow for a module name. Refuse the next
-record before appending it and mark the result partial with limit `index`.
+charging 192 bytes per file, definition, additional lexical scope, binding
+or site plus its UTF-16 text. Charge file paths twice to allow for a module
+name. Refuse the next record before appending it and mark the result partial
+with limit `index`.
 Actual container overhead, resolution tables and the current parse can add
 to this estimate. [Measurements](release-evidence.md#stage-86-runtime-limits)
 
-Group candidates by lexical owner, file, module or package. Resolve once,
-then scan sites in stable order for each breadth-first level. A node index
+Record the enclosing scope of each declaration and call. Resolve names
+through parent scopes, keeping the caller identity separate from the
+current block. Exclude anonymous function bodies from the enclosing
+function's calls and complexity. Group candidates by lexical scope, file,
+module or package. Keep exact script paths and extensionless module stems
+in separate lookup tables. Resolve once, then scan sites in stable order
+for each breadth-first level. A node index
 also marks a visited definition. Incoming and outgoing traversals share
 the same directed edges and never follow unresolved or ambiguous sites.
 All analysis data belongs to this request. [Resolution and limits](../user/tools.md#trace-callers-and-callees)
@@ -155,6 +162,9 @@ or extracted name before result limits. No client text enters a template.
 One worker traverses the files in order. Every kind shares each tree.
 Charge one item per selected kind, up to the grammar's advertised set
 and the configured batch limit. Each kind has its own count and status.
+End the scan when all kinds have exhausted their result budgets or failed.
+A count equal to the limit still needs an extra match to prove clipping.
+Truncating a name or signature leaves the group open.
 The result reserves 160 KiB for matches, 32 KiB for scanned paths
 and 16 KiB for diagnostics before envelope encoding.
 

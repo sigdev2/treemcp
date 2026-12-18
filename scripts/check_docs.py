@@ -39,13 +39,23 @@ def check_examples(root, binary, project):
     shutil.copytree(root / "tests/fixtures/opencode", project)
     for path, source in {
         "lib/cache.h": "class Cache { public: static void clear() {} };",
-        "app/main.cpp": "int main() { return 0; }",
-        "src/api.py": "def answer(): pass",
+        "lib/reset.cpp": "void reset() { Cache::clear(); }",
+        "app/main.cpp": "int leaf(){ return 0; } int run(){ return leaf(); } int main(){ return run(); }",
+        "src/api.py": "from src.worker import Worker\ndef answer(): Worker.refresh(None)\n",
         "docs/example.py": "example = 1",
     }.items():
         file = project / path
         file.parent.mkdir(exist_ok=True)
         file.write_text(source, encoding="utf-8")
+
+    with (project / "src/worker.py").open("a", encoding="utf-8") as worker:
+        worker.write("\nimport sys\nplatform = sys.platform\n")
+
+    functions = {("src/worker.py", "refresh"), ("src/task.py", "dispatch"), ("src/api.py", "answer")}
+    classes = {("src/worker.py", "Worker")}
+
+    def captures(item):
+        return {(hit.get("path"), cap["text"]) for hit in item["matches"] for cap in hit["captures"]}
 
     def run(args, stdin=None):
         result = subprocess.run([binary, *args], input=stdin or b"", cwd=project,
@@ -59,24 +69,69 @@ def check_examples(root, binary, project):
         data = json.loads(result.stdout)
         options = json.loads(stdin) if stdin else {}
         operation = args[args.index("search") + 1] if "search" in args else options.get("operation")
-        if (data.get("status", "complete") not in ("complete", "planned", "empty")
+        if (data.get("status", "complete") != ("planned" if options.get("dryRun") else "complete")
                 or data.get("incomplete") or data.get("diagnostics") or data.get("valid") is False):
             raise ValueError((args, data))
         if operation and data["plan"]["operation"] != operation:
             raise ValueError(data)
         if "structural_search" in args:
-            names = {capture["text"] for hit in data["matches"] for capture in hit["captures"]}
-            expected = "example" if "docs" in args else "answer"
-            if expected not in names:
+            if "source" in options:
+                if [c["text"] for m in data["matches"] for c in m["captures"]] != ["answer"]:
+                    raise ValueError(data)
+            elif captures(data) != ({("docs/example.py", "example")} if "docs" in args else functions):
                 raise ValueError(data)
-        if "batch_search" in args and {item["id"] for item in data["items"] if item["matches"]} != {"functions", "classes"}:
-            raise ValueError(data)
+        if "batch_search" in args:
+            if {item["id"]: captures(item) for item in data["items"]} != {"functions": functions, "classes": classes}:
+                raise ValueError(data)
         if "query_validate" in args and "leadingWildcard" not in data["explanation"]["patterns"][0]["warnings"]:
             raise ValueError(data)
-        if operation == "node_at" and data["evidence"]["node"]["text"] != "refresh":
-            raise ValueError(data)
-        if operation == "metrics" and not data["evidence"]["totals"]["functions"]:
-            raise ValueError(data)
+        if options.get("dryRun"):
+            if data["plan"]["kinds"] != ["class", "function"] or "evidence" in data:
+                raise ValueError(data)
+            return
+        if not operation:
+            return
+        evidence = data["evidence"]
+        if operation == "node_at":
+            node = evidence["node"]
+            if (node["type"], node["text"], node["range"]["startRow"]) != ("identifier", "refresh", 1):
+                raise ValueError(data)
+        elif operation == "metrics":
+            expected = {path for path, _ in functions} if "scope" in data["plan"] else {"src/worker.py"}
+            if set(data["scanned"]["files"]) != expected or evidence["totals"]["functions"] != len(expected):
+                raise ValueError(data)
+            if data["plan"].get("details") and "Worker.refresh" not in {f["qualifiedName"] for f in evidence["functions"]}:
+                raise ValueError(data)
+        elif operation == "outline":
+            expected = ["answer"] if "src/api.py" in args else ["Worker", "Worker.refresh"]
+            if [e["qualifiedName"] for e in evidence["entries"]] != expected:
+                raise ValueError(data)
+        elif operation == "definitions":
+            expected = {"class": classes, "function": functions}
+            if "method" in args:
+                expected = {"method": {("lib/cache.h", "clear")} if "clear" in args else {("src/worker.py", "refresh")}}
+            elif "variable" in args:
+                expected = {"variable": {("src/worker.py", "platform")}, "import": {("src/worker.py", "sys")}}
+            elif "function" in args:
+                expected = {"function": functions}
+            if {item["kind"]: {(m["path"], m["name"]) for m in item["matches"]}
+                    for item in evidence["items"]} != expected:
+                raise ValueError(data)
+        elif operation in ("callers", "callees"):
+            path = data["plan"]["file"]
+            expected = {
+                "app/main.cpp": [("app/main.cpp", "main", "run"), ("app/main.cpp", "run", "leaf")],
+                "lib/cache.h": [("lib/reset.cpp", "reset", "Cache::clear")],
+                "navigation/cache.h": [("navigation/jobs.cpp", "reset", "Cache::clear")],
+                "src/worker.py": [("src/api.py", "answer", "Worker.refresh")],
+            }[path]
+            nodes = evidence["nodes"]
+            edges = [(nodes[e["caller"]]["path"], nodes[e["caller"]]["qualifiedName"],
+                      nodes[e["callee"]]["qualifiedName"]) for e in evidence["edges"]]
+            if nodes[0]["path"] != path or edges != expected:
+                raise ValueError(data)
+        else:
+            raise ValueError(f"Missing check for {operation}")
 
     user = root / "docs/user"
     cli = root / "integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md"

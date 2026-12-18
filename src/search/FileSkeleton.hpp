@@ -12,7 +12,8 @@ struct SearchStop;
 // Node handles are borrowed for this parse only. Returning false stops extraction.
 using FunctionVisitor =
     std::function<bool(const QString& qualified, TSNode range, TSNode function, TSNode body, bool member)>;
-bool visitFunctions(
+// Returns the first extraction issue, or an empty string on success.
+QString visitFunctions(
     TSNode root,
     QByteArrayView source,
     const QJsonObject& arguments,
@@ -33,7 +34,8 @@ struct Declaration {
     TSNode body;
 };
 using DeclarationVisitor = std::function<bool(const Declaration&)>;
-bool visitDeclarations(
+// Returns the first extraction issue, or an empty string on success.
+QString visitDeclarations(
     TSNode root,
     QByteArrayView source,
     const QJsonObject& arguments,

@@ -1,10 +1,13 @@
 #include "GraphIndex.hpp"
 
 #include "FileSkeleton.hpp"
+#include "LanguageRegistry.hpp"
 #include "Matches.hpp"
 #include "Syntax.hpp"
 
 #include <QDir>
+
+#include <utility>
 
 namespace treemcp::Graph {
 namespace {
@@ -14,16 +17,41 @@ constexpr qsizetype MAX_FUNCTIONS = 16384;
 constexpr qsizetype MAX_SITES = 65536;
 constexpr int MAX_DEPTH = 96;
 
+bool scriptLanguage(const QString& language)
+{
+    return language == "javascript" || language == "typescript" || language == "tsx";
+}
+
+bool explicitScriptExtension(const QString& path)
+{
+    for (const auto& grammar : LanguageRegistry::getLanguages()) {
+        if (scriptLanguage(grammar.id)) {
+            for (const auto& extension : grammar.extensions) {
+                if (path.endsWith(extension)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 QString directory(const QString& path)
 {
     return path.left(path.lastIndexOf('/') + 1);
 }
 
-QString module(QString path)
+QString stem(QString path)
 {
     if (path.lastIndexOf('.') > path.lastIndexOf('/')) {
         path.truncate(path.lastIndexOf('.'));
     }
+    return path;
+}
+
+QString module(const QString& file)
+{
+    auto path = stem(file);
     if (path.endsWith("/__init__")) {
         path.chop(9);
     }
@@ -41,9 +69,9 @@ public:
     {
     }
 
-    void run(TSNode root)
+    QString run(TSNode root)
     {
-        const bool complete = visitFunctions(
+        const auto issue = visitFunctions(
             root,
             source,
             index.arguments,
@@ -85,10 +113,10 @@ public:
                                          internal || name.contains("(anonymous)") });
                 return true;
             });
-        index.incomplete |= !complete;
         if (!index.full) {
-            walk(root, -1, 0);
+            walk(root, -1, file.scope, 0);
         }
+        return issue.isEmpty() ? walkIssue : issue;
     }
 
 private:
@@ -100,6 +128,14 @@ private:
     const QByteArray& source;
     File& file;
     QHash<const void*, Definition> definitions;
+    QString walkIssue;
+
+    qsizetype childScope(qsizetype parent)
+    {
+        auto& scope = index.scopes.emplaceBack();
+        scope.parent = parent;
+        return index.scopes.size() - 1;
+    }
 
     QString text(TSNode node)
     {
@@ -109,7 +145,7 @@ private:
         const auto start = ts_node_start_byte(node);
         const auto length = ts_node_end_byte(node) - start;
         if (length > 1024) {
-            index.incomplete = true;
+            walkIssue = QStringLiteral("Graph token exceeds 1024 UTF-8 bytes");
             return {};
         }
         return QString::fromUtf8(source.constData() + start, length);
@@ -170,7 +206,8 @@ private:
         if (!path.startsWith("./") && !path.startsWith("../")) {
             return;
         }
-        const auto domain = module(QDir::cleanPath(directory(file.path) + path));
+        const auto domain = QDir::cleanPath(directory(file.path) + path);
+        const bool inferExtension = !explicitScriptExtension(domain);
         const auto clause = ts_node_named_child(node, 0);
         if (typeOf(clause) != "import_clause") {
             return;
@@ -181,7 +218,7 @@ private:
                     if (typeOf(item) == "import_specifier") {
                         const auto name = text(field(item, "name"));
                         const auto alias = field(item, "alias");
-                        bind(bindings, ts_node_is_null(alias) ? name : text(alias), { domain, name });
+                        bind(bindings, ts_node_is_null(alias) ? name : text(alias), { domain, name, inferExtension });
                     }
                     return !index.full && !index.stop.requested();
                 });
@@ -196,7 +233,7 @@ private:
             return;
         }
         if (depth >= MAX_DEPTH) {
-            index.incomplete = true;
+            walkIssue = QStringLiteral("Graph depth limit reached");
             return;
         }
         const auto type = typeOf(node);
@@ -222,13 +259,25 @@ private:
 
     // Avoid returning the body of an immediately invoked lambda, arguments
     // in a computed receiver, or arbitrary expressions inside a subscript.
-    bool simpleCallee(TSNode node, int depth)
+    bool simpleCallee(TSNode node, QString& spelling, int depth)
     {
         const auto type = typeOf(node);
-        if (type == "identifier" || type == "property_identifier" || type == "field_identifier" ||
-            type == "namespace_identifier" || type == "type_identifier" || type == "this" || type == "self" ||
-            type == "crate" || type == "super")
+        if (isComment(type)) {
+            return true;
+        }
+        if (!ts_node_is_named(node) || type == "identifier" || type == "property_identifier" ||
+            type == "field_identifier" || type == "namespace_identifier" || type == "type_identifier" ||
+            type == "this" || type == "self" || type == "crate" || type == "super")
         {
+            const auto token = text(node);
+            if (token.isEmpty()) {
+                return false;
+            }
+            spelling += token;
+            if (spelling.size() > 1024) {
+                walkIssue = QStringLiteral("Callee name exceeds 1024 characters");
+                return false;
+            }
             return true;
         }
         if (depth >= MAX_DEPTH ||
@@ -240,7 +289,7 @@ private:
         }
         bool simple = true;
         children(node, [&](TSNode child, std::string_view) {
-            simple = !index.stop.requested() && (!ts_node_is_named(child) || simpleCallee(child, depth + 1));
+            simple = !index.stop.requested() && simpleCallee(child, spelling, depth + 1);
             return simple;
         });
         return simple;
@@ -248,15 +297,29 @@ private:
 
     QString spellingOf(TSNode node)
     {
-        return simpleCallee(node, 0) ? text(node) : QStringLiteral("(expression)");
+        QString spelling;
+        if (simpleCallee(node, spelling, 0)) {
+            return spelling;
+        }
+        const auto type = typeOf(node);
+        const auto last = field(
+            node,
+            type == "attribute"               ? "attribute"
+                : type == "member_expression" ? "property"
+                                              : "field");
+        if (typeOf(last) == "identifier" || typeOf(last) == "property_identifier" || typeOf(last) == "field_identifier")
+        {
+            return QStringLiteral("(expression).") + text(last);
+        }
+        return QStringLiteral("(expression)");
     }
 
-    void call(TSNode node, qsizetype owner)
+    void call(TSNode node, qsizetype owner, qsizetype scope)
     {
         const bool java = typeOf(node) == "method_invocation";
         const auto function = field(node, java ? "name" : "function");
         if (ts_node_is_null(function)) {
-            index.incomplete = true;
+            walkIssue = QStringLiteral("Missing call target");
             return;
         }
         const auto type = typeOf(function);
@@ -277,34 +340,39 @@ private:
             reason = "indirect";
         }
         if (spelling.contains("(expression)") && reason.isEmpty()) {
-            reason = "indirect";
+            reason = spelling.startsWith("(expression).") ? "dynamic" : "indirect";
         }
         if (spelling.isEmpty()) {
-            index.incomplete = true;
+            walkIssue = QStringLiteral("Missing call target");
             return;
         }
         if (index.sites.size() == MAX_SITES || !index.charge(spelling.size())) {
             index.full = true;
             return;
         }
-        index.sites.append({ owner, spelling, sourceRange(node), reason });
+        index.sites.append({ owner, scope, spelling, sourceRange(node), reason });
     }
 
-    void walk(TSNode node, qsizetype owner, int depth, bool exported = false)
+    void walk(
+        TSNode node,
+        qsizetype owner,
+        qsizetype scope,
+        int depth,
+        bool exported = false,
+        qsizetype declarationScope = -1)
     {
         if (depth >= MAX_DEPTH) {
-            index.incomplete = true;
+            walkIssue = QStringLiteral("Graph depth limit reached");
             return;
         }
         const auto type = typeOf(node);
-        if (type == "function_definition" || type == "function_declaration" || type == "function_item" ||
-            type == "generator_function_declaration" || type == "method_declaration" || type == "method_definition" ||
-            type == "constructor_declaration" || type == "arrow_function" || type == "function_expression")
-        {
+        if (callable(type)) {
             const auto it = definitions.constFind(node.id);
             if (it != definitions.cend()) {
                 auto& function = index.functions[it->id];
-                function.parent = owner;
+                const auto declaredIn = declarationScope < 0 ? scope : declarationScope;
+                function.declaredIn = declaredIn == file.scope ? -1 : declaredIn;
+                function.bodyScope = childScope(scope);
                 function.internal |= index.script && !exported;
                 auto parameters = field(node, "parameters");
                 if (index.native) {
@@ -317,13 +385,10 @@ private:
                         decl = field(decl, "declarator");
                     }
                 }
-                names(parameters, function.bindings);
-                names(field(node, "parameter"), function.bindings);
-                walk(it->body, it->id, depth + 1);
+                names(parameters, index.scopes[function.bodyScope]);
+                names(field(node, "parameter"), index.scopes[function.bodyScope]);
+                walk(it->body, it->id, function.bodyScope, depth + 1);
             }
-            return;
-        }
-        if (type == "lambda" || type == "lambda_expression" || type == "func_literal") {
             return;
         }
         if (type == "class_definition" || type == "class_declaration" || type == "class_specifier" ||
@@ -336,16 +401,30 @@ private:
                     if (childType == "decorated_definition" || childType == "template_declaration" ||
                         childType == "class_definition" || childType == "class_declaration" ||
                         childType == "class_specifier" || childType == "struct_specifier" ||
-                        definitions.contains(item.id))
+                        childType == "interface_declaration" || childType == "record_declaration" ||
+                        childType == "enum_declaration" || definitions.contains(item.id))
                     {
-                        walk(item, -1, depth + 1, exported);
+                        walk(item, -1, scope, depth + 1, exported);
                     }
                     return !index.full && !index.stop.requested();
                 });
             }
             return;
         }
-        auto& bindings = owner < 0 ? file.bindings : index.functions[owner].bindings;
+        const bool comprehension = index.language == "python" &&
+            (type == "list_comprehension" || type == "dictionary_comprehension" || type == "set_comprehension" ||
+             type == "generator_expression");
+        const bool scriptBlock = index.script &&
+            (type == "statement_block" || type == "switch_body" || type == "catch_clause" || type == "for_statement" ||
+             type == "for_in_statement");
+        if (comprehension || scriptBlock || (index.language == "rust" && type == "block")) {
+            if (!index.charge(0)) {
+                return;
+            }
+            scope = childScope(scope);
+        }
+        const auto bindingScope = declarationScope < 0 ? scope : declarationScope;
+        auto& bindings = index.scopes[bindingScope];
         if (type == "package_clause" || type == "package_declaration") {
             file.domain =
                 (type == "package_clause" ? directory(file.path) : QString()) + text(ts_node_named_child(node, 0));
@@ -355,9 +434,14 @@ private:
             scriptImport(node, bindings);
         } else if (
             type == "assignment" || type == "augmented_assignment" || type == "short_var_declaration" ||
-            type == "assignment_expression" || type == "for_statement")
+            type == "assignment_expression" || type == "for_statement" || type == "for_in_statement" ||
+            type == "for_in_clause")
         {
             names(field(node, "left"), bindings);
+        } else if (index.language == "python" && (type == "as_pattern" || type == "except_clause")) {
+            names(field(node, "alias"), bindings);
+        } else if (index.script && type == "catch_clause") {
+            names(field(node, "parameter"), bindings);
         } else if (type == "let_declaration") {
             names(field(node, "pattern"), bindings);
         } else if (type == "variable_declarator" || type == "var_spec" || type == "named_expression") {
@@ -373,11 +457,27 @@ private:
                 return !index.full && !index.stop.requested();
             });
         } else if (owner >= 0 && (type == "call" || type == "call_expression" || type == "method_invocation")) {
-            call(node, owner);
+            call(node, owner, scope);
         }
+        bool firstIterable = comprehension;
         children(node, [&](TSNode child, std::string_view) {
             if (!index.full && !index.stop.requested() && ts_node_is_named(child) && !ts_node_is_extra(child)) {
-                walk(child, owner, depth + 1, exported || type == "export_statement");
+                auto inner = scope;
+                qsizetype declaredIn = -1;
+                if (firstIterable && typeOf(child) == "for_in_clause") {
+                    // Python evaluates the first iterable in the enclosing
+                    // scope, but binds the loop target in the comprehension.
+                    inner = index.scopes.at(scope).parent;
+                    declaredIn = scope;
+                    firstIterable = false;
+                } else if (index.script && type == "variable_declaration") {
+                    // var is function-scoped. Its initializer and captured
+                    // names still see the surrounding lexical block.
+                    declaredIn = owner < 0 ? file.scope : index.functions.at(owner).bodyScope;
+                } else if (type == "variable_declarator" && callable(typeOf(child))) {
+                    declaredIn = bindingScope;
+                }
+                walk(child, owner, inner, depth + 1, exported || type == "export_statement", declaredIn);
             }
             return !index.full && !index.stop.requested();
         });
@@ -391,7 +491,7 @@ Index::Index(const QJsonObject& options, const SearchStop& observer) :
         stop(observer),
         language(options.value("language").toString()),
         native(language == "c" || language == "cpp"),
-        script(language == "javascript" || language == "typescript" || language == "tsx"),
+        script(scriptLanguage(language)),
         separator(native || language == "rust" ? "::" : ".")
 {
 }
@@ -408,13 +508,15 @@ bool Index::charge(qsizetype characters)
     return true;
 }
 
-void Index::collect(const QString& path, const QByteArray& source, TSNode root)
+QString Index::collect(const QString& path, const QByteArray& source, TSNode root)
 {
     if (!charge(2 * path.size())) {
-        return;
+        return {};
     }
-    files.append({ path, native || language == "java" ? QString() : module(path) });
-    Collector(*this, source).run(root);
+    const auto domain = native || language == "java" ? QString() : script ? path : module(path);
+    files.append({ path, domain, script ? stem(path) : QString(), scopes.size() });
+    scopes.emplaceBack();
+    return Collector(*this, source).run(root);
 }
 
 void Index::resolve()
@@ -425,16 +527,26 @@ void Index::resolve()
     using Candidates = QList<qsizetype>;
     QHash<Key, Candidates> symbols;
     QHash<Key, Candidates> local;
+    QHash<Key, Candidates> byStem;
+    QHash<QString, int> moduleCounts;
+    if (script) {
+        for (const auto& file : std::as_const(files)) {
+            ++moduleCounts[file.scriptStem];
+        }
+    }
     QHash<std::pair<qsizetype, QString>, Candidates> nested;
     for (qsizetype i = 0; i < functions.size() && !stop.requested(); ++i) {
         const auto& fn = functions.at(i);
         const auto& file = files.at(fn.file);
-        if (fn.parent >= 0) {
-            nested[{ fn.parent, fn.name.section(separator, -1) }].append(i);
+        if (fn.declaredIn >= 0) {
+            nested[{ fn.declaredIn, fn.name.section(separator, -1) }].append(i);
         } else if (fn.internal) {
             local[{ file.path, fn.name }].append(i);
         } else {
             symbols[{ file.domain, fn.name }].append(i);
+            if (script) {
+                byStem[{ file.scriptStem, fn.name }].append(i);
+            }
         }
     }
     for (auto& site : sites) {
@@ -457,13 +569,13 @@ void Index::resolve()
                 site.candidates = symbols.value({ domain, name });
             }
         };
-        for (auto id = site.caller;; id = functions.at(id).parent) {
-            const auto& bindings = id < 0 ? file.bindings : functions.at(id).bindings;
+        for (auto id = site.scope;; id = scopes.at(id).parent) {
+            const auto& bindings = scopes.at(id);
             if (bindings.shadowed.contains(head)) {
                 site.reason = dotted ? "dynamic" : "shadowed";
                 break;
             }
-            if (id >= 0) {
+            if (id != file.scope) {
                 site.candidates = nested.value({ id, spelling });
                 if (!site.candidates.isEmpty()) {
                     break;
@@ -474,7 +586,7 @@ void Index::resolve()
             }
             auto imported = bindings.imports.constFind(head);
             auto prefixLength = head.size();
-            if (dotted && language == "python" && !bindings.imports.isEmpty() && imported == bindings.imports.cend()) {
+            if (dotted && language == "python" && !bindings.imports.isEmpty()) {
                 auto prefix = spelling;
                 for (int depth = 0; depth < MAX_DEPTH && prefix.contains('.'); ++depth) {
                     prefix.truncate(prefix.lastIndexOf('.'));
@@ -490,13 +602,25 @@ void Index::resolve()
                 if (name.startsWith('.')) {
                     name.remove(0, 1);
                 }
-                lookup(imported->domain, name);
+                if (imported->inferExtension) {
+                    // A single exported symbol cannot disambiguate two files
+                    // with the same stem. Keep such a call unresolved.
+                    site.candidates = byStem.value({ imported->domain, name });
+                    if (site.candidates.size() == 1 && moduleCounts.value(imported->domain) > 1) {
+                        site.candidates.clear();
+                        site.reason = "dynamic";
+                    }
+                } else if (script) {
+                    site.candidates = symbols.value({ imported->domain, name });
+                } else {
+                    lookup(imported->domain, name);
+                }
                 // "from pkg import sub" can name a submodule rather than a class.
                 if (language == "python" && site.candidates.isEmpty() && !imported->name.isEmpty() && dotted) {
                     const auto submodule = imported->domain + "/" + imported->name;
                     lookup(submodule, spelling.mid(prefixLength + 1));
                 }
-            } else if (id >= 0) {
+            } else if (id != file.scope) {
                 continue;
             } else if (spelling.startsWith("::")) {
                 lookup(file.domain, spelling.mid(2));

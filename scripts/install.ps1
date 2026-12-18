@@ -188,6 +188,23 @@ function Install-TreeMcpOpenCodeSkill([string]$Package, [string]$Version, [strin
     }
 }
 
+# The self-check can leave a short-lived sharing violation on the staged binary.
+function Invoke-TreeMcpFileOperation([scriptblock]$Operation) {
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            & $Operation
+            return
+        } catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($attempt -ge 4 -or $cause -isnot [IO.IOException] -or
+                ($cause.HResult -band 0xffff) -notin 32, 33) {
+                throw
+            }
+            Start-Sleep -Milliseconds (50 -shl $attempt)
+        }
+    }
+}
+
 function Install-TreeMcp {
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if ($arch -ne 'AMD64' -or $env:OS -ne 'Windows_NT') { throw 'The TreeMCP Windows release requires x64 Windows.' }
@@ -198,6 +215,7 @@ function Install-TreeMcp {
     $stage = Join-Path $root ('.install-' + [Guid]::NewGuid())
     $next = Join-Path $stage 'next'
     $releases = 'https://github.com/sigdev2/treemcp/releases'
+    $installed = $false
     $lock = [IO.File]::Open((Join-Path $root '.install.lock'), 'OpenOrCreate', 'Write', 'None')
     try {
         $active = Get-TreeMcpJunction $bin $root
@@ -240,7 +258,7 @@ function Install-TreeMcp {
         } else {
             & (Join-Path $unpacked 'bin\treemcp.exe') --self-check
             if ($LASTEXITCODE -ne 0) { throw 'Downloaded TreeMCP failed its self-check.' }
-            [IO.Directory]::Move($unpacked, $target)
+            Invoke-TreeMcpFileOperation { [IO.Directory]::Move($unpacked, $target) }
         }
 
         $targetBin = Join-Path $target 'bin'
@@ -255,15 +273,21 @@ function Install-TreeMcp {
             }
             if ($active) { [IO.Directory]::Delete($previous) }
         }
+        $installed = $true
         Write-Host "Installed TreeMCP $version at $bin\treemcp.exe"
         try { Install-TreeMcpOpenCodeSkill $target $version $stage }
         catch { Write-Warning "Could not install the optional OpenCode skill. $_" }
     } finally {
         try {
-            if ([IO.Directory]::Exists($next)) { [IO.Directory]::Delete($next) }
-            if ([IO.Directory]::Exists($stage) -and [IO.Path]::GetDirectoryName($stage) -eq $root) {
-                [IO.Directory]::Delete($stage, $true)
+            Invoke-TreeMcpFileOperation {
+                if ([IO.Directory]::Exists($next)) { [IO.Directory]::Delete($next) }
+                if ([IO.Directory]::Exists($stage) -and [IO.Path]::GetDirectoryName($stage) -eq $root) {
+                    [IO.Directory]::Delete($stage, $true)
+                }
             }
+        } catch {
+            if ($installed) { throw }
+            Write-Warning "Could not clean up installer staging directory $stage. $_"
         } finally { $lock.Dispose() }
     }
 }

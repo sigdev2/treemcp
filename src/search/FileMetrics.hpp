@@ -12,7 +12,12 @@ namespace treemcp {
 class FileMetrics {
 public:
     FileMetrics(const QJsonObject& options, const SearchStop& observer);
-    void collect(TSNode root, const QByteArray& source, const QString& path);
+    QString collect(TSNode root, const QByteArray& source, const QString& path);
+    // Even after the detail list fills, every file contributes to totals.
+    bool finished() const
+    {
+        return false;
+    }
     void finish(QJsonObject& data) const;
 
 private:
@@ -42,7 +47,6 @@ private:
     qsizetype functionBytes = 96 * 1024;
     bool filesFull = false;
     bool functionsFull = false;
-    bool incomplete = false;
 };
 
 } // namespace treemcp

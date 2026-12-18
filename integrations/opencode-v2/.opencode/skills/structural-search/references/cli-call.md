@@ -13,11 +13,14 @@ in Bash and the configured absolute executable path when available.
 ## Single-file search using the environment
 
 Use this variant if the executable is on PATH or in TREEMCP_EXECUTABLE.
-Replace the example root with the absolute root of the requested project
-in either shell. A running server might have a different root.
+Use the following commands when TREEMCP_PROJECT_ROOT contains the selected
+absolute editor root. A running server might have a different root.
+Prefer an argument array when available. In Bash keep variables quoted and
+send arbitrary values as serialized JSON through a quoted here-document.
+Never paste paths or query text into shell source.
 
 ```sh
-project_root='/example/Project B'
+project_root="${TREEMCP_PROJECT_ROOT:?Select the editor root}"
 "${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call structural_search --args - <<'JSON'
 {"language":"python","path":"src/worker.py","query":"(function_definition name: (identifier) @name)","maxMatches":5}
 JSON
@@ -26,7 +29,8 @@ JSON
 ## Single-file search in PowerShell
 
 ```powershell
-$projectRoot = 'C:/example/Project B'
+$projectRoot = $env:TREEMCP_PROJECT_ROOT
+if (-not $projectRoot) { throw 'Select the editor root' }
 $treemcp = $env:TREEMCP_EXECUTABLE
 if (-not $treemcp) { $treemcp = 'treemcp' }
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)

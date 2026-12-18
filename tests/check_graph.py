@@ -147,7 +147,8 @@ void run(void (*target)()) {
     edges(call(incoming), ["api::tail", "api::target", "api::run"], [
         (1, 0, "tail", span(defs, "tail()")), (2, 1, "::api::target", span(start, "::api::target()"))])
     ambiguous_root = dict(incoming, file="src/defs.cpp", target="api::pick")
-    call(ambiguous_root, "ambiguous")
+    ambiguous_result = call(ambiguous_root, "ambiguous")
+    assert ambiguous_result["scanned"]["filesRead"] == ambiguous_result["scanned"]["treeBuilds"] == 1
     selected = call(dict(ambiguous_root, startByte=ambiguous["candidates"][1]["range"]["startByte"]))
     assert selected["evidence"]["ambiguous"] == [ambiguous] and not selected["evidence"]["edges"]
     assert selected["evidence"]["nodes"] == [ambiguous["candidates"][1]]
@@ -201,6 +202,107 @@ def matrix(root, call):
     assert not private["evidence"]["edges"] and private["evidence"]["unresolved"][0]["reason"] == "notFound"
 
 
+def lookup_boundaries(root, call):
+    def graph(file, source, target="run", operation="callees", **opts):
+        write(root, file, source)
+        return call(dict(file=file, target=target, operation=operation, **opts))["evidence"]
+
+    for file, source in [
+        ("scope.js", "function leaf(){} function run(){ {const leaf=()=>{}; leaf();} leaf(); }"),
+        ("scope.ts", "function leaf(){} function run(){try{}catch(e){const leaf=()=>{}; leaf();} leaf();}"),
+        ("scope.rs", "fn leaf(){} fn run(){ if true { fn leaf(){} leaf(); } leaf(); }"),
+    ]:
+        result = graph(file, source)
+        assert [n["range"]["startByte"] for n in result["nodes"][1:]] == [
+            source.index("fn leaf", 10) if file.endswith(".rs") else source.index("leaf="), 0], result
+        assert [e["callee"] for e in result["edges"]] == [1, 2]
+        assert not result["ambiguous"] and not result["unresolved"]
+    for source in ["with ctx as leaf:\n        leaf()", "try: pass\n    except Exception as leaf: leaf()"]:
+        result = graph("binding.py", "def leaf(): pass\ndef run(ctx):\n    " + source + "\n")
+        assert not result["edges"] and result["unresolved"][0]["reason"] == "shadowed", result
+    for file, source in [
+        ("binding.py", "def leaf():pass\ndef run(xs):\n    [leaf() for leaf in xs]\n    leaf()\n"),
+        ("binding.js", "function leaf(){} function run(){try{}catch(leaf){leaf()} leaf()}"),
+        ("binding.ts", "function leaf(){} function run(){ {let leaf=other; leaf()} leaf()}"),
+    ]:
+        result = graph(file, source)
+        assert [e["range"]["startByte"] for e in result["edges"]] == [source.rindex("leaf()")], result
+        assert [s["reason"] for s in result["unresolved"]] == ["shadowed"]
+    source = "def leaf():pass\ndef run(): return [leaf() for leaf in leaf()]\n"
+    result = graph("binding.py", source)
+    assert result["edges"][0]["range"]["startByte"] == source.rindex("leaf()")
+    assert [s["reason"] for s in result["unresolved"]] == ["shadowed"]
+    source = "function leaf(){} function run(){ {let leaf=other; var f=()=>leaf()} f() }"
+    assert graph("binding.js", source)["nodes"][1]["qualifiedName"] == "run.f"
+    assert graph("binding.js", source, "run.f")["unresolved"][0]["reason"] == "shadowed"
+    for file, source in [
+        ("closure.rs", "fn leaf(){} fn run(){ let _cb = || leaf(); }"),
+        ("gen.js", "function leaf(){} function run(){const f = function*(){yield leaf()}}"),
+    ]:
+        assert not graph(file, source)["edges"]
+        assert not graph(file, source, "leaf", "callers")["edges"]
+
+    for file, source, target in [
+        ("space.cpp", "namespace n {void leaf(){}} void run(){n :: leaf();}", "n::leaf"),
+        ("space.cpp", "namespace n {void leaf(){}} void run(){n:: /* MARKER */ leaf();}", "n::leaf"),
+        ("space.cpp", "namespace n {void leaf();} void n :: leaf(){} void run(){n::leaf();}", "n::leaf"),
+        ("space.py", "class C:\n    @staticmethod\n    def leaf(): pass\ndef run(): C . leaf()\n", "C.leaf"),
+    ]:
+        for name, op in [(target, "callers"), ("run", "callees")]:
+            result = graph(file, source, name, op)
+            edge, = result["edges"]
+            assert result["nodes"][edge["callee"]]["qualifiedName"] == target
+            assert "MARKER" not in json.dumps(result)
+    for file, source, target in [
+        ("factory.py", "class C:\n    def leaf(self):pass\ndef run():factory('MARKER').leaf()\n", "C.leaf"),
+        ("factory.js", "class C {leaf(){}} function run(){factory('MARKER').leaf()}", "C.leaf"),
+        ("factory.cpp", 'struct C {void leaf(){}}; void run(){factory("MARKER").leaf();}', "C::leaf"),
+    ]:
+        result = graph(file, source, target, "callers")
+        assert not result["edges"] and "MARKER" not in json.dumps(result)
+        assert [s["reason"] for s in result["unresolved"]] == ["dynamic"], result
+
+    write(root, "script/lib.js", "export function leaf(){}")
+    write(root, "script/lib.test.js", "export function leaf(){}")
+
+    def imported(spec):
+        return graph("script/main.js", f"import {{leaf}} from '{spec}'; function run(){{leaf()}}", scope="script")
+
+    assert imported("./lib.test")["nodes"][1]["path"] == "script/lib.test.js"
+    for file, connected in (("lib.test.js", True), ("lib.js", False)):
+        incoming = call(dict(file="script/" + file, target="leaf", operation="callers", scope="script"))
+        assert bool(incoming["evidence"]["edges"]) == connected, incoming
+    assert not imported("./lib.mjs")["edges"]
+    write(root, "script/lib.mjs", "export function different(){}")
+    uncertain = imported("./lib")
+    assert not uncertain["edges"] and uncertain["unresolved"][0]["reason"] == "dynamic", uncertain
+    write(root, "script/lib.mjs", "export function leaf(){}")
+    assert imported("./lib.mjs")["nodes"][1]["path"] == "script/lib.mjs"
+    assert imported("./lib.js")["nodes"][1]["path"] == "script/lib.js"
+    assert imported("./lib")["ambiguous"]
+    write(root, "typescript/lib.js.ts", "export function leaf(){}")
+    explicit = graph("typescript/main.ts", "import {leaf} from './lib.js'; function run(){leaf()}", scope="typescript")
+    assert not explicit["edges"] and explicit["unresolved"][0]["reason"] == "notFound"
+    write(root, "pkg/__init__.py", "")
+    write(root, "pkg/mod.py", "def leaf(): pass\n")
+    for prefix in ("import pkg\nimport pkg.mod", "import pkg.mod\nimport pkg", "import pkg.mod"):
+        result = graph("package.py", prefix + "\ndef run(): pkg.mod.leaf()\n", scope="pkg")
+        assert result["nodes"][1]["path"] == "pkg/mod.py", result
+
+    write(root, "C.java", "class C {void /* MARKER */ f() {} void f(int n){}}")
+    candidates = call(dict(file="C.java", target="f"), "ambiguous")["candidates"]
+    assert [c["signature"] for c in candidates] == ["void f()", "void f(int n)"]
+    result = graph("I.java", "interface I { default void leaf(){} default void run(){leaf();} }")
+    assert not result["edges"] and result["unresolved"][0]["reason"] == "dynamic", result
+    result = graph("E.java", "enum E { A; public static void leaf(){} static void run(){leaf();} }")
+    assert result["nodes"][1]["qualifiedName"] == "E.leaf", result
+    write(root, "overflow.py", "def run():pass\ndef " + "x"*1025 + "():pass\n")
+    issue = call(dict(file="overflow.py", target="run"), "partial")
+    assert issue["limitsReached"] == ["analysis"] and "1024" in issue["diagnostics"][0]["message"]
+    result = graph("User.java", "record User(int id) { User {check();} static void check(){} }", "User.User")
+    assert result["nodes"][1]["qualifiedName"] == "User.check", result
+
+
 def budgets(root, call):
     args = dict(language="python", file="many.py", target="start", maxEdges=1024)
     write(root, "many.py", "def start():\n" + ("    " + "x"*700 + "()\n")*500)
@@ -248,6 +350,7 @@ def check(program, root, request, sizes):
     python_graph(root, call)
     cpp_graph(root, call)
     matrix(root, call)
+    lookup_boundaries(root, call)
     budgets(root, call)
 
 

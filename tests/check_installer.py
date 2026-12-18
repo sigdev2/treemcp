@@ -71,6 +71,16 @@ def check(root, package, xdg):
             [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
             function Invoke-WebRequest([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing) {
                 Copy-Item -LiteralPath (Join-Path $env:RELEASE ($Uri.Split('/')[-1])) -Destination $OutFile
+                if ($env:TEST_STAGE_LOCK -and $OutFile.EndsWith('SHA256SUMS')) {
+                    $global:held = [IO.File]::Open($OutFile, 'Open', 'Read', 'Read')
+                    if ($env:TEST_STAGE_LOCK -eq 'persistent') { throw 'Simulated download failure' }
+                }
+            }
+            # Release the real file lock on the first retry, without a timer race.
+            function Start-Sleep([int]$Milliseconds) {
+                Write-Host "Retry delay $Milliseconds"
+                if ($env:TEST_STAGE_LOCK -eq 'transient') { $global:held.Dispose() }
+                else { Microsoft.PowerShell.Utility\\Start-Sleep -Milliseconds $Milliseconds }
             }
             function Skip-PathUpdate([string]$Bin) {}
             Set-Alias Add-TreeMcpToPath Skip-PathUpdate
@@ -115,6 +125,15 @@ def check(root, package, xdg):
         assert not (cwd / xdg).exists()
     if xdg is not None:
         return
+    if WINDOWS:
+        env["TEST_STAGE_LOCK"] = "transient"
+        assert b"Retry delay 50" in install()
+        assert not list(data.glob(".install-*"))
+        env["TEST_STAGE_LOCK"] = "persistent"
+        failed = subprocess.run(command, env=env, cwd=cwd, capture_output=True, timeout=15)
+        assert failed.returncode and b"Simulated download failure" in failed.stderr, failed
+        assert b"Could not clean up" in failed.stdout and failed.stdout.count(b"Retry delay") == 4, failed
+        del env["TEST_STAGE_LOCK"]
     check_skill(install, home, project, env)
     program = target / "bin" / stable.name
     with program.open("ab") as output:

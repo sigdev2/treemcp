@@ -39,7 +39,7 @@ public:
                 names.insert(index.functions.at(id).name.section(index.separator, -1));
             }
             QSet<qsizetype> next;
-            QHash<qsizetype, bool> groupMatches;
+            QHash<const qsizetype*, bool> groupMatches;
             // Iterate in file and source order. A level never expands its own additions.
             for (qsizetype i = 0; i < index.sites.size(); ++i) {
                 if (full || index.stop.requested()) {
@@ -139,22 +139,22 @@ private:
         const Graph::Site& site,
         const QSet<qsizetype>& frontier,
         const QSet<QString>& names,
-        QHash<qsizetype, bool>& groups) const
+        QHash<const qsizetype*, bool>& groups) const
     {
         if (site.candidates.isEmpty()) {
             return names.contains(site.spelling.section("::", -1).section('.', -1).section("->", -1));
         }
-        // Definitions belong to one lookup group. Repeated calls to an
-        // overloaded function share this test even with thousands of candidates.
-        const auto first = site.candidates.first();
-        const auto found = groups.constFind(first);
+        // Exact module names and stems can share a first candidate. Cache
+        // by the shared, immutable candidate list for this expansion instead.
+        const auto group = site.candidates.constData();
+        const auto found = groups.constFind(group);
         if (found != groups.cend()) {
             return *found;
         }
         const bool matches = std::any_of(site.candidates.cbegin(), site.candidates.cend(), [&](qsizetype candidate) {
             return frontier.contains(candidate);
         });
-        groups.insert(first, matches);
+        groups.insert(group, matches);
         return matches;
     }
 
@@ -198,16 +198,11 @@ QJsonObject selectRoot(const Graph::Index& index, TSNode root, const QByteArray&
     QJsonArray candidates;
     bool clipped = false;
     const auto problem = [&](const QString& status, const QString& message) {
-        return QJsonObject { { "status", status },
-                             { "message", message },
-                             { "absenceSupported", false },
-                             { "next", status == "ambiguous" ? "chooseTarget" : "refreshTarget" },
-                             { "candidates", candidates },
-                             { "clipped", clipped },
-                             { "scanned",
-                               QJsonObject { { "files", QJsonArray { args.value("file") } },
-                                             { "filesTruncated", false },
-                                             { "treeBuilds", 1 } } } };
+        return QJsonObject {
+            { "status", status },          { "message", message },
+            { "absenceSupported", false }, { "next", status == "ambiguous" ? "chooseTarget" : "refreshTarget" },
+            { "candidates", candidates },  { "clipped", clipped }
+        };
     };
     if (index.full || index.incomplete || ts_node_has_error(root)) {
         auto reply = problem("partial", "Cannot establish a unique definition in an incomplete root index");
@@ -319,16 +314,22 @@ SingleFile::Result callGraph(
         }
         ++filesRead;
         const auto [tree, parseError] = parseTree(*bytes, grammar.language, stop);
-        ++treeBuilds;
         if (!tree) {
             return parseError;
         }
+        ++treeBuilds;
         const auto root = ts_tree_root_node(tree.get());
         if (ts_node_has_error(root)) {
             syntaxErrors = true;
             report(file, QStringLiteral("Syntax errors in source"), ScanFailure::File);
         }
-        index.collect(file, *bytes, root);
+        const auto issue = index.collect(file, *bytes, root);
+        if (!issue.isEmpty()) {
+            report(file, issue, ScanFailure::File);
+            if (!limits.contains("analysis")) {
+                limits.append("analysis");
+            }
+        }
         if (file == path) {
             selection = selectRoot(index, root, *bytes, rootId);
         }
@@ -344,7 +345,20 @@ SingleFile::Result callGraph(
     if (!error.isEmpty()) {
         return error;
     }
+    const auto scanSummary = [&] {
+        return QJsonObject { { "files", scanned },
+                             { "filesTruncated", filesClipped },
+                             { "filesRead", filesRead },
+                             { "treeBuilds", treeBuilds } };
+    };
     if (!selection.isEmpty()) {
+        selection.insert("scanned", scanSummary());
+        if (!limits.isEmpty()) {
+            for (const auto key : selection.value("limitsReached").toArray()) {
+                limits.append(key);
+            }
+            selection.insert("limitsReached", limits);
+        }
         selection.insert("hasSyntaxErrors", syntaxErrors);
         if (!diagnostics.isEmpty()) {
             selection.insert("diagnostics", diagnostics);
@@ -384,12 +398,7 @@ SingleFile::Result callGraph(
     index.resolve();
     GraphResult graph(index);
     auto output = graph.expand(rootId);
-    output.insert(
-        "scope",
-        QJsonObject { { "files", scanned },
-                      { "filesTruncated", filesClipped },
-                      { "filesRead", filesRead },
-                      { "treeBuilds", treeBuilds } });
+    output.insert("scope", scanSummary());
     if (index.full) {
         limits.append("index");
     }

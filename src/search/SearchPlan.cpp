@@ -68,16 +68,19 @@ QJsonObject scan(
     int parsed = 0;
     qsizetype fileBytes = 32 * 1024;
     qsizetype diagnosticBytes = 16 * 1024;
-    const auto report = [&](const QString& path, const QString& message, ScanFailure failure) {
-        partial = true;
-        if (failure == ScanFailure::FileLimit) {
-            limits.append("maxFiles");
-        }
+    const auto diagnose = [&](const QString& path, const QString& message) {
         if (diagnostics.size() >= 16 ||
             !SingleFile::appendEntry(diagnostics, { { "path", path }, { "message", message } }, diagnosticBytes))
         {
             clipped = true;
         }
+    };
+    const auto report = [&](const QString& path, const QString& message, ScanFailure failure) {
+        partial = true;
+        if (failure == ScanFailure::FileLimit) {
+            limits.append("maxFiles");
+        }
+        diagnose(path, message);
     };
     const auto collect = [&](const QString& path, const SourceRead& read) {
         if (const auto* error = std::get_if<QString>(&read)) {
@@ -107,7 +110,15 @@ QJsonObject scan(
             syntaxErrors = true;
             report(path, "Syntax errors in source", ScanFailure::File);
         }
-        search.collect(root, *source, path);
+        const auto issue = search.collect(root, *source, path);
+        if (!issue.isEmpty()) {
+            if (!limits.contains("analysis")) {
+                limits.append("analysis");
+            }
+            // Definitions mark only the groups that depend on the extractor.
+            partial |= plan.value("operation") == "metrics";
+            diagnose(path, issue);
+        }
     };
     if (plan.contains("file")) {
         const auto path = plan.value("file").toString();
@@ -123,7 +134,7 @@ QJsonObject scan(
             scope,
             [&](const QString& path, SelectedFile file) {
                 collect(path, std::move(file).read([&] { return stop.requested(); }));
-                return !stop.requested();
+                return !stop.requested() && !search.finished();
             },
             report,
             { plan.value("maxFiles").toInt(), [&] { return stop.requested(); }, nullptr, true });
@@ -348,7 +359,7 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
             return invalid("Duplicate definition kind");
         }
         if (kinds.size() > batchLimit) {
-            return invalid("Selected kinds exceed max-batch-queries");
+            return invalid("Selected kinds exceed max-batch-queries. Specify fewer kinds explicitly");
         }
         args.insert("kinds", kinds);
         args.insert("strategy", kinds.size() == 1 ? "structural_search" : "batch_search");
@@ -442,6 +453,11 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace& workspace, co
         if (lookup) {
             evidence = data.value("evidence").toObject();
         } else {
+            if (data.contains("issue")) {
+                data.insert(
+                    "diagnostics",
+                    QJsonArray { QJsonObject { { "path", plan.value("file") }, { "message", data.value("issue") } } });
+            }
             evidence.insert("entries", data.value("entries"));
             empty = data.value("entries").toArray().isEmpty();
         }

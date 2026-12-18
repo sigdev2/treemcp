@@ -115,10 +115,16 @@ public:
         walk(root, {}, 0);
         QJsonObject output { { "entries", entries },
                              { "truncated", truncated },
-                             { "incomplete", incomplete },
+                             { "incomplete", !issue.isEmpty() },
                              { "hasSyntaxErrors", ts_node_has_error(root) } };
-        if (!visit) {
+        if (!issue.isEmpty()) {
+            output.insert("issue", issue);
+        }
+        if (!visit && !emitDeclaration) {
             QJsonArray limits;
+            if (!issue.isEmpty()) {
+                limits.append("analysis");
+            }
             if (full) {
                 limits.append(entries.size() == maxEntries ? "maxEntries" : "outputBytes");
             }
@@ -147,8 +153,15 @@ private:
     QJsonArray entries;
     qsizetype remaining = SingleFile::ENTRY_BUDGET;
     bool truncated = false;
-    bool incomplete = false;
     bool full = false;
+    QString issue;
+
+    void markIncomplete(const QString& message = QStringLiteral("Incomplete declaration"))
+    {
+        if (issue.isEmpty()) {
+            issue = message;
+        }
+    }
 
     // Walk only header tokens, preserving punctuation and gaps between tokens.
     // Never take a raw slice through a block, even inside a default argument.
@@ -157,21 +170,22 @@ private:
         const auto type = typeOf(node);
         // Missing tokens have no spelling. The C++ grammar can insert one
         // before an empty braced default. Keep the actual tokens after it.
-        if (ts_node_is_missing(node) || type == "comment" || type == "line_continuation" ||
+        if (ts_node_is_missing(node) || isComment(type) || type == "line_continuation" ||
             type == "field_initializer_list")
         {
             return;
         }
         if (depth >= MAX_DEPTH || ts_node_is_error(node)) {
-            incomplete = true;
+            markIncomplete(depth >= MAX_DEPTH ? "Declaration depth limit reached" : "Syntax error in declaration");
             text.clipped = true;
             return;
         }
         if (type == "compound_statement" || type == "block" || type == "field_declaration_list" ||
-            type == "enumerator_list" || type == "lambda" || type == "lambda_expression" || type == "statement_block" ||
-            type == "class_body" ||
-            ((type == "arrow_function" || type == "function_expression") && ts_node_end_byte(node) <= end) ||
-            type == "func_literal")
+            type == "enumerator_list" || type == "statement_block" || type == "class_body" ||
+            ((type == "lambda" || type == "lambda_expression" || type == "closure_expression" ||
+              type == "arrow_function" || type == "function_expression" || type == "generator_function" ||
+              type == "func_literal") &&
+             ts_node_end_byte(node) <= end))
         {
             text.append(node, "...", limit);
             return;
@@ -210,13 +224,13 @@ private:
         } else {
             for (int depth = 0; typeOf(local) == "qualified_identifier"; ++depth) {
                 if (depth >= MAX_DEPTH || stop.requested()) {
-                    incomplete = true;
+                    markIncomplete("Declaration depth limit reached");
                     return {};
                 }
                 local = field(local, "name");
             }
             if (ts_node_is_null(local)) {
-                incomplete = true;
+                markIncomplete();
                 return {};
             }
             uint32_t end = ts_node_end_byte(nameNode);
@@ -229,10 +243,14 @@ private:
             Text qualifiedText;
             render(qualifiedText, nameNode, end, MAX_NAME_BYTES);
             if (qualifiedText.clipped || qualifiedText.bytes.isEmpty()) {
-                incomplete = true;
+                markIncomplete(
+                    qualifiedText.clipped ? "Declaration name exceeds 1024 UTF-8 bytes" : "Missing declaration name");
                 return {};
             }
             spelling = QString::fromUtf8(qualifiedText.bytes);
+            if (typeOf(nameNode) == "qualified_identifier") {
+                spelling.replace(" ::", "::").replace(":: ", "::");
+            }
             name = spelling;
             if (!ts_node_eq(local, nameNode)) {
                 Text localText;
@@ -247,10 +265,13 @@ private:
             qualified.prepend(parent.qualified + separator);
         }
         if (name.isEmpty() || qualified.isEmpty() || qualified.toUtf8().size() > MAX_NAME_BYTES) {
-            incomplete = true;
+            markIncomplete(
+                name.isEmpty() || qualified.isEmpty() ? "Missing declaration name"
+                                                      : "Qualified name exceeds 1024 UTF-8 bytes");
             return {};
         }
-        const bool container = kind == "class" || kind == "struct" || kind == "union";
+        const bool container = kind == "class" || kind == "struct" || kind == "union" || kind == "interface" ||
+            (language == "java" && kind == "enum");
         if (emitDeclaration) {
             const bool member = parent.member || typeOf(nameNode) == "qualified_identifier";
             if (!ts_node_is_null(local) &&
@@ -293,7 +314,7 @@ private:
         if ((python && ts_node_is_null(body)) ||
             ((python || kind == "function" || kind == "alias") && ts_node_is_null(name)))
         {
-            incomplete = true;
+            markIncomplete();
             return;
         }
         Text signature;
@@ -325,7 +346,7 @@ private:
             full = true;
             return;
         }
-        if (kind != "enum" && (!native || kind != "function")) {
+        if ((kind != "enum" || language == "java") && (!native || kind != "function")) {
             walk(body, *scope, depth + 1);
         }
     }
@@ -360,7 +381,7 @@ private:
                 }
                 const auto decl = declarator(item);
                 if (ts_node_is_null(decl.name)) {
-                    incomplete = true;
+                    markIncomplete();
                     return true;
                 }
                 Text signature = prefix;
@@ -384,7 +405,8 @@ private:
         const auto type = typeOf(node);
         QString kind;
         if (type == "function_declaration" || type == "generator_function_declaration" || type == "function_item" ||
-            type == "method_definition" || type == "method_declaration" || type == "constructor_declaration")
+            type == "method_definition" || type == "method_declaration" || type == "constructor_declaration" ||
+            type == "compact_constructor_declaration")
         {
             kind = ts_node_is_null(field(node, "body")) ? "prototype" : "function";
         } else if (type == "function_signature" || type == "function_signature_item" || type == "method_signature") {
@@ -417,7 +439,7 @@ private:
             {
                 const auto body = field(value, "body");
                 if (ts_node_is_null(body)) {
-                    incomplete = true;
+                    markIncomplete();
                     return;
                 }
                 Text signature;
@@ -439,10 +461,18 @@ private:
             definition(node, outer, parent, depth, kind);
             return;
         }
-        if (type != "program" && type != "source_file" && type != "class_body" && type != "interface_body" &&
-            type != "declaration_list" && type != "block" && type != "statement_block" && type != "constructor_body" &&
-            type != "type_declaration" && type != "export_statement" && type != "lexical_declaration" &&
-            type != "variable_declaration" && type != "statement_list" && !type.ends_with("_statement"))
+        // Rust blocks are expressions and may occur in initializers, arguments
+        // or match arms. A closure owns a separate, unnamed function body.
+        const bool rustExpression = language == "rust" && type != "closure_expression" &&
+            (type.ends_with("_expression") || type == "let_declaration" || type == "arguments" ||
+             type == "match_block" || type == "match_arm");
+        if (!rustExpression && type != "enum_body" && type != "enum_body_declarations" && type != "switch_body" &&
+            type != "switch_case" && type != "switch_default" && type != "catch_clause" && type != "finally_clause" &&
+            type != "else_clause" && type != "program" && type != "source_file" && type != "class_body" &&
+            type != "interface_body" && type != "declaration_list" && type != "block" && type != "statement_block" &&
+            type != "constructor_body" && type != "type_declaration" && type != "export_statement" &&
+            type != "lexical_declaration" && type != "variable_declaration" && type != "statement_list" &&
+            !type.ends_with("_statement"))
         {
             return;
         }
@@ -457,7 +487,7 @@ private:
     void walk(TSNode node, const Scope& parent, int depth, TSNode wrapper = TSNode {})
     {
         if (depth >= MAX_DEPTH) {
-            incomplete = true;
+            markIncomplete("Declaration depth limit reached");
             return;
         }
         const auto type = typeOf(node);
@@ -480,7 +510,7 @@ private:
                 if (!ts_node_is_null(inner)) {
                     walk(inner, parent, depth + 1, node);
                 } else {
-                    incomplete = true;
+                    markIncomplete();
                 }
                 return;
             }
@@ -530,7 +560,7 @@ private:
 
 } // namespace
 
-bool visitDeclarations(
+QString visitDeclarations(
     TSNode root,
     QByteArrayView source,
     const QJsonObject& arguments,
@@ -538,10 +568,10 @@ bool visitDeclarations(
     const DeclarationVisitor& visit)
 {
     const auto result = Outline(source, arguments, stop, nullptr, &visit).extract(root);
-    return !result.value("incomplete").toBool();
+    return result.value("issue").toString();
 }
 
-bool visitFunctions(
+QString visitFunctions(
     TSNode root,
     QByteArrayView source,
     const QJsonObject& arguments,
@@ -549,7 +579,7 @@ bool visitFunctions(
     const FunctionVisitor& visit)
 {
     const auto result = Outline(source, arguments, stop, &visit).extract(root);
-    return !result.value("incomplete").toBool();
+    return result.value("issue").toString();
 }
 
 QJsonObject fileSkeleton(TSNode root, QByteArrayView source, const QJsonObject& arguments, const SearchStop& stop)

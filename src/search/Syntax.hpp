@@ -12,6 +12,21 @@ inline std::string_view typeOf(TSNode node)
     return ts_node_is_null(node) ? "" : ts_node_type(node);
 }
 
+inline bool isComment(std::string_view type)
+{
+    return type == "comment" || type == "line_comment" || type == "block_comment" || type == "html_comment";
+}
+
+inline bool callable(std::string_view type)
+{
+    return type == "function_definition" || type == "function_declaration" ||
+        type == "generator_function_declaration" || type == "generator_function" || type == "function_item" ||
+        type == "method_definition" || type == "method_declaration" || type == "constructor_declaration" ||
+        type == "compact_constructor_declaration" || type == "lambda" || type == "lambda_expression" ||
+        type == "arrow_function" || type == "function_expression" || type == "func_literal" ||
+        type == "closure_expression";
+}
+
 inline TSNode field(TSNode node, std::string_view key)
 {
     if (ts_node_is_null(node)) {

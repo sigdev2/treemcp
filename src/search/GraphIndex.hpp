@@ -13,9 +13,11 @@ namespace treemcp::Graph {
 struct Target {
     QString domain;
     QString name;
+    bool inferExtension = false;
 };
 
 struct Bindings {
+    qsizetype parent = -1;
     QSet<QString> shadowed;
     QHash<QString, Target> imports;
 };
@@ -23,7 +25,8 @@ struct Bindings {
 struct File {
     QString path;
     QString domain;
-    Bindings bindings {};
+    QString scriptStem;
+    qsizetype scope;
 };
 
 struct Function {
@@ -32,12 +35,13 @@ struct Function {
     TSRange range;
     bool dynamic;
     bool internal;
-    qsizetype parent = -1;
-    Bindings bindings {};
+    qsizetype declaredIn = -1;
+    qsizetype bodyScope = -1;
 };
 
 struct Site {
     qsizetype caller;
+    qsizetype scope;
     QString spelling;
     TSRange range;
     QString reason;
@@ -46,7 +50,7 @@ struct Site {
 
 struct Index {
     explicit Index(const QJsonObject& options, const SearchStop& observer);
-    void collect(const QString& path, const QByteArray& source, TSNode root);
+    QString collect(const QString& path, const QByteArray& source, TSNode root);
     void resolve();
     bool charge(qsizetype characters);
 
@@ -56,6 +60,7 @@ struct Index {
     const bool native;
     const bool script;
     const QString separator;
+    QList<Bindings> scopes;
     QList<File> files;
     QList<Function> functions;
     QList<Site> sites;

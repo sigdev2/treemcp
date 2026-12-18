@@ -233,6 +233,19 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode, qsizety
                 }
             };
             setOffsetLimit(properties);
+            auto kinds = properties.value("kinds").toObject();
+            auto alternatives = kinds.value("anyOf").toArray();
+            auto list = alternatives.at(1).toObject();
+            const auto kindLimit = std::min(maxBatchQueries, list.value("maxItems").toInt());
+            list.insert("maxItems", kindLimit);
+            alternatives[1] = list;
+            kinds.insert("anyOf", alternatives);
+            if (kindLimit == 1) {
+                kinds.insert(
+                    "description",
+                    "Definitions only. Specify one kind explicitly when the language defaults to both class and function.");
+            }
+            properties.insert("kinds", kinds);
             if (!mode) {
                 properties.remove("projectRoot");
                 schema.insert("required", QJsonArray { "operation" });
@@ -246,6 +259,8 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode, qsizety
             setOffsetLimit(planFields);
             plan.insert("properties", planFields);
             fields.insert("plan", plan);
+            setItemLimit(fields, "plan", "kinds", kindLimit);
+            setItemLimit(fields, "evidence", "items", kindLimit);
             output.insert("properties", fields);
             descriptor.insert("outputSchema", output);
         }
