@@ -191,7 +191,12 @@ private:
     }
 
     std::optional<Scope>
-        add(const Scope& parent, const QString& kind, TSNode nameNode, TSNode range, const Text& signature)
+        add(const Scope& parent,
+            const QString& kind,
+            TSNode nameNode,
+            TSNode range,
+            const Text& signature,
+            TSNode body = TSNode {})
     {
         if (!visit && !emitDeclaration && entries.size() == maxEntries) {
             full = truncated = true;
@@ -250,7 +255,7 @@ private:
             const bool member = parent.member || typeOf(nameNode) == "qualified_identifier";
             if (!ts_node_is_null(local) &&
                 !(*emitDeclaration)(
-                    { kind, name, qualified, local, range, signature.bytes, signature.clipped, member }))
+                    { kind, name, qualified, local, range, signature.bytes, signature.clipped, member, body }))
             {
                 full = true;
                 return {};
@@ -312,7 +317,7 @@ private:
                 }
             }
         }
-        const auto scope = add(container, kind, name, outer, signature);
+        const auto scope = add(container, kind, name, outer, signature, body);
         if (!scope || ts_node_is_null(body)) {
             return;
         }
@@ -419,7 +424,7 @@ private:
                 if (!visit) {
                     render(signature, node, ts_node_start_byte(body), maxSignature);
                 }
-                auto scope = add(parent, "function", field(node, "name"), node, signature);
+                auto scope = add(parent, "function", field(node, "name"), node, signature, body);
                 if (scope) {
                     if (visit && !(*visit)(scope->qualified, node, value, body, false)) {
                         full = true;

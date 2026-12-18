@@ -1,6 +1,6 @@
 {
   "name": "symbol_search",
-  "description": "One search for definitions, a syntax node, a file API or calls. Verifies projectRoot directly. Cite zero-based startRow. Respect status and unresolvedDispatch. A complete answer needs no verification call.",
+  "description": "One search for definitions, a syntax node, a file API, metrics or calls. Verifies projectRoot directly. Cite zero-based startRow. Respect status and unresolvedDispatch. A complete answer needs no verification call.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -10,8 +10,8 @@
       },
       "operation": {
         "type": "string",
-        "enum": ["definitions", "outline", "callers", "callees", "node_at"],
-        "description": "Names: definitions with file or scope. Syntax at a position: node_at with file, language and startByte or row + column. File API: outline with file. Who calls a method: callers. Calls from a function: callees. Both directions take file, target and scope and return the root definition."
+        "enum": ["definitions", "outline", "callers", "callees", "node_at", "metrics"],
+        "description": "Names: definitions with file or scope. Line counts and complexity: metrics with file or scope, details for individual functions. Syntax at a position: node_at with file, language and startByte or row + column. File API: outline with file. Who calls a method: callers. Calls from a function: callees. Both directions take file, target and scope and return the root definition."
       },
       "language": {
         "type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java"],
@@ -42,7 +42,7 @@
         ]
       },
       "name": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024, "description": "Exact local spelling for definitions."},
-      "details": {"type": "boolean", "description": "Include supported qualified names and signatures in definitions."},
+      "details": {"type": "boolean", "description": "Include definition signatures or per-function metrics."},
       "row": {"type": "integer", "minimum": 0, "maximum": 8388608},
       "column": {"type": "integer", "minimum": 0, "maximum": 8388608, "description": "Zero-based UTF-8 byte column."},
       "maxAncestors": {"type": "integer", "minimum": 0, "maximum": 32},
@@ -100,7 +100,7 @@
       "plan": {
         "type": "object",
         "properties": {
-          "operation": {"type": "string", "enum": ["definitions", "outline", "callers", "callees", "node_at"]},
+          "operation": {"type": "string", "enum": ["definitions", "outline", "callers", "callees", "node_at", "metrics"]},
           "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java"]},
           "file": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
           "scope": {
@@ -130,8 +130,8 @@
           "include": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512}},
           "exclude": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512}},
           "deadlineMs": {"type": "integer", "minimum": 1, "maximum": 300000, "default": 30000},
-          "fields": {"type": "string", "enum": ["names", "calls", "signatures", "syntax"]},
-          "strategy": {"type": "string", "enum": ["file_skeleton", "call_graph", "node_at", "structural_search", "batch_search"]},
+          "fields": {"type": "string", "enum": ["names", "calls", "signatures", "syntax", "summary", "functions"]},
+          "strategy": {"type": "string", "enum": ["file_skeleton", "file_metrics", "call_graph", "node_at", "structural_search", "batch_search"]},
           "kinds": {"type": "array", "items": {"type": "string", "enum": ["class", "function", "method", "type", "variable", "import"]}, "maxItems": 6}
         },
         "required": ["operation", "language", "strategy", "fields", "deadlineMs"],
@@ -176,6 +176,27 @@
       "evidence": {
         "type": "object",
         "properties": {
+          "totals": {"$ref": "#/$defs/metrics"},
+          "files": {
+            "type": "array", "maxItems": 2048,
+            "items": {"$ref": "#/$defs/metrics", "required": ["path"]}
+          },
+          "functions": {
+            "type": "array", "maxItems": 1024,
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {"type": "string"},
+                "qualifiedName": {"type": "string", "maxLength": 1024},
+                "range": {"$ref": "#/$defs/range"},
+                "lines": {"type": "integer", "minimum": 0},
+                "complexity": {"type": "integer", "minimum": 1},
+                "maxNesting": {"type": "integer", "minimum": 0}
+              },
+              "required": ["path", "qualifiedName", "range", "lines", "complexity", "maxNesting"],
+              "additionalProperties": false
+            }
+          },
           "node": {"$ref": "#/$defs/syntaxNode"},
           "ancestors": {"type": "array", "items": {"$ref": "#/$defs/syntaxNode"}, "maxItems": 32},
           "children": {"type": "array", "items": {"$ref": "#/$defs/syntaxNode"}, "maxItems": 64},
@@ -295,6 +316,25 @@
     "required": ["status", "next", "absenceSupported"],
     "additionalProperties": false,
     "$defs": {
+      "metrics": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string"},
+          "totalLines": {"type": "integer", "minimum": 0},
+          "blankLines": {"type": "integer", "minimum": 0},
+          "codeLines": {"type": "integer", "minimum": 0},
+          "commentLines": {"type": "integer", "minimum": 0},
+          "declarations": {"type": "integer", "minimum": 0},
+          "functions": {"type": "integer", "minimum": 0},
+          "errorNodes": {"type": "integer", "minimum": 0},
+          "missingNodes": {"type": "integer", "minimum": 0},
+          "longestFunctionLines": {"type": "integer", "minimum": 0},
+          "maxComplexity": {"type": "integer", "minimum": 1},
+          "maxNesting": {"type": "integer", "minimum": 0}
+        },
+        "required": ["totalLines", "blankLines", "codeLines", "commentLines", "declarations", "functions", "errorNodes", "missingNodes"],
+        "additionalProperties": false
+      },
       "syntaxNode": {
         "type": "object",
         "properties": {

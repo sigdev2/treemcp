@@ -165,6 +165,14 @@ one tree cursor toward that byte. Keep at most the selected node and
 Read children only on request and extract text only for the selected
 node. [Position and limit rules](../user/tools.md#inspect-a-syntax-node)
 
+[Metrics](../user/tools.md#measure-source-code) share the definitions scan.
+A cursor streams comment ranges into a line counter. The outline visitor
+lends each named declaration and body to a second walk that skips nested
+callables. Keep only running sums, maxima, traversal state and bounded
+display lists. Detail clipping never stops aggregation. Query explanations
+inspect the same validated `TSQuery` before it leaves the worker. They
+create no match cursor and open no source.
+
 Outlines reuse the skeleton extractor. Call traces share the graph admission
 slot. A unique definition needs no outline. For signature selection and
 ambiguous names the graph compares skeleton signatures and indexed ranges
@@ -202,10 +210,9 @@ for implementation status.
 - Bundle versioned, reviewed `symbol_search` templates with the executable.
   Select templates by grammar and symbol kind; bind names as data rather than
   interpolating arbitrary query fragments. Do not load user-supplied templates.
-- Compute `file_metrics` and `query_explain` deterministically. Document
+- Compute `symbol_search` metrics and `query_validate` explanations deterministically. Document
   grammar-specific metrics and unsupported cases. Query explanations use the
-  existing query compiler and predicate contract, not an LLM or a compiler
-  for the source language. Static complexity warnings are heuristic.
+  existing query compiler and predicate contract. Static complexity warnings are heuristic.
 
 ### Admission and resource accounting
 
@@ -217,9 +224,9 @@ actual arguments and declared bounds, not just its tool name.
 | Workload | Examples |
 | --- | --- |
 | Catalog/control | `languages` (retain existing control handling) |
-| Query-only | `query_validate`, `query_explain` |
+| Query-only | `query_validate` with or without explanation |
 | Single input | `syntax_tree`, `node_at`, outlines, single-file metrics and searches |
-| Scoped scan | Scoped `structural_search`, `symbol_search`, `file_metrics` |
+| Scoped scan | Scoped `structural_search`, `symbol_search` including metrics |
 | Heavy aggregation | `batch_search`, call traces |
 
 Each file job occupies one of W worker slots, including an inline loan to

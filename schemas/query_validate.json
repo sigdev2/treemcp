@@ -1,6 +1,6 @@
 {
   "name": "query_validate",
-  "description": "Compile a Tree-sitter query and check its predicates for one language.",
+  "description": "Compile a Tree-sitter query and check its predicates without reading source. Set explain for captures, predicates and cost warnings.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -9,6 +9,7 @@
         "type": "string",
         "enum": ["cpp", "python", "c", "rust", "javascript", "typescript", "tsx", "go", "java"]
       },
+      "explain": {"type": "boolean", "description": "Include static metadata and heuristic warnings for valid queries."},
       "query": {
         "type": "string",
         "minLength": 1,
@@ -24,6 +25,41 @@
     "properties": {
       "valid": { "type": "boolean" },
       "patternCount": { "type": "integer", "minimum": 1 },
+      "explanation": {
+        "type": "object",
+        "properties": {
+          "supportedPredicates": {"type": "array", "items": {"enum": ["eq?", "not-eq?", "any-of?"]}, "maxItems": 3},
+          "captureCount": {"type": "integer", "minimum": 0},
+          "truncated": {"type": "boolean"},
+          "patterns": {
+            "type": "array", "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "startByte": {"type": "integer", "minimum": 0},
+                "captures": {
+                  "type": "array", "maxItems": 64,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {"type": "string", "maxLength": 65536},
+                      "quantifier": {"enum": ["one", "optional", "oneOrMore", "zeroOrMore"]}
+                    },
+                    "required": ["name", "quantifier"],
+                    "additionalProperties": false
+                  }
+                },
+                "predicates": {"type": "array", "items": {"enum": ["eq?", "not-eq?", "any-of?"]}, "maxItems": 64},
+                "warnings": {"type": "array", "items": {"enum": ["leadingWildcard", "multipleRoots", "repeatedCapture"]}, "maxItems": 3}
+              },
+              "required": ["startByte", "captures", "predicates", "warnings"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["supportedPredicates", "captureCount", "truncated", "patterns"],
+        "additionalProperties": false
+      },
       "diagnostic": {
         "type": "object",
         "properties": {
@@ -37,7 +73,7 @@
     "required": ["valid"],
     "oneOf": [
       { "properties": { "valid": { "const": true } }, "required": ["patternCount"], "not": { "required": ["diagnostic"] } },
-      { "properties": { "valid": { "const": false } }, "required": ["diagnostic"], "not": { "required": ["patternCount"] } }
+      { "properties": { "valid": { "const": false } }, "required": ["diagnostic"], "not": { "anyOf": [{"required": ["patternCount"]}, {"required": ["explanation"]}] } }
     ],
     "additionalProperties": false
   }

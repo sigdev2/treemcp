@@ -32,7 +32,7 @@ def fixtures(root, holdout):
     return count
 
 
-def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=False):
+def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=False, analysis=False):
     def plan(operation, **kw):
         return dict(name="symbol_search", arguments=dict(projectRoot=str(root), operation=operation, **kw))
 
@@ -53,6 +53,10 @@ def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=Fals
             node=plan("node_at", file="src/f000.py", language="python", startByte=4, maxTextBytes=32),
             definitions=plan("definitions", language="python", scope=["src", "src/f000.py"],
                              kinds=["function", "class", "type", "method", "import"], details=True))
+    if analysis:
+        cases.update(
+            explain=dict(name="query_validate", arguments=dict(validate["arguments"], explain=True)),
+            metrics=plan("metrics", language="python", scope=["src", "src/f000.py"], details=True))
     flags = ["--workers", str(workers), "--max-batch-queries", "64"]
     if cap:
         flags += ["--max-file-size", str(cap*MIB)]
@@ -91,6 +95,13 @@ def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=Fals
                     assert size > 400000 and receive()[0]["id"] == ping
                 if name == "query":
                     assert data["valid"]
+                elif name == "explain":
+                    assert data["valid"] and data["explanation"]["captureCount"] == 1
+                    assert not data["explanation"]["truncated"]
+                elif name == "metrics":
+                    assert data["status"] == "complete" and data["scanned"]["filesRead"] == count
+                    assert data["scanned"]["treeBuilds"] == count and len(data["evidence"]["functions"]) == count
+                    assert data["evidence"]["totals"]["codeLines"] == 401*count
                 elif name in ("scope", "single"):
                     assert len(data["matches"]) == (count if name == "scope" else 4)
                 elif "stats" in data:
@@ -149,6 +160,8 @@ def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=Fals
             heavy = search(path="high.py" if cap else "dense.py")
             if symbols:
                 heavy = plan("definitions", file="dense.py", kinds=["method", "variable"], details=True)
+            if analysis:
+                heavy = plan("metrics", file="dense.py", details=True)
             ids = [send("tools/call", heavy) for _ in range(18)]
             for ident in ids[14:]:
                 reply, _ = receive()
@@ -174,7 +187,9 @@ def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=Fals
                 s["queueUs"] = (evt["dequeued"]["timeNs"] - evt["admitted"]["timeNs"])//1000
                 phases = evt["finished"]["phases"]
                 s["readParse"] = [phases[x]["calls"] for x in ("read", "parse")]
-                if s["case"] in ("node", "definitions"):
+                if s["case"] == "explain":
+                    assert s["readParse"] == [0, 0] and phases["compile"]["calls"] == 1, s
+                if s["case"] in ("node", "definitions", "metrics"):
                     assert s["readParse"] == [s["counts"]]*2, s
         metrics = {key: [e["bytes"] for e in events if e["event"] == key]
                    for key in ("graphIndexBytes", "batchTextBytes", "parseAllocationBytes")}
@@ -219,13 +234,14 @@ def main():
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--holdout", action="store_true")
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--analysis", action="store_true", help="Measure metrics and query explanation")
     parser.add_argument("--symbols", action="store_true", help="Exercise stage 9 on a candidate build")
     parser.add_argument("--sizes", action="store_true")
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 2, 4, 8])
     args = parser.parse_args()
-    if args.symbols and (args.sizes or args.reference):
-        parser.error("--symbols requires a candidate without --sizes or --reference")
+    if (args.analysis or args.symbols) and (args.sizes or args.reference):
+        parser.error("--analysis and --symbols require a candidate without --sizes or --reference")
     if args.repeats < 1 or args.reference and (args.sizes or args.profile):
         parser.error("Use positive repeats and compare reference builds only in the default Release matrix")
     runs = []
@@ -241,7 +257,8 @@ def main():
                     if not program or (cap and label == "reference"):
                         continue
                     print(label, workers, cap, flush=True)
-                    run = exercise(program.resolve(), workers, root, count, args.repeats, args.profile, cap, args.symbols)
+                    run = exercise(program.resolve(), workers, root, count, args.repeats, args.profile, cap, args.symbols,
+                                   args.analysis)
                     runs.append(dict(build=label, sha256=hashlib.sha256(program.read_bytes()).hexdigest(), **run))
                     args.output.write_text(json.dumps(dict(files=count, runs=runs))+"\n")
     check(runs)

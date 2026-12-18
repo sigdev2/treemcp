@@ -32,6 +32,8 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                 "languages": [{}],
                 "query_validate": [
                     {"language": "python", "query": query},
+                    {"language": "python", "query": query, "explain": True},
+                    {"language": "python", "query": "(unknown_node)", "explain": True},
                     {"language": "python", "query": "(unknown_node)"},
                 ],
                 "syntax_tree": [{"language": "python", "source": source}, {"language": "python", "path": "example.py"}],
@@ -42,6 +44,8 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                                    "row": 0, "column": 4, "maxTextBytes": 16, "maxChildren": 8},
                                   {"operation": "definitions", "file": "example.py", "details": True,
                                    "name": "answer", "kinds": ["function", "method", "variable", "import"]},
+                                  {"operation": "metrics", "file": "example.py", "details": True},
+                                  {"operation": "metrics", "scope": ".", "language": "python", "details": True},
                                   {"operation": "outline", "file": "example.py"},
                                   {"operation": "outline", "language": "cpp", "file": "example.h"},
                                   {"operation": "callers", "target": "answer", "file": "example.py", "scope": ["."]}],

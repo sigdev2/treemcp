@@ -8,9 +8,9 @@ workspace mode's requirements and the active batch limit.
 
 | I want to…                                      | Tool                                                      | Arguments                                                                                           |
 | ----------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Ask for definitions, a syntax node, a file API or calls | [symbol_search](../../schemas/symbol_search.json) | `operation`, `file` or `scope`, and `target` for calls. [Examples](#plan-a-search) |
+| Ask for definitions, a syntax node, a file API, metrics or calls | [symbol_search](../../schemas/symbol_search.json) | `operation`, `file` or `scope`, and `target` for calls. [Examples](#plan-a-search) |
 | See which languages and extensions I can search | [languages](../../schemas/languages.json)                 | None                                                                                                |
-| Check a query before searching                  | [query_validate](../../schemas/query_validate.json)       | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset.                          |
+| [Check or explain a query](#explain-a-query)                  | [query_validate](../../schemas/query_validate.json)       | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset.                          |
 | Learn the node types in a snippet or file       | [syntax_tree](../../schemas/syntax_tree.json)             | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
 | Find one syntax pattern                         | [structural_search](../../schemas/structural_search.json) | `language`, `query`, and one of `source`, `path` or `paths`                                         |
 | Find several patterns in the same files         | [batch_search](../../schemas/batch_search.json)           | `paths` and a list of queries, each with its own `id`, `language` and `query`                       |
@@ -46,6 +46,7 @@ call is needed. A CLI example using JSON follows.
 | --- | --- | --- |
 | `definitions` | One `file` or a `scope`, optional `kinds`, `name` and `details`. | [Per-kind status and matches](#find-definitions-by-name) in `evidence.items`. |
 | `node_at` | One `file`, explicit `language` and a byte position. | [Named node, parents and optional children or text](#inspect-a-syntax-node). |
+| `metrics` | One `file` or a `scope`, optional `details`. | [Line counts, declarations and complexity](#measure-source-code) in `evidence.totals`, with file and function breakdowns. |
 | `outline` | One `file` | [Signatures and lexical parents](#outline-a-file) in `evidence.entries`. |
 | `callers`, `callees` | Definition `file`, search `scope` and `target` | [Calls](#trace-callers-and-callees) in `evidence.nodes` and `evidence.edges`, plus ambiguous and unresolved sites. |
 
@@ -107,6 +108,74 @@ with `filesTruncated` if the list itself exceeded the budget. A file
 limit can leave a partial scan with no clipped evidence. Check the status
 of each item in a mixed result. An empty syntactic graph cannot rule out
 runtime callers.
+
+## Measure source code
+
+```sh
+treemcp search metrics --file src/worker.py --details
+treemcp search metrics --language python --scope src --exclude 'src/generated/**' --max-files 50
+```
+
+For MCP use `symbol_search` with the project root. For CLI JSON omit `projectRoot`.
+
+```json
+{"projectRoot":"/work/app","operation":"metrics","language":"python","scope":"src","details":true,"maxEntries":100}
+```
+
+Read `evidence.totals` for the whole selection. A scope also returns
+`evidence.files` in scan order. Overlapping paths count once. For a review
+request `details` to list functions with path, qualified name, declaration
+range, physical `lines`, `complexity` and `maxNesting`. Start with functions
+that combine deep nesting and many decisions. Use the ranges to inspect
+them before recommending changes.
+
+- `totalLines` is the sum of `blankLines`, `codeLines` and `commentLines`.
+  LF ends a line, including CRLF. Count a final unterminated line once.
+  An empty file has zero lines. Space, tab, CR, vertical tab and form feed
+  are whitespace. A lone CR does not split a line.
+- A non-whitespace byte outside a grammar comment makes the line code,
+  including a line with a trailing comment. Remaining lines touched by a
+  comment count as comment-only, including empty lines inside block
+  comments. Other lines are blank. Comment delimiters inside strings and
+  Python docstrings count as code.
+- `declarations` counts named [outline declarations](#outline-a-file) before
+  display limits. `functions` counts those with function bodies, including
+  supported methods and nested functions. A function spans the rows touched
+  by its declaration, including wrappers and nested bodies. Nested spans
+  can overlap. File line counts always count each row once.
+- `longestFunctionLines`, `maxComplexity` and `maxNesting` are maxima over
+  functions. They are absent when there are no measured functions. Zero
+  nesting means a measured body has no counted decisions.
+- `errorNodes` and `missingNodes` count parser recovery nodes. Syntax errors,
+  skipped files or exhausted traversal limits make the result `partial`.
+  Treat counts from recovered trees as provisional. For example, the C++
+  grammar can insert missing nodes at valid `= {}` defaults. `analysis` in
+  `limitsReached` indicates incomplete declaration extraction or a walk
+  beyond 256 syntax levels. An empty scope gives `empty`. An empty file
+  gives `complete` with zero counts.
+
+Complexity starts at one per function. Add one per decision node in the
+body, skipping nested callables. Nesting counts the most decision nodes on
+one syntax path. An `else if` represented as a nested `if` increases depth.
+Boolean operators, plain `else`, early returns and unlisted nodes add
+nothing. This syntactic score cannot measure runtime paths or cognitive
+complexity. There is no metric selector. Unsupported options are rejected.
+
+| Grammar | Decision node types |
+| --- | --- |
+| Python | `if_statement`, `elif_clause`, `for_statement`, `while_statement`, `conditional_expression`, `except_clause`, `case_clause` |
+| C | `if_statement`, `for_statement`, `while_statement`, `do_statement`, `conditional_expression`, `case_statement` (including default) |
+| C++ | C nodes plus `for_range_loop` and `catch_clause` |
+| Rust | `if_expression`, `for_expression`, `while_expression`, `loop_expression`, `match_arm` |
+| JavaScript, TypeScript, TSX | `if_statement`, `for_statement`, `for_in_statement`, `while_statement`, `do_statement`, `ternary_expression`, `catch_clause`, `switch_case` |
+| Go | `if_statement`, `for_statement`, `expression_case`, `type_case` |
+| Java | `if_statement`, `for_statement`, `enhanced_for_statement`, `while_statement`, `do_statement`, `ternary_expression`, `catch_clause`, `switch_label` (including default) |
+
+With `details`, `maxEntries` limits functions across all files (default 256,
+range 1?1024). File and function lists have separate 64 and 96 KiB limits
+(`fileBytes` and `functionBytes`). Clipping shortens the lists only.
+A `partial` status takes priority over `clipped`. Check both before drawing
+conclusions about the whole scope.
 
 ## Find definitions by name
 
@@ -250,6 +319,36 @@ Predicates on a pattern must all pass. Comparisons use the full capture text.
 Reference captures from the same pattern. An absent optional capture has zero
 occurrences. Use `query_validate` for syntax and predicate diagnostics.
 Other predicates (including `#match?`) and directives are unsupported.
+
+## Explain a query
+
+Use `query_validate` with only `language` and `query` for validity and
+pattern count or the first error and its zero-based UTF-8 byte offset.
+Set `explain` to inspect the compiled patterns. Neither mode accepts
+source, a file or a workspace ID. Neither runs a search.
+
+```sh
+treemcp call query_validate --args '{"language":"python","query":"(_) @item","explain":true}'
+```
+
+With `explain: true`, a valid query adds `explanation` with the distinct `captureCount`,
+`supportedPredicates` and `patterns` in source order. Each pattern reports
+its UTF-8 `startByte`, capture names without `@`, quantifiers (`one`,
+`optional`, `zeroOrMore`, `oneOrMore`), predicate names in use and
+heuristic warnings. The example captures each named node as `item`.
+
+| Warning | What to check |
+| --- | --- |
+| `leadingWildcard` | The first node after grouping is `(_)` (named nodes) or `_` (also anonymous tokens). A more specific type may reduce matches. |
+| `multipleRoots` | Tree-sitter reports a pattern without a single fixed root. Check sibling sequences and repetition. |
+| `repeatedCapture` | A capture may occur more than once per match. Check how much text each result can include. |
+
+Warnings cannot predict cost on a particular file. They never invalidate
+a query. Both modes enforce the predicate rules above. Invalid queries return the same diagnostic without an explanation.
+Check `explanation.truncated` for omitted metadata. The response includes
+up to 64 patterns within 64 KiB of pattern entries and up to 64 captures
+and 64 predicate names per pattern. Overall pattern and capture counts
+remain exact.
 
 ## Workspace files
 

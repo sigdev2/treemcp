@@ -36,7 +36,8 @@ def check_deadlines(executable, root):
         def plan(operation, **args):
             return dict(name="symbol_search", arguments=dict(operation=operation, projectRoot=str(root), **args))
 
-        for timed_request in [plan("node_at", file="big.py", language="python", startByte=0),
+        for timed_request in [plan("metrics", file="big.py", details=True),
+                              plan("node_at", file="big.py", language="python", startByte=0),
                               plan("definitions", file="big.py"),
                               plan("definitions", file="big.py", kinds=["method", "variable", "import"]),
                               plan("outline", file="big.py"),
@@ -44,7 +45,8 @@ def check_deadlines(executable, root):
             timed_request["arguments"]["deadlineMs"] = 5
             expired = request("tools/call", timed_request)["structuredContent"]
             assert expired["status"] == "failed" and expired["limitsReached"] == ["deadlineMs"]
-        for spec in (plan("node_at", language="python", file="big.py", startByte=0),
+        for spec in (plan("metrics", scope=".", language="python"),
+                     plan("node_at", language="python", file="big.py", startByte=0),
                      plan("definitions", file="big.py"),
                      plan("definitions", file="big.py", details=True, kinds=["function", "variable"])):
             active = send("tools/call", spec)
@@ -61,9 +63,13 @@ def check_deadlines(executable, root):
         assert request("ping", {}) == {}
         cancel(send, skeleton)
         running = send("tools/call", search(path="big.py"))
-        result = request("tools/call", {"name": "query_validate", "arguments": {
-            "language": "cpp", "query": "(identifier)", "deadlineMs": 20}})
-        assert result["isError"] and "deadline" in result["content"][0]["text"]
+        for explain in (False, True):
+            validation = dict(name="query_validate", arguments=dict(
+                language="cpp", query="(identifier)", explain=explain, deadlineMs=20))
+            result = request("tools/call", validation)
+            assert result["isError"] and "deadline" in result["content"][0]["text"]
+        validation["arguments"]["deadlineMs"] = 30000
+        cancel(send, send("tools/call", validation))
         queued = send("tools/call", search(source="cancel_me"))
         cancel(send, queued)
         cancel(send, running)

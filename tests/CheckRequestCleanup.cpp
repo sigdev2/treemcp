@@ -57,6 +57,8 @@ int main()
     for (const auto& name : { QStringLiteral("structural_search"),
                               QStringLiteral("batch_search"),
                               QStringLiteral("definitions"),
+                              QStringLiteral("metrics"),
+                              QStringLiteral("query_validate"),
                               QStringLiteral("node_at"),
                               QStringLiteral("outline"),
                               QStringLiteral("callees") })
@@ -64,7 +66,8 @@ int main()
         // Warm Qt resource and thread-local initialization before observing the next request.
         for (const bool measure : { false, true }) {
             const QByteArray identifier = measure ? "expected" : "warmup";
-            const QByteArray source = (name == "outline" || name == "callees" || name == "definitions")
+            const QByteArray source =
+                (name == "outline" || name == "callees" || name == "definitions" || name == "metrics")
                 ? "def " + identifier + "(): " + identifier + "()"
                 : identifier;
             if (!file.open(QIODevice::WriteOnly) || file.write(source) != source.size()) {
@@ -80,10 +83,13 @@ int main()
             } else {
                 args = query;
             }
-            const bool planned = name == "callees" || name == "outline" || name == "definitions" || name == "node_at";
+            const bool planned = name == "callees" || name == "outline" || name == "definitions" || name == "node_at" ||
+                name == "metrics";
             if (planned) {
                 args = { { "operation", name }, { "file", "source.py" }, { "projectRoot", directory.path() } };
-                if (name == "node_at") {
+                if (name == "metrics") {
+                    args.insert("details", true);
+                } else if (name == "node_at") {
                     args.insert("language", "python");
                     args.insert("startByte", 0);
                     args.insert("maxTextBytes", 32);
@@ -94,6 +100,9 @@ int main()
                     args.insert("scope", ".");
                     args.insert("target", QString::fromLatin1(identifier));
                 }
+            } else if (name == "query_validate") {
+                args.insert("explain", true);
+                args.insert("query", QString::fromLatin1("(identifier) @" + identifier));
             } else {
                 args.insert("paths", QJsonArray { "." });
             }
@@ -135,6 +144,11 @@ int main()
                     actual = items.at(1).toObject().value("matches").toArray().at(0).toObject().value("name");
                 } else if (name == "node_at") {
                     actual = data.value("node").toObject().value("text");
+                } else if (name == "metrics") {
+                    actual = data.value("functions").toArray().at(0).toObject().value("qualifiedName");
+                } else if (name == "query_validate") {
+                    const auto patterns = data.value("explanation").toObject().value("patterns").toArray();
+                    actual = patterns.at(0).toObject().value("captures").toArray().at(0).toObject().value("name");
                 } else if (name == "outline") {
                     actual = data.value("entries").toArray().at(0).toObject().value("name");
                 } else {

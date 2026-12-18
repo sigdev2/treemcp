@@ -18,6 +18,7 @@ ASan/UBSan, TSan and fuzz jobs. CI checks formatting with clang-format 15.
 | Batch results | Compare 16 queries over 1,000 files and two over 10,000 with independent singles and known captures. Verify one read per unique file and one parse per file/grammar, even with overlapping paths. Invalid request structures fail before reads and invalid items leave valid items usable. | `batch.corpus`, `batch.correctness`, Linux `batch.shared-work` |
 | File skeletons | Compare both transports to hand-labelled Python and C++ declarations, signatures and ranges. Verify nesting, overloads, body omission, freshness and independent output, extraction and syntax flags. | `search.skeleton`, [token measurements](#file-skeleton-token-cost) |
 | Syntax and definitions | Compare all advertised definition kinds and node positions across nine grammars. Check spelling and declaration ranges, literal filtering before limits, clipping, edits and recovery. | `search.symbols`, `search.plan`, `scheduler.stdio`, [stage 9 results](symbol-trials.md) |
+| Source metrics and explanations | Check hand-counted lines, declarations, nested decisions, syntax recovery, aggregate limits, shared compiler diagnostics and bounded warnings across all grammars. | `search.analysis`, `scheduler.stdio-gates`, [stage 10 results](analysis-trials.md) |
 | Call graphs | Check direct and multi-hop calls, identical names, recursion, diamonds, dynamic and ambiguous sites, cancellation, freshness and limits. Compare both transports on all nine grammars. | `search.graph`, `scheduler.stdio`, Linux `batch.shared-work`, [incoming search measurements](#incoming-call-graph) |
 | Budgets and scheduling | Require identical bounded selection at 1/2/4/8 workers. Check partial results, full wire bytes, deadlines, cancellation, cleanup, overload recovery and interactive progress. | `batch.correctness`, `scheduler.workers`, `scheduler.stdio`, Linux `search.parallel-order` |
 | Client integration | Discover the skill, call the intended tools, verify locations and handle partial results, rejected paths and fallback. | `search.queries` for the paired MCP and CLI examples, `search.cli` for shell syntax, [OpenCode scenarios](#opencode) for real-client calls |
@@ -44,13 +45,23 @@ Run from the checkout with the binary's runtime libraries available.
 | Process trace | Run `python -B tests/check_process_trace.py <binary> <new-output-dir>`. Linux needs strace and setpriv for root. Windows needs `--nttrace <path-to-NtTrace64.exe>` and the matching NtTrace.cfg beside it. [NtTrace 1.1](https://github.com/rogerorr/NtTrace/releases/tag/v1.1) |
 | Coverage | Configure a fresh Debug tree with `-DCMAKE_CXX_FLAGS=--coverage -fprofile-update=atomic` as one CMake argument. Build, run all CTest suites, then run `python scripts/test-coverage.py <build-dir> --missed` with matching gcov. Platform and compiler affect the denominator. |
 
+## Metrics and query diagnostics
+
+Run `search.analysis` for the [hand-labelled fixtures](../../tests/check_analysis.py).
+Compare normal and explained validation, a scoped scan and a single file
+through MCP and CLI. Run the mixed Release matrix with
+`python -B scripts/qualify-runtime.py <binary> samples.json --analysis`.
+Repeat on a separate build with `TREEMCP_SEARCH_PROFILE=ON` and add
+`--profile` to verify one read and parse per selected file and one compile
+without reads or parses for the explanation. [Stage 10 evidence](analysis-trials.md)
+
 ## Position and definition searches
 
 `search.symbols` runs [independent fixtures](../../tests/check_symbols.py)
 over CLI and MCP. `search.queries` checks the shipped examples, including
 the method-to-node sequence. `scheduler.stdio-gates` fills the admission
 budget with a node lookup, six definition kinds and competing work.
-The read-only trace expects nine source reads including the lookup.
+The read-only trace expects ten source reads including the lookup and metrics.
 
 Run the [runtime driver](../../scripts/qualify-runtime.py) with
 `python -B scripts/qualify-runtime.py <release-binary> samples.json --symbols`.
@@ -241,8 +252,8 @@ structural-search skill as each capability ships. Preserve the existing release 
 | Outlines and call graphs | Hand-labelled outlines and graphs; overloads, nesting, qualification, imports, cycles, ambiguity, unresolved calls, stale roots, bounded expansion and no leakage of omitted bodies. |
 | `node_at` | Hand-labelled positions in nested nodes, punctuation, whitespace, empty inputs, UTF-8 multibyte boundaries, EOF, malformed source and invalid coordinates; bounded parent/child context. |
 | `symbol_search` | Per-grammar and symbol-kind fixtures, exact names and qualification rules, negative matches, template coverage, safe literal binding, traversal filters and consistent clipping/partial flags. |
-| `file_metrics` | Hand-calculated values for empty and mixed-line-ending files, multiline comments, nested declarations, branches, syntax errors and unsupported metrics; deterministic aggregation without double-counting overlapping paths. |
-| `query_explain` | Shared validation outcomes, pattern/capture/predicate metadata, unsupported predicates and invalid queries, deterministic warnings, bounded output, and no source reads or query execution in static explanation mode. |
+| `symbol_search` metrics | Hand-calculated values for empty and mixed-line-ending files, multiline comments, nested declarations, branches, syntax errors and unsupported metrics; deterministic aggregation without double-counting overlapping paths. |
+| `query_validate` explanation | Shared validation outcomes, pattern/capture/predicate metadata, unsupported predicates and invalid queries, deterministic warnings, bounded output, and no source reads or query execution in static explanation mode. |
 | Resource policy | Mixed workload and overload recovery at supported worker counts, admission release, bounded intermediate results, memory/handle cleanup, short-call progress and slow-reader behavior. Follow the [calibration procedure](search-performance.md#calibrate-admission-and-memory-budgets). |
 | Large source opt-in | Default and configured boundary tests, invalid startup values, identical MCP/CLI policy, unchanged other input limits, retries, concurrent large parses, cancellation and high-density trees. Keep the existing ceiling unless the larger range passes resource qualification. |
 | Isolation | Test the packaged Linux reference profile with read-only source, network denial, restricted filesystem access and configured resource ceilings. Verify procfs-dependent reads and normal stdio shutdown. Check the actual guarantees before declaring a Windows isolation profile supported. |

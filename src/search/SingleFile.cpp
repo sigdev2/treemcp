@@ -2,6 +2,7 @@
 
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
+#include "QueryExplanation.hpp"
 #include "Scheduler.hpp"
 #include "SearchProfile.hpp"
 #include "Workspace.hpp"
@@ -353,8 +354,14 @@ Result
             return QStringLiteral("Search interrupted");
         }
         if (name == "query_validate") {
-            return QJsonObject { { "valid", true },
+            QJsonObject result { { "valid", true },
                                  { "patternCount", qint64 { ts_query_pattern_count(compiled.query.get()) } } };
+            if (arguments.value("explain").toBool()) {
+                result.insert(
+                    "explanation",
+                    queryExplanation(compiled.query.get(), arguments.value("query").toString().toUtf8(), stop));
+            }
+            return result;
         }
     }
     if (stop.requested()) {

@@ -2,6 +2,7 @@
 
 #include "CallGraph.hpp"
 #include "Definitions.hpp"
+#include "FileMetrics.hpp"
 #include "FileSkeleton.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
@@ -49,15 +50,15 @@ FileScope searchScope(const QJsonObject& plan, const LanguageDefinition& grammar
              grammar.extensions };
 }
 
-// Compile once per kind. An ordered walk keeps both the selected file prefix
-// and the per-kind limits independent of worker completion order.
-QJsonObject definitions(
+// Keep the selected file prefix independent of worker completion order.
+template<class Collector>
+QJsonObject scan(
     const QJsonObject& plan,
     const Workspace& workspace,
     const LanguageDefinition& grammar,
-    const SearchStop& stop)
+    const SearchStop& stop,
+    Collector& search)
 {
-    Definitions::Search search(plan, grammar.language, stop);
     int filesRead = 0;
     QJsonArray scanned, diagnostics, limits;
     bool partial = false;
@@ -133,10 +134,37 @@ QJsonObject definitions(
     if (filesClipped || clipped) {
         limits.append("metadata");
     }
+    QJsonObject data { { "scope",
+                         QJsonObject { { "files", scanned },
+                                       { "filesTruncated", filesClipped },
+                                       { "filesRead", filesRead },
+                                       { "treeBuilds", parsed } } },
+                       { "diagnostics", diagnostics },
+                       { "limitsReached", limits },
+                       { "incomplete", partial },
+                       { "hasSyntaxErrors", syntaxErrors },
+                       { "truncated", clipped || filesClipped },
+                       { "empty", parsed == 0 } };
+    return data;
+}
+
+QJsonObject definitions(
+    const QJsonObject& plan,
+    const Workspace& workspace,
+    const LanguageDefinition& grammar,
+    const SearchStop& stop)
+{
+    Definitions::Search search(plan, grammar.language, stop);
+    auto data = scan(plan, workspace, grammar, stop, search);
+    if (data.contains("status")) {
+        return data;
+    }
+    auto limits = data.value("limitsReached").toArray();
+    const bool partial = data.value("incomplete").toBool();
+    bool clipped = data.value("truncated").toBool();
     QJsonArray items;
     bool empty = true;
     bool incomplete = partial;
-    clipped |= filesClipped;
     for (const auto key : search.limits()) {
         limits.append(key);
     }
@@ -154,18 +182,12 @@ QJsonObject definitions(
         clipped |= item.clipped;
         empty &= item.names.isEmpty();
     }
-    return { { "scope",
-               QJsonObject { { "files", scanned },
-                             { "filesTruncated", filesClipped },
-                             { "filesRead", filesRead },
-                             { "treeBuilds", parsed } } },
-             { "items", items },
-             { "diagnostics", diagnostics },
-             { "limitsReached", limits },
-             { "incomplete", incomplete },
-             { "hasSyntaxErrors", syntaxErrors },
-             { "truncated", clipped },
-             { "empty", empty } };
+    data.insert("items", items);
+    data.insert("limitsReached", limits);
+    data.insert("incomplete", incomplete);
+    data.insert("truncated", clipped);
+    data.insert("empty", empty);
+    return data;
 }
 
 } // namespace
@@ -185,14 +207,15 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
     const bool outline = op == "outline";
     const bool graph = op == "callers" || op == "callees";
     const bool names = op == "definitions";
+    const bool metrics = op == "metrics";
     const bool file = args.contains("file");
     const bool scope = args.contains("scope");
     const auto invalid = [](const QString& message) { return failure("invalid", message); };
     if ((graph && (!file || !scope || !args.contains("target"))) || ((outline || lookup) && (!file || scope)) ||
-        (names && file == scope))
+        ((names || metrics) && file == scope))
     {
         return invalid(
-            "Calls require file, scope and target. Outline and node_at require file only. Definitions take either file or scope.");
+            "Calls require file, scope and target. Outline and node_at require file only. Definitions and metrics take either file or scope.");
     }
     if (lookup) {
         const bool point = args.contains("row") && args.contains("column");
@@ -238,8 +261,8 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
     if (language.isEmpty()) {
         return invalid("Specify language for a search scope or an ambiguous or unknown file extension");
     }
-    if (!names && (args.contains("kinds") || args.contains("name") || args.contains("details"))) {
-        return invalid("Only definitions accept kinds, name or details");
+    if (!names && (args.contains("kinds") || args.contains("name") || (!metrics && args.contains("details")))) {
+        return invalid("Only definitions accept kinds or name. Details require definitions or metrics");
     }
     if (!lookup && !graph && args.contains("startByte")) {
         return invalid("startByte requires node_at, callers or callees");
@@ -250,8 +273,9 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
         }
     }
     if ((!scope && (args.contains("include") || args.contains("exclude") || args.contains("maxFiles"))) ||
-        (!names && args.contains("maxMatches")) || (!outline && args.contains("maxEntries")) ||
-        (!outline && !args.value("details").toBool() && args.contains("maxSignatureBytes")))
+        (!names && args.contains("maxMatches")) ||
+        (!outline && !(metrics && args.value("details").toBool()) && args.contains("maxEntries")) ||
+        (!outline && !(names && args.value("details").toBool()) && args.contains("maxSignatureBytes")))
     {
         return invalid("Filter or limit does not apply to this operation and scope");
     }
@@ -292,6 +316,12 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
         setDefault("maxTextBytes", 0);
         args.insert("strategy", "node_at");
         args.insert("fields", "syntax");
+    } else if (metrics) {
+        args.insert("strategy", "file_metrics");
+        args.insert("fields", args.value("details").toBool() ? "functions" : "summary");
+        if (args.value("details").toBool()) {
+            setDefault("maxEntries", 256);
+        }
     } else if (outline) {
         setDefault("maxEntries", 256);
         setDefault("maxSignatureBytes", 512);
@@ -353,6 +383,7 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace& workspace, co
     const bool graph = strategy == "call_graph";
     const bool lookup = strategy == "node_at";
     const bool outline = strategy == "file_skeleton";
+    const bool metrics = strategy == "file_metrics";
     QJsonObject data;
     const auto* grammar = LanguageRegistry::getLanguage(plan.value("language").toString());
     if (graph) {
@@ -377,6 +408,12 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace& workspace, co
         } else {
             const auto* error = std::get_if<QString>(&source);
             data = failure("failed", error ? *error : QStringLiteral("Expected UTF-8 source"));
+        }
+    } else if (metrics) {
+        FileMetrics search(plan, stop);
+        data = scan(plan, workspace, *grammar, stop, search);
+        if (!data.contains("status")) {
+            search.finish(data);
         }
     } else {
         data = definitions(plan, workspace, *grammar, stop);
@@ -408,6 +445,8 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace& workspace, co
             evidence.insert("entries", data.value("entries"));
             empty = data.value("entries").toArray().isEmpty();
         }
+    } else if (metrics) {
+        evidence = data.value("evidence").toObject();
     } else {
         evidence.insert("items", data.value("items"));
     }

@@ -157,7 +157,7 @@ QJsonObject languageList()
 {
     QJsonArray languages;
     for (const LanguageDefinition& language : LanguageRegistry::getLanguages()) {
-        const QJsonArray operations { "outline", "callers", "callees", "definitions", "node_at" };
+        const QJsonArray operations { "outline", "callers", "callees", "definitions", "node_at", "metrics" };
         languages.append(QJsonObject { { "id", language.id },
                                        { "extensions", QJsonArray::fromStringList(language.extensions) },
                                        { "definitionKinds", Definitions::kinds(language.id) },

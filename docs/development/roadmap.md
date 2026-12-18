@@ -249,36 +249,49 @@ The 8.6 baseline scored 16 and nine respectively. Reported tokens fell
 
 ## 10. Source analysis and query diagnostics
 
+Keep the eight-tool catalog. The original `file_metrics` proposal fits
+`symbol_search` as operation `metrics`. It shares discovery, project checks,
+CLI options, traversal and status reporting with stage 9. The proposed
+`query_explain` fits `query_validate` as an optional `explain` flag.
+Default validation replies stay unchanged. Both extensions use the
+stage 8.6 query, file and scoped admission classes.
+
 ### 10.1 Measure source complexity
 
-- [ ] Implement `file_metrics` for a single file and a bounded file scope. Return
-  total, blank, code and comment line counts, declaration counts, syntax
-  diagnostics, function sizes, nesting
-  and grammar-supported complexity measures. Support optional per-symbol detail
-  within response limits.
-- [ ] Define exact counting rules, including comments mixed with code, line
+- [x] Implement [source metrics](../user/tools.md#measure-source-code) for
+  a single file and a bounded scope. Return total, blank, code and comment
+  line counts, declaration counts, syntax diagnostics, function sizes,
+  nesting and grammar-supported complexity measures. Support optional
+  per-function detail within response limits.
+- [x] Define exact counting rules, including comments mixed with code, line
   endings, empty files, syntax errors and unsupported metrics. Document
-  grammar-specific complexity rules; distinguish missing values from zero.
-- [ ] Reuse workspace traversal and parsing, report scope and completeness, and
+  grammar-specific complexity rules and distinguish missing values from zero.
+- [x] Reuse workspace traversal and parsing, report scope and completeness, and
   bound per-file detail and aggregation. Publish MCP and CLI schemas.
 
 ### 10.2 Explain structural queries
 
-- [ ] Implement `query_explain` over the existing query validation/compiler
-  path. Report pattern count, capture metadata, supported predicates, relevant
+- [x] Add [static explanations](../user/tools.md#explain-a-query) to
+  `query_validate` with `explain: true` using the existing compiler.
+  Report pattern count, capture metadata, supported predicates, relevant
   diagnostics and deterministic warnings for broad or potentially expensive
   patterns. Do not require a source file or execute the query in this tool.
-- [ ] Document which warnings are heuristic and which conditions are enforced
-  by the query contract. Keep validation results consistent with
-  `query_validate`; bound diagnostic and metadata output.
+- [x] Document which warnings are heuristic and which conditions are enforced
+  by the query contract. Keep validation results consistent across
+  both modes and bound diagnostic and metadata output.
 
 ### 10.3 Verify and integrate
 
-- [ ] Add hand-calculated metric fixtures and query explanation fixtures for
+- [x] Add hand-calculated metric fixtures and query explanation fixtures for
   supported grammar/metric combinations. Verify MCP/CLI parity, deterministic
   output and existing validation behavior.
-- [ ] Extend the structural-search skill and CLI reference with metrics-driven
+- [x] Extend the structural-search skill and CLI reference with metrics-driven
   code review and query diagnostics. Explain when validation alone suffices.
-- [ ] Benchmark scoped metrics and explanation overhead, verify resource budgets
+- [x] Benchmark scoped metrics and explanation overhead, verify resource budgets
   and run the OpenCode routing/token scenarios. Qualify the stage using the
   [acceptance gates](testing.md#post-mvp-acceptance).
+
+[Stage 10 verification](analysis-trials.md) covers all nine grammars, the
+runtime budgets and paired OpenCode tasks. Correct answers rose from
+17 to 24 and accepted routes from 11 to 23 in 24 trials. Reported token
+use fell 12.0% overall, with most savings on scoped line counts.

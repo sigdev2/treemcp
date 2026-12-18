@@ -77,14 +77,20 @@ def check(package, tmp):
             projectRoot="/work", operation="outline", file="api.py")))["structuredContent"]
         assert result["status"] == "complete" and result["evidence"]["entries"][0]["name"] == "target", result
         for ident, args in [(6, dict(operation="node_at", language="python", startByte=4, maxTextBytes=6)),
+                            (8, dict(operation="metrics", details=True)),
                             (7, dict(operation="definitions", kinds=["function", "variable"], details=True))]:
             data = call(ident, "tools/call", dict(name="symbol_search", arguments=dict(
                 projectRoot="/work", file="api.py", **args)))["structuredContent"]
             assert data["status"] == "complete" and data["scanned"]["treeBuilds"] == 1
             if ident == 6:
                 assert data["evidence"]["node"]["text"] == "target"
+            elif ident == 8:
+                assert data["evidence"]["functions"][0]["qualifiedName"] == "target"
             else:
                 assert data["evidence"]["items"][0]["matches"][0]["name"] == "target"
+        explanation = call(9, "tools/call", dict(name="query_validate", arguments=dict(
+            language="python", query="(_) @node", explain=True)))["structuredContent"]["explanation"]
+        assert explanation["patterns"][0]["warnings"] == ["leadingWildcard"]
         for key, value in {"memory.max": "1073741824", "memory.swap.max": "0",
                            "cpu.max": "200000 100000", "pids.max": "24"}.items():
             assert (group/key).read_text().strip() == value, key

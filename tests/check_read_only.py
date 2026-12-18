@@ -74,6 +74,7 @@ def exercise(program, prefix=()):
                 assert "python" in {entry["id"] for entry in languages}
                 query = dict(language="python", query="(identifier) @name")
                 assert call("query_validate", **query)["valid"]
+                assert call("query_validate", explain=True, **query)["explanation"]["captureCount"] == 1
                 match = call("check_workspace", projectRoot=str(root))
                 assert match["matches"] is True and match["workspaceId"], match
                 for directory in (outside, cwd / "project-probe-absent"):
@@ -85,6 +86,8 @@ def exercise(program, prefix=()):
                 selected_file = dict(projectRoot=str(root), file=source.name)
                 node = call("symbol_search", operation="node_at", language="python", startByte=4, **selected_file)
                 assert node["status"] == "complete", node
+                metrics = call("symbol_search", operation="metrics", details=True, **selected_file)
+                assert metrics["evidence"]["functions"][0]["qualifiedName"] == "expected"
                 outline = call("symbol_search", operation="outline", **selected_file)
                 assert outline["evidence"]["entries"][0]["name"] == "expected" and outline["status"] == "complete"
                 planned = call("symbol_search", operation="definitions", **selected_file)

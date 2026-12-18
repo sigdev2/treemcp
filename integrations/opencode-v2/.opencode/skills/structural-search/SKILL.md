@@ -1,6 +1,6 @@
 ---
 name: structural-search
-description: Find syntax nodes, definitions, public signatures, callers, callees and call chains with TreeMCP via direct MCP or standalone CLI.
+description: Measure code, explain queries and find syntax nodes, definitions, signatures and calls with TreeMCP via direct MCP or standalone CLI.
 ---
 
 # TreeMCP source lookup
@@ -18,6 +18,17 @@ For a known project your first action is the search itself. Use the supplied pat
 - **MCP available and no CLI request** — call `symbol_search` (often `treemcp_symbol_search`) with `projectRoot` set to the absolute editor root plus the JSON below. It checks the project in the same call.
 - **CLI requested or MCP unavailable** — go directly to shell. An explicit CLI request takes priority over a connected server. For Bash copy the whole command, replacing `<exe>` and `<root>` with the configured executable and absolute editor root. Keep exclusions, worker and configured source size limits before the mandatory `search` verb.
 - Only `status: projectMismatch` means another project is served. Use CLI for the original root if allowed. Never change the server root. Stop on denial, tool or query errors, invalid results and failed commands. Report the first diagnostic. Never bypass a refusal via another tool.
+
+## Code review and line counts
+
+For line counts, complexity, nesting or function sizes, use one `metrics` search. Use details for per-function comparisons. Cite qualifiedName and range.startRow, rank by complexity then nesting. No source reads.
+`{"operation":"metrics","file":"lib/api.py","details":true}`
+`"<exe>" --workspace-root "<root>" search metrics --file lib/api.py --details`
+
+For a directory use scope and language. Apply a requested file budget directly.
+`{"operation":"metrics","language":"python","scope":"lib","maxFiles":1}`
+`"<exe>" --workspace-root "<root>" search metrics --language python --scope lib --max-files 1`
+Report evidence.totals and scanned.files. Partial counts cover only analyzed files. Clipped details can omit functions.
 
 ## File API overview
 
@@ -90,6 +101,9 @@ When `next` is `cite`, finish without any more calls. Cite path and range.startR
 
 ## Custom Tree-sitter queries
 
-To validate a query, call `query_validate` directly with `language` and the exact `query` text supplied. Preserve the pattern verbatim, including parentheses. No file, reference, shell or workspace checks are needed over MCP. Report the diagnostic and stop when `valid` is false.
+For query questions always call `query_validate` directly, even without source. Preserve the exact query. For explanations, captures or risks include `explain`. For validity alone omit explain. No workspace check, source or query execution. Report an invalid query's diagnostic and byteOffset and stop. Warnings are heuristic. For a leading wildcard, `(_)` matches named nodes only, while bare `_` also matches anonymous tokens.
+`{"language":"python","query":"(identifier) @name","explain":true}`
+CLI only or MCP disabled, use one Bash command
+`"<exe>" --workspace-root "<root>" call query_validate --args '{"language":"python","query":"(identifier) @name","explain":true}'`
 
 For custom file searches, use structural_search or batch_search. For these MCP file calls first use check_workspace with projectRoot and pass workspaceId on a confirmed match. On matches=false use CLI if allowed. Stop on failed or malformed checks. See [custom queries](references/workflows.md) and [CLI syntax](references/cli-call.md).

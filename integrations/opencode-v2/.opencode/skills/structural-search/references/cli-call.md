@@ -35,6 +35,19 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 '@ | & $treemcp --workspace-root "$projectRoot" call structural_search --args -
 ```
 
+## Review code and check a query
+
+```sh
+treemcp --workspace-root "$project_root" search metrics --file src/worker.py --details
+treemcp --workspace-root "$project_root" search metrics --scope src --language python --max-files 25
+treemcp --workspace-root "$project_root" call query_validate --args '{"language":"python","query":"(_) @node","explain":true}'
+```
+
+Compare function complexity, nesting and line spans in the first result.
+Use the second result's scanned files and status to qualify totals. The last
+command reports a broad wildcard without executing it. Omit `explain` for
+just validity, pattern count or an error offset.
+
 ## Planned searches
 
 ```sh

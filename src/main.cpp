@@ -98,7 +98,7 @@ constexpr SearchOption SEARCH_OPTIONS[] = {
     { "language", "language", "Grammar ID. Required for directories and ambiguous extensions." },
     { "kind", "kinds", "Definition kind. Repeat to combine. See languages for supported kinds.", Value::List },
     { "name", "name", "Exact local definition name." },
-    { "details", "details", "Include qualification and signatures for definitions.", Value::Flag },
+    { "details", "details", "Include definition signatures or per-function metrics.", Value::Flag },
     { "row", "row", "Zero-based source row for node_at.", Value::Number },
     { "column", "column", "Zero-based UTF-8 byte column for node_at.", Value::Number },
     { "max-ancestors", "maxAncestors", "Named parents for node_at.", Value::Number },
@@ -112,7 +112,7 @@ constexpr SearchOption SEARCH_OPTIONS[] = {
     { "exclude", "exclude", "Exclude matching paths. Repeat for more patterns.", Value::List },
     { "max-files", "maxFiles", "File budget including the definition file.", Value::Number },
     { "max-matches", "maxMatches", "Match limit per definition kind.", Value::Number },
-    { "max-entries", "maxEntries", "Maximum outline entries.", Value::Number },
+    { "max-entries", "maxEntries", "Maximum outline entries or detailed functions.", Value::Number },
     { "max-signature-bytes", "maxSignatureBytes", "UTF-8 byte limit per signature.", Value::Number },
     { "max-nodes", "maxNodes", "Maximum graph nodes.", Value::Number },
     { "max-edges", "maxEdges", "Maximum graph edges and unresolved sites.", Value::Number },
@@ -278,8 +278,8 @@ int main(int argc, char* argv[])
         QStringLiteral("[call TOOL]"));
     arguments.addPositionalArgument(
         QStringLiteral("search"),
-        QStringLiteral("Find definitions or syntax nodes, outline a file, or trace callers or callees."),
-        QStringLiteral("[search definitions|node_at|outline|callers|callees]"));
+        QStringLiteral("Find definitions or syntax nodes, measure or outline code, or trace calls."),
+        QStringLiteral("[search definitions|node_at|outline|callers|callees|metrics]"));
     for (const auto& option : SEARCH_OPTIONS) {
         arguments.addOption(QCommandLineOption(
             QString::fromLatin1(option.flag),

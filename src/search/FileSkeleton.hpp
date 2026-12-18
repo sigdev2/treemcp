@@ -30,6 +30,7 @@ struct Declaration {
     QByteArrayView signature;
     bool clipped;
     bool member;
+    TSNode body;
 };
 using DeclarationVisitor = std::function<bool(const Declaration&)>;
 bool visitDeclarations(

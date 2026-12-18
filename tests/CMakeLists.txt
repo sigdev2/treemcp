@@ -80,6 +80,8 @@ if(Python3_Interpreter_FOUND)
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_cli.py" "$<TARGET_FILE:treemcp>")
     add_test(NAME workspace.source-limits COMMAND "${Python3_EXECUTABLE}"
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_source_limits.py" "$<TARGET_FILE:treemcp>")
+    add_test(NAME search.analysis COMMAND "${Python3_EXECUTABLE}"
+        -B "${CMAKE_CURRENT_SOURCE_DIR}/check_analysis.py" "$<TARGET_FILE:treemcp>")
     add_test(NAME search.symbols COMMAND "${Python3_EXECUTABLE}"
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_symbols.py" "$<TARGET_FILE:treemcp>")
     add_test(NAME search.plan COMMAND "${Python3_EXECUTABLE}"
@@ -126,7 +128,7 @@ if(Python3_Interpreter_FOUND)
             -B "${CMAKE_CURRENT_SOURCE_DIR}/check_benchmark.py" "$<TARGET_FILE:treemcp>")
         list(APPEND protocol_tests benchmark.serialization)
     endif()
-    list(APPEND protocol_tests scheduler.stdio search.cli search.plan search.symbols search.queries search.skeleton search.graph workspace.source-limits workspace.stdio workspace.ignore batch.correctness batch.corpus)
+    list(APPEND protocol_tests scheduler.stdio search.cli search.plan search.analysis search.symbols search.queries search.skeleton search.graph workspace.source-limits workspace.stdio workspace.ignore batch.correctness batch.corpus)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

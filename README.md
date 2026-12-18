@@ -7,7 +7,9 @@ TreeMCP finds code by its syntax. From an MCP client or the terminal, you can
 [inspect syntax at a byte position](docs/user/tools.md#inspect-a-syntax-node)
 or search for several patterns across the same files. [Outline a file](docs/user/tools.md#outline-a-file) to see signatures
 and locations, then [trace callers or callees](docs/user/tools.md#trace-callers-and-callees)
-from a definition. Searches run locally and pick up edits on the next call.
+from a definition. [Measure function complexity](docs/user/tools.md#measure-source-code)
+for a review or [explain a query](docs/user/tools.md#explain-a-query)
+before running it. Searches run locally and pick up edits on the next call.
 
 Supported languages are C, C++, Rust, Python, JavaScript (including JSX),
 TypeScript, TSX, Go and Java.

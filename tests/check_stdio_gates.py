@@ -232,13 +232,16 @@ def check_navigation_costs(driver, root):
         # Exactly 132 units. Hold the worker so no admission can expire during the test.
         specs = [planned("callers", file="src/one.py", target="one", scope="src"),
                  planned("outline", file="src/one.py"),
+                 planned("metrics", file="src/one.py"),
+                 planned("metrics", language="python", scope="src"),
+                 dict(name="query_validate", arguments=dict(language="python", query="(_)", explain=True)),
                  planned("node_at", language="python", file="src/one.py", startByte=4),
                  planned("definitions", language="python", scope="src",
                          kinds=["class", "function", "method", "variable", "type", "import"]),
                  dict(name="query_validate", arguments=dict(language="python", query="(identifier)")),
                  search(paths=["src"])]
-        assert 2 + 12 + 2 + 2 + (4+6) + 1 + 4 + 9*10 + 9 == 132
-        queued = [send("tools/call", spec) for spec in specs + [padded(10)]*9 + [padded(9)]]
+        assert 2 + 12 + 2 + 2 + (4+6) + 1 + 4 + 2 + 4 + 1 + 9*10 + 2 == 132
+        queued = [send("tools/call", spec) for spec in specs + [padded(10)]*9 + [padded(2)]]
         overflow = send("tools/call", project_params(root))
         busy, _ = receive()
         assert busy["id"] == overflow and busy["error"]["code"] == -32001, busy
