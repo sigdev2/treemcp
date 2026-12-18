@@ -8,7 +8,7 @@ workspace mode's requirements and the active batch limit.
 
 | I want to…                                      | Tool                                                      | Arguments                                                                                           |
 | ----------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Ask for names, a file API or a call trace | [symbol_search](../../schemas/symbol_search.json) | `operation`, `file` or `scope`, and `target` for calls. [Examples](#plan-a-search) |
+| Ask for definitions, a syntax node, a file API or calls | [symbol_search](../../schemas/symbol_search.json) | `operation`, `file` or `scope`, and `target` for calls. [Examples](#plan-a-search) |
 | See which languages and extensions I can search | [languages](../../schemas/languages.json)                 | None                                                                                                |
 | Check a query before searching                  | [query_validate](../../schemas/query_validate.json)       | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset.                          |
 | Learn the node types in a snippet or file       | [syntax_tree](../../schemas/syntax_tree.json)             | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
@@ -44,12 +44,13 @@ call is needed. A CLI example using JSON follows.
 
 | Operation | Inputs | Evidence |
 | --- | --- | --- |
-| `definitions` | One `file` or a `scope`. Python only. `kinds` accepts `class`, `function` or both (default). | Each kind has its own status and identifier ranges in `evidence.items`. Functions include methods, nested definitions and async functions. Names alone do not establish ownership. |
+| `definitions` | One `file` or a `scope`, optional `kinds`, `name` and `details`. | [Per-kind status and matches](#find-definitions-by-name) in `evidence.items`. |
+| `node_at` | One `file`, explicit `language` and a byte position. | [Named node, parents and optional children or text](#inspect-a-syntax-node). |
 | `outline` | One `file` | [Signatures and lexical parents](#outline-a-file) in `evidence.entries`. |
 | `callers`, `callees` | Definition `file`, search `scope` and `target` | [Calls](#trace-callers-and-callees) in `evidence.nodes` and `evidence.edges`, plus ambiguous and unresolved sites. |
 
-Use `language` for directory inventories and unknown extensions. With a
-`file`, TreeMCP infers the grammar from its extension when possible.
+Specify `language` for `node_at`, directory inventories and unknown extensions.
+Other operations infer the grammar from the `file` extension when possible.
 C++ headers with `.hpp`, `.hh` and `.hxx` extensions need no language flag,
 even with a simple target name. For example, use
 `treemcp search callers --file lib/cache.hpp --scope lib --target clear`.
@@ -83,7 +84,7 @@ Use `"scope":"."` for a project scan or set `scope` to the definition file for a
 
 Directory scans accept `include` and `exclude`. The default `maxFiles`
 is 256, up to 2048. The default `maxMatches` is 100 per kind, up to 200.
-Selecting both kinds requires a batch limit of at least two. See the
+The number of selected kinds cannot exceed the configured batch limit. See the
 [outline](#outline-a-file) and [graph](#graph-limits) limits. The default deadline
 is 30 seconds.
 
@@ -106,6 +107,92 @@ with `filesTruncated` if the list itself exceeded the budget. A file
 limit can leave a partial scan with no clipped evidence. Check the status
 of each item in a mixed result. An empty syntactic graph cannot rule out
 runtime callers.
+
+## Find definitions by name
+
+```sh
+treemcp search definitions --language cpp --scope lib --kind method --name clear --details
+treemcp search definitions --file src/worker.py --kind variable --kind import
+```
+
+`name` compares the entire local spelling, case sensitively, before applying
+display limits. It is literal data, with no pattern syntax or normalization.
+Omit it to inventory names. Omit `kinds` for `function` plus `class` where
+available. Function results include methods. To restrict the result
+to methods, use `method`. Selecting both deliberately lists a method twice,
+once per kind. Use an outline for supported prototypes without bodies.
+
+The `languages` result lists `definitionKinds` in output order for each
+grammar. Both discovery and normalized plans identify `templateVersion: 1`.
+A known kind unavailable in the selected grammar returns `unsupported`
+before any scan. Use a custom pattern for other syntax.
+
+| Language | Class, function and method | Type | Variable | Import spelling |
+| --- | --- | --- | --- | --- |
+| Python | Classes and named functions including async and nested definitions. Methods have a class parent. | Simple `type X = …` aliases | Identifier on the left of an assignment | Imported dotted name or local alias, including names from a `from` statement |
+| C | Function definitions only | Structs, unions, enums and typedefs | Variables and fields outside function bodies | Include operand |
+| C++ | Classes and function definitions. Methods include in-class definitions and explicitly qualified definitions. A namespace-qualified free function can also match. | C kinds and `using` aliases | Same as C | Include operand |
+| Rust | Functions and methods in implementations or traits | Structs, unions, enums, traits and type items | Simple `let`, `const` and `static` names | Whole `use` argument |
+| JavaScript | Classes, functions, generators, named variable-bound arrows and function expressions, class methods | Unsupported | Simple variable declarators, including function bindings | Static import source |
+| TypeScript, TSX | Same as JavaScript | Interfaces, aliases and enums | Same as JavaScript | Static import source |
+| Go | Functions and receiver methods | Type declarations and aliases | `var`, `const` and simple short declaration names | Import path |
+| Java | Classes, records, constructors and methods | Interfaces and enums | Field and local declarators | Identifier or dotted path before any wildcard |
+
+Keep quotes or angle brackets when filtering literal import paths. These
+are syntactic matches. No package resolution, destructuring expansion,
+access checks or type inference takes place.
+
+Each hit has a `path`, `name` and `range` for the spelling. With
+`details: true`, declarations from the [outline extractor](#outline-a-file)
+also include `qualifiedName`, `signature`, `signatureTruncated` and
+`declarationRange`. Use `declarationRange.startByte` for a graph root,
+and `range.startByte` to inspect the name. Imports, Python type aliases
+and variables outside C/C++ use spelling captures only. Signatures use
+the outline byte limits. Name captures can be shortened at 1,024 bytes
+(`nameTruncated`). An unrepresentable qualified name can make extraction
+partial. These cases do not support absence claims.
+
+Paths follow sorted depth-first traversal, then declaration or query cursor
+order within each kind. Kinds share one read and parse per eligible file
+and 160 KiB of result entries. `scanned.filesRead` counts source buffers
+received and `treeBuilds` counts successful parses. Per-kind limits and
+completion flags still apply when the overall result is partial or clipped.
+
+## Inspect a syntax node
+
+```sh
+treemcp search node_at --language python --file src/worker.py --row 1 --column 8 --max-text-bytes 32
+```
+
+For MCP add the absolute `projectRoot` to the following JSON. Use an explicit
+grammar. Pass either a previous result's `startByte` or a zero-based row
+and UTF-8 byte column. LF starts the next row after its byte. CR counts as
+a byte. A column past the LF, a position past EOF or a UTF-8 continuation
+byte returns `invalid`. A dry run checks argument shape and startup limits.
+Only a live lookup can check the file's byte boundaries.
+
+```json
+{"operation":"node_at","language":"python","file":"src/worker.py","row":1,"column":8,"maxTextBytes":32}
+```
+
+In the OpenCode fixture, `evidence.node` has type `identifier`, field
+`name` and text `refresh`. The nearest named parent in `ancestors[0]`
+is a `function_definition`. Selection uses the deepest named node whose
+half-open range contains the byte. Anonymous punctuation and gaps select
+their named container. EOF, an empty file and positions outside the root
+range yield empty evidence. Zero-width missing tokens cannot be selected.
+
+| Option | Default | Range and effect |
+| --- | ---: | --- |
+| `maxAncestors` | 8 | 0–32 named parents, nearest first |
+| `maxChildren` | 0 | 0–64 direct named children in source order, skipping missing tokens |
+| `maxTextBytes` | 0 | 0–4,096 bytes from the selected node only, rounded down to a UTF-8 boundary |
+
+Zero disables child or text output. A shortened ancestor chain, requested
+child list or text sets `clipped` and identifies the limit. Check
+`textTruncated` when text is requested. Syntax recovery anywhere in the
+file sets `hasSyntaxErrors` and `partial`. A descent beyond 512 levels
+returns `partial` with `syntaxDepth` and no guessed node.
 
 ## Search a project
 
@@ -466,8 +553,8 @@ treemcp --workspace-root /project --max-file-size 16777216 search outline --file
 ```
 
 The limit covers every workspace source read, including a retry after a
-change. Tool arguments cannot change it. The `startByte` maximum in
-`symbol_search` discovery tracks the configured cap so you can select a
+change. Tool arguments cannot change it. The `startByte`, `row` and `column` maxima in
+`symbol_search` discovery track the configured cap so you can select a
 declaration beyond the default 8 MiB. Inline input, ignore files,
 queries, protocol frames and replies keep their own limits.
 

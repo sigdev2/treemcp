@@ -192,9 +192,11 @@ void checkTools(QProcess& server, const QString& schemaPath)
     const auto checkLanguage = [](const QJsonObject& entry, const QString& id, const QJsonArray& expected) {
         const auto extensions = entry.value("extensions").toArray();
         require(
-            entry.size() == 3 && entry.value("operations").toArray().contains("outline") &&
-                entry.value("operations").toArray().contains("definitions") == (id == "python") &&
-                entry.value("id") == id &&
+            entry.size() == 5 && entry.value("operations").toArray().contains("outline") &&
+                entry.value("operations").toArray().contains("definitions") &&
+                entry.value("operations").toArray().contains("node_at") &&
+                entry.value("definitionKinds").toArray().contains("function") &&
+                entry.value("templateVersion").toInt() == 1 && entry.value("id") == id &&
                 std::is_permutation(extensions.begin(), extensions.end(), expected.begin(), expected.end()),
             "Unexpected grammar ID or file extensions");
     };

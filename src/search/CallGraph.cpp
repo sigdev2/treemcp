@@ -258,6 +258,7 @@ QJsonObject selectRoot(const Graph::Index& index, TSNode root, const QByteArray&
         if (candidates.size() < 8) {
             candidates.append(QJsonObject { { "qualifiedName", entry.value("qualifiedName") },
                                             { "signature", text },
+                                            { "startRow", entry.value("range").toObject().value("startRow") },
                                             { "startByte", offset } });
         } else {
             clipped = true;

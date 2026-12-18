@@ -12,7 +12,7 @@ For custom file queries and syntax trees send e.g.
 with the actual absolute editor root. Replace `<id>` with the returned
 `workspaceId` only on a confirmed match.
 
-## Where is the Python function defined?
+## How do I run a custom Python pattern?
 
 For a known pattern go straight to the search. The `@name` capture gives
 `refresh` at row 1 (line 2) in `src/worker.py`.
@@ -181,6 +181,22 @@ The edges give `main` → `reset` → `Cache::clear`. The call sites are
 `navigation/start.cpp` and `navigation/jobs.cpp`, both at row 4 (line 5).
 This describes a syntactic call path. Runtime execution depends on the program.
 
+## Look up a method and inspect its name node
+
+Use built-in definitions first. Request syntax context only if needed.
+Copy the identifier range's row and byte column into the second request.
+The name `refresh` has field `name` under a `function_definition`.
+If the inventory is partial, cite only the files examined. An unsupported
+kind such as `method` for C has no search result.
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"definitions","language":"python","scope":"src","kinds":"method","name":"refresh","details":true}}
+```
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"node_at","language":"python","file":"src/worker.py","row":1,"column":8,"maxTextBytes":32}}
+```
+
 ## More calls in a POSIX shell
 
 Set `project_root` to the absolute editor root in each shell session as in
@@ -279,5 +295,16 @@ JSON
 ```sh
 "${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
 {"operation":"callees","language":"cpp","file":"navigation/start.cpp","target":"main","depth":2,"scope":["navigation"]}
+JSON
+```
+
+### Inspect the identifier returned by a method search
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"definitions","language":"python","scope":"src","kinds":"method","name":"refresh","details":true}
+JSON
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"node_at","language":"python","file":"src/worker.py","row":1,"column":8,"maxTextBytes":32}
 JSON
 ```

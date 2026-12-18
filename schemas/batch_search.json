@@ -1,6 +1,6 @@
 {
   "name": "batch_search",
-  "description": "Run multiple custom Tree-sitter queries over shared paths. Pass workspaceId from check_workspace once for the batch. For Python classes and functions use symbol_search with operation definitions.",
+  "description": "Run multiple custom Tree-sitter queries over shared paths. Pass workspaceId from check_workspace once for the batch. For built-in definition kinds use symbol_search with operation definitions.",
   "inputSchema": {
     "type": "object",
     "properties": {

@@ -57,6 +57,7 @@ int main()
     for (const auto& name : { QStringLiteral("structural_search"),
                               QStringLiteral("batch_search"),
                               QStringLiteral("definitions"),
+                              QStringLiteral("node_at"),
                               QStringLiteral("outline"),
                               QStringLiteral("callees") })
     {
@@ -79,10 +80,17 @@ int main()
             } else {
                 args = query;
             }
-            const bool planned = name == "callees" || name == "outline" || name == "definitions";
+            const bool planned = name == "callees" || name == "outline" || name == "definitions" || name == "node_at";
             if (planned) {
                 args = { { "operation", name }, { "file", "source.py" }, { "projectRoot", directory.path() } };
-                if (name == "callees") {
+                if (name == "node_at") {
+                    args.insert("language", "python");
+                    args.insert("startByte", 0);
+                    args.insert("maxTextBytes", 32);
+                } else if (name == "definitions") {
+                    args.insert("details", true);
+                    args.insert("kinds", QJsonArray { "class", "function", "variable" });
+                } else if (name == "callees") {
                     args.insert("scope", ".");
                     args.insert("target", QString::fromLatin1(identifier));
                 }
@@ -125,6 +133,8 @@ int main()
                 } else if (name == "definitions") {
                     const auto items = data.value("items").toArray();
                     actual = items.at(1).toObject().value("matches").toArray().at(0).toObject().value("name");
+                } else if (name == "node_at") {
+                    actual = data.value("node").toObject().value("text");
                 } else if (name == "outline") {
                     actual = data.value("entries").toArray().at(0).toObject().value("name");
                 } else {

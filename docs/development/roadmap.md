@@ -196,40 +196,56 @@ the 8 MiB default, the 32 MiB opt-in, scheduling under load and the
 
 ## 9. Simplified structural search
 
+Keep the eight MCP tools from 8.5. Add `node_at` as a `symbol_search`
+operation and extend `definitions` in place. Both use the same plan,
+direct project check, CLI `search` options, status and evidence contract.
+Keep the compact Python defaults. Use the 8.6 startup byte ceiling and
+admission costs for files, scopes and requested kinds. Custom queries
+retain their existing workspace and validation rules.
+
 ### 9.1 Locate syntax nodes
 
-- [ ] Implement `node_at` for an explicit grammar, workspace-relative file and
-  zero-based UTF-8 byte position. Return the selected named node, its source
-  range, type, field name where available and a bounded ancestor chain.
-- [ ] Define behavior for whitespace, punctuation, EOF, invalid coordinates and
-  syntax recovery. Add optional bounded child context and text; distinguish
+- [x] Implement `node_at` for an explicit grammar, workspace-relative file and
+  zero-based UTF-8 byte offset or row and byte column. Return the selected
+  named node, its range, type, field name where available and a bounded
+  ancestor chain.
+- [x] Define behavior for whitespace, punctuation, EOF, invalid coordinates and
+  syntax recovery. Add optional bounded child context and text. Distinguish
   output clipping from incomplete work. Publish strict MCP and CLI schemas.
+  [Position contract](../user/tools.md#inspect-a-syntax-node)
 
 ### 9.2 Search symbols using built-in templates
 
-- [ ] Extend the [8.5 planner](#85-plan-searches-and-verify-results-deterministically)
+- [x] Extend the [8.5 planner](#85-plan-searches-and-verify-results-deterministically)
   and `symbol_search` to the remaining grammars and symbol kinds. Support
-  optional name criteria. Return compact names, qualification where supported,
-  signatures and source ranges; reuse existing workspace traversal and filters.
-- [ ] Provide versioned, built-in templates and a per-grammar kind matrix. Cover
+  exact literal name filtering before limits and opt-in signature detail.
+  Return compact names, qualification where supported, signatures and
+  source ranges. Reuse existing workspace traversal and filters.
+- [x] Provide versioned, built-in templates and a per-grammar kind matrix. Cover
   common declarations (functions, methods, classes, types, variables and imports)
-  where the grammar supports them. Document naming and qualification rules;
-  reject unsupported combinations and bind search criteria safely.
-- [ ] Reuse the structural-search engine and request-local parsing. Apply
+  where the grammar supports them. Document naming and qualification rules.
+  Reject unsupported combinations and bind search criteria safely.
+- [x] Reuse the structural-search engine and request-local parsing. Apply
   deterministic limits, ordering and diagnostics. Advertise support through
-  discovery; do not present syntactic results as semantic symbol resolution.
+  discovery. Document the limits of syntactic matching.
+  [Kind matrix and examples](../user/tools.md#find-definitions-by-name)
 
 ### 9.3 Verify and integrate
 
-- [ ] Add independent fixtures for all nine supported grammars as coverage is
-  enabled. Verify positions, filters, freshness, clipping, cancellation and
-  MCP/CLI parity.
-- [ ] Extend the structural-search skill and CLI reference with node lookup
+- [x] Add independent fixtures for all nine supported grammars. Verify positions,
+  filters, freshness, clipping, cancellation and MCP/CLI parity.
+- [x] Extend the structural-search skill and CLI reference with node lookup
   after a location-based search and symbol lookup before custom Tree-sitter
   queries. Include unsupported grammar and partial-result cases.
-- [ ] Benchmark latency, memory, read/parse counts and model-visible token cost.
+- [x] Benchmark latency, memory, read/parse counts and model-visible token cost.
   Run task-only scenarios against the same baseline and qualify the stage
   using the [acceptance gates](testing.md#post-mvp-acceptance).
+
+[Stage 9 verification](symbol-trials.md) covers the Windows and Linux
+suites, runtime measurements and paired OpenCode trials. The candidate
+returned 20 correct answers and followed 17 accepted routes in 20 trials.
+The 8.6 baseline scored 16 and nine respectively. Reported tokens fell
+42.9% across these tasks.
 
 ## 10. Source analysis and query diagnostics
 

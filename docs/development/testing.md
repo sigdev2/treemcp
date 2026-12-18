@@ -17,6 +17,7 @@ ASan/UBSan, TSan and fuzz jobs. CI checks formatting with clang-format 15.
 | Filesystem boundary | Reject escaping paths and swapped links/junctions. Validate opened handles, retry one changed read, check ignore rules, hidden/binary files, overlapping paths and traversal bounds. | `workspace.stdio`, `workspace.entry-replacement`, `workspace.changed-read`, `workspace.ignore`, Git fixture comparison, Linux `workspace.traversal-limits` |
 | Batch results | Compare 16 queries over 1,000 files and two over 10,000 with independent singles and known captures. Verify one read per unique file and one parse per file/grammar, even with overlapping paths. Invalid request structures fail before reads and invalid items leave valid items usable. | `batch.corpus`, `batch.correctness`, Linux `batch.shared-work` |
 | File skeletons | Compare both transports to hand-labelled Python and C++ declarations, signatures and ranges. Verify nesting, overloads, body omission, freshness and independent output, extraction and syntax flags. | `search.skeleton`, [token measurements](#file-skeleton-token-cost) |
+| Syntax and definitions | Compare all advertised definition kinds and node positions across nine grammars. Check spelling and declaration ranges, literal filtering before limits, clipping, edits and recovery. | `search.symbols`, `search.plan`, `scheduler.stdio`, [stage 9 results](symbol-trials.md) |
 | Call graphs | Check direct and multi-hop calls, identical names, recursion, diamonds, dynamic and ambiguous sites, cancellation, freshness and limits. Compare both transports on all nine grammars. | `search.graph`, `scheduler.stdio`, Linux `batch.shared-work`, [incoming search measurements](#incoming-call-graph) |
 | Budgets and scheduling | Require identical bounded selection at 1/2/4/8 workers. Check partial results, full wire bytes, deadlines, cancellation, cleanup, overload recovery and interactive progress. | `batch.correctness`, `scheduler.workers`, `scheduler.stdio`, Linux `search.parallel-order` |
 | Client integration | Discover the skill, call the intended tools, verify locations and handle partial results, rejected paths and fallback. | `search.queries` for the paired MCP and CLI examples, `search.cli` for shell syntax, [OpenCode scenarios](#opencode) for real-client calls |
@@ -42,6 +43,22 @@ Run from the checkout with the binary's runtime libraries available.
 | Ignore behavior | Run `python -B tests/check_ignore.py <binary> --git`. The committed fixtures also run offline in CTest. |
 | Process trace | Run `python -B tests/check_process_trace.py <binary> <new-output-dir>`. Linux needs strace and setpriv for root. Windows needs `--nttrace <path-to-NtTrace64.exe>` and the matching NtTrace.cfg beside it. [NtTrace 1.1](https://github.com/rogerorr/NtTrace/releases/tag/v1.1) |
 | Coverage | Configure a fresh Debug tree with `-DCMAKE_CXX_FLAGS=--coverage -fprofile-update=atomic` as one CMake argument. Build, run all CTest suites, then run `python scripts/test-coverage.py <build-dir> --missed` with matching gcov. Platform and compiler affect the denominator. |
+
+## Position and definition searches
+
+`search.symbols` runs [independent fixtures](../../tests/check_symbols.py)
+over CLI and MCP. `search.queries` checks the shipped examples, including
+the method-to-node sequence. `scheduler.stdio-gates` fills the admission
+budget with a node lookup, six definition kinds and competing work.
+The read-only trace expects nine source reads including the lookup.
+
+Run the [runtime driver](../../scripts/qualify-runtime.py) with
+`python -B scripts/qualify-runtime.py <release-binary> samples.json --symbols`.
+Use `--profile --workers 1 --repeats 1` on a separate instrumented build
+to compare phase counts with the results. The candidate workload adds a
+node lookup and a five-kind search with overlapping paths. Dense definition
+scans fill output admission before cancellation. The [stage 9 report](symbol-trials.md)
+records timings, fixture contracts and live agent checks.
 
 ## Incoming call graph
 

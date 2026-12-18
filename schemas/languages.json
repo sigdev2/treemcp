@@ -17,11 +17,16 @@
             "id": { "type": "string" },
             "operations": {
               "type": "array",
-              "items": {"type": "string", "enum": ["definitions", "outline", "callers", "callees"]}
+              "items": {"type": "string", "enum": ["definitions", "outline", "callers", "callees", "node_at"]}
+            },
+            "templateVersion": {"const": 1},
+            "definitionKinds": {
+              "type": "array", "maxItems": 6, "uniqueItems": true,
+              "items": {"type": "string", "enum": ["class", "function", "method", "type", "variable", "import"]}
             },
             "extensions": { "type": "array", "items": { "type": "string" } }
           },
-          "required": ["id", "extensions", "operations"],
+          "required": ["id", "extensions", "operations", "templateVersion", "definitionKinds"],
           "additionalProperties": false
         }
       }

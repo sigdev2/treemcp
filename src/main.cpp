@@ -96,10 +96,17 @@ constexpr SearchOption SEARCH_OPTIONS[] = {
     { "file", "file", "One project-relative file. For calls, the definition file." },
     { "scope", "scope", "File or directory to search. Repeat to combine scopes.", Value::List },
     { "language", "language", "Grammar ID. Required for directories and ambiguous extensions." },
-    { "kind", "kinds", "Definition kind (class or function). Repeat for both. Default: both.", Value::List },
+    { "kind", "kinds", "Definition kind. Repeat to combine. See languages for supported kinds.", Value::List },
+    { "name", "name", "Exact local definition name." },
+    { "details", "details", "Include qualification and signatures for definitions.", Value::Flag },
+    { "row", "row", "Zero-based source row for node_at.", Value::Number },
+    { "column", "column", "Zero-based UTF-8 byte column for node_at.", Value::Number },
+    { "max-ancestors", "maxAncestors", "Named parents for node_at.", Value::Number },
+    { "max-children", "maxChildren", "Named children for node_at.", Value::Number },
+    { "max-text-bytes", "maxTextBytes", "Include up to this many bytes of node text.", Value::Number },
     { "target", "target", "Name of the caller or callee to start from." },
     { "signature", "signature", "Select an overload by signature." },
-    { "start-byte", "startByte", "Select an overload by its definition offset.", Value::Number },
+    { "start-byte", "startByte", "UTF-8 byte offset for node_at or overload selection.", Value::Number },
     { "depth", "depth", "Call depth (default: 1).", Value::Number },
     { "include", "include", "Include matching files. Repeat for more patterns.", Value::List },
     { "exclude", "exclude", "Exclude matching paths. Repeat for more patterns.", Value::List },
@@ -271,8 +278,8 @@ int main(int argc, char* argv[])
         QStringLiteral("[call TOOL]"));
     arguments.addPositionalArgument(
         QStringLiteral("search"),
-        QStringLiteral("Find definitions, outline a file, or trace callers or callees."),
-        QStringLiteral("[search definitions|outline|callers|callees]"));
+        QStringLiteral("Find definitions or syntax nodes, outline a file, or trace callers or callees."),
+        QStringLiteral("[search definitions|node_at|outline|callers|callees]"));
     for (const auto& option : SEARCH_OPTIONS) {
         arguments.addOption(QCommandLineOption(
             QString::fromLatin1(option.flag),

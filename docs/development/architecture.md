@@ -144,13 +144,26 @@ and assigns a strategy. A dry run returns that plan before scheduler
 admission. A live request carries the same plan through the worker,
 excluding the absolute root from visible output.
 
-Python name searches run one or two fixed identifier queries in one worker.
-An ordered traversal fixes the prefix selected by a file limit. Both queries
-share each tree and use the same compiler and match cursor as custom queries.
-The plan charges two batch items for a combined inventory. It needs no
-parallel coordinator. Each kind has its own count limit and status. The
-result reserves 160 KiB for identifier entries, 32 KiB for scanned paths
+The [definition templates](../user/tools.md#find-definitions-by-name)
+combine fixed single-capture queries and a streaming visitor over the
+outline extractor. Compact Python function and class searches keep the
+8.5 queries. Other declaration templates share lexical names, declarator
+handling and signature rendering with outlines. Each spelling query
+compiles once per request. Literal name tests run against the full capture
+or extracted name before result limits. No client text enters a template.
+
+One worker traverses the files in order. Every kind shares each tree.
+Charge one item per selected kind, up to the grammar's advertised set
+and the configured batch limit. Each kind has its own count and status.
+The result reserves 160 KiB for matches, 32 KiB for scanned paths
 and 16 KiB for diagnostics before envelope encoding.
+
+`node_at` uses the single-file path and startup coordinate ceiling.
+Validate the byte boundary on the original UTF-8 buffer, then descend
+one tree cursor toward that byte. Keep at most the selected node and
+32 named ancestors. A 512-level safety stop suppresses the selection.
+Read children only on request and extract text only for the selected
+node. [Position and limit rules](../user/tools.md#inspect-a-syntax-node)
 
 Outlines reuse the skeleton extractor. Call traces share the graph admission
 slot. A unique definition needs no outline. For signature selection and

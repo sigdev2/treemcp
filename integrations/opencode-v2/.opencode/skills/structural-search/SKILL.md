@@ -1,6 +1,6 @@
 ---
 name: structural-search
-description: Find definitions, public signatures, callers, callees and call chains with TreeMCP via direct MCP or standalone CLI.
+description: Find syntax nodes, definitions, public signatures, callers, callees and call chains with TreeMCP via direct MCP or standalone CLI.
 ---
 
 # TreeMCP source lookup
@@ -19,11 +19,36 @@ For a known project your first action is the search itself. Use the supplied pat
 - **CLI requested or MCP unavailable** — go directly to shell. An explicit CLI request takes priority over a connected server. For Bash copy the whole command, replacing `<exe>` and `<root>` with the configured executable and absolute editor root. Keep exclusions, worker and configured source size limits before the mandatory `search` verb.
 - Only `status: projectMismatch` means another project is served. Use CLI for the original root if allowed. Never change the server root. Stop on denial, tool or query errors, invalid results and failed commands. Report the first diagnostic. Never bypass a refusal via another tool.
 
-## Python names
+## File API overview
+
+**Public module functions, API or signatures in one named file** require exactly one `outline`. Pass the supplied path as file. Never turn a filename into a symbol name. Skip definitions, directory searches and source reads. For **calls** involving a signature, go straight to `callers` or `callees` below. Skip `outline`.
+
+`{"operation":"outline","file":"lib/api.py"}`
+`"<exe>" --workspace-root "<root>" search outline --file lib/api.py`
+
+`status: complete` covers the **entire file through EOF** for the supported declaration types, even when only one entry appears. Stop and answer directly from `signature` and `range.startRow`. Do not verify with `definitions` or `read`. For Python, public module functions mean `parent: null` with names that do not start with `_`. Check `__all__` only for an explicit export-list question. If the user explicitly requests a full read, use that read alone.
+
+## Syntax at a position
+
+For a known location use one `node_at`. Supply the grammar, file and zero-based UTF-8 byte position. Include text when asked. Answer from evidence.node (type, field, range, text) and ancestors[0] (nearest named parent). No source read or syntax tree needed.
+`{"operation":"node_at","language":"python","file":"lib/api.py","row":3,"column":4,"maxTextBytes":128}`
+`"<exe>" --workspace-root "<root>" search node_at --language python --file lib/api.py --row 3 --column 4 --max-text-bytes 128`
+
+After a location search use the hit's range.startByte as `startByte` or `--start-byte` in place of row and column only if syntax context is requested.
+
+## Definitions in any grammar
+
+For name lookups use `definitions` before writing custom queries. For **method definitions by exact name** use method, name and details in a single search. Cite qualifiedName, signature and path with range.startRow.
+`{"operation":"definitions","language":"cpp","scope":"lib","kinds":"method","name":"save","details":true}`
+`"<exe>" --workspace-root "<root>" search definitions --language cpp --scope lib --kind method --name save --details`
+
+Other kinds include type, variable and import. On unsupported combinations (e.g. C methods) report the limit. See languages.definitionKinds for supported kinds. A partial inventory cannot establish absence.
+
+### Python names
 
 Replace `<scope>` with the requested directory. Choose exactly the requested groups. Methods are functions. Include classes only when requested.
 
-**Functions** (including methods) always need the function filter
+**Names only** for functions (including methods) need the function filter
 `{"operation":"definitions","language":"python","scope":"<scope>","kinds":"function"}`
 `"<exe>" --workspace-root "<root>" search definitions --language python --scope "<scope>" --kind function`
 
@@ -35,18 +60,13 @@ For classes alone replace `function` with `class`.
 
 For one file use `file` or `--file` instead of scope. Report names and rows only. Name captures cannot establish ownership.
 
-## File API overview
-
-For a list of signatures, go straight to `outline` for the named file. No directory or source reads. For **calls** involving a signature, go straight to `callers` or `callees` below. Skip `outline`.
-
-`{"operation":"outline","file":"lib/api.py"}`
-`"<exe>" --workspace-root "<root>" search outline --file lib/api.py`
-
-`status: complete` covers the **entire file through EOF** for the supported declaration types, even when only one entry appears. Stop and answer directly from `signature` and `range.startRow`. Do not use `read` to double-check. For Python, public module functions mean `parent: null` with names that do not start with `_`. Check `__all__` only for an explicit export-list question. If the user explicitly requests a full read, use that read alone.
-
 ## Calls
 
 Keep `file` as the defining file and `scope` as the requested directory, even for a one-file budget. Use `.` only for the entire project. For .h always pass `language` or `--language` (`c` or `cpp`) with a local name. Only qualified targets like `Type::method` imply C++.
+
+For callers of an ambiguous name, include the grammar and pass the local target directly. Use the returned candidates and startRow to ask for a choice.
+`{"operation":"callers","language":"cpp","file":"lib/api.h","scope":"lib","target":"save"}`
+`"<exe>" --workspace-root "<root>" search callers --language cpp --file lib/api.h --scope lib --target save`
 
 Direct calls from main
 `{"operation":"callees","file":"app/main.cpp","scope":"app","target":"main"}`
@@ -66,7 +86,7 @@ For a known method use the qualified target directly. A budget of one file inclu
 
 ## Answer from evidence
 
-When `next` is `cite`, finish without any more calls. Cite path and range.startRow exactly (zero-based). For edges resolve both indices in evidence.nodes and use the caller's path with the edge row. The root definition is nodes[0]. Cite unresolved sites separately. Dynamic calls cannot confirm a target. Respect budgets. Report partial coverage, clipping and possible missing callers. A skipped file supplies no evidence of a call. Claim absence only where absenceSupported is true. Ask for a choice on ambiguity.
+When `next` is `cite`, finish without any more calls. Cite path and range.startRow exactly (zero-based). For edges resolve both indices in evidence.nodes and use the caller's path with the edge row. The root definition is nodes[0]. Cite unresolved sites separately. Dynamic calls cannot confirm a target. Respect budgets. Report partial coverage, clipping and possible missing callers. A skipped file supplies no evidence of a call. Claim absence only where absenceSupported is true. On ambiguous, ask for a choice and stop.
 
 ## Custom Tree-sitter queries
 

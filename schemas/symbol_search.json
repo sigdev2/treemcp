@@ -1,6 +1,6 @@
 {
   "name": "symbol_search",
-  "description": "One search for names, a file API or calls. Verifies projectRoot directly. Cite zero-based startRow. Respect status and unresolvedDispatch. A complete answer needs no verification call.",
+  "description": "One search for definitions, a syntax node, a file API or calls. Verifies projectRoot directly. Cite zero-based startRow. Respect status and unresolvedDispatch. A complete answer needs no verification call.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -10,12 +10,12 @@
       },
       "operation": {
         "type": "string",
-        "enum": ["definitions", "outline", "callers", "callees"],
-        "description": "Python names: definitions with file or scope. File API: outline with file. Who calls a method: callers. Calls from a function: callees. Both directions take file, target and scope and return the root definition."
+        "enum": ["definitions", "outline", "callers", "callees", "node_at"],
+        "description": "Names: definitions with file or scope. Syntax at a position: node_at with file, language and startByte or row + column. File API: outline with file. Who calls a method: callers. Calls from a function: callees. Both directions take file, target and scope and return the root definition."
       },
       "language": {
         "type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java"],
-        "description": "Required for scope alone and unknown extensions. For .h specify c or cpp unless the target uses C++ qualification (::)."
+        "description": "Required for node_at, scope alone and unknown extensions. For .h specify c or cpp unless the target uses C++ qualification (::)."
       },
       "file": {
         "type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096,
@@ -32,15 +32,22 @@
         ]
       },
       "kinds": {
-        "description": "For classes and functions together omit kinds. One call returns both groups in separate items. For functions including methods use 'function'. For classes alone use 'class'.",
+        "description": "Definitions only. Default: function (including methods) and class where supported. Use method for methods alone. See languages for definitionKinds.",
         "anyOf": [
-          {"type": "string", "enum": ["class", "function"]},
+          {"type": "string", "enum": ["class", "function", "method", "type", "variable", "import"]},
           {
-            "type": "array", "minItems": 1, "maxItems": 2,
-            "items": {"type": "string", "enum": ["class", "function"]}
+            "type": "array", "minItems": 1, "maxItems": 6,
+            "items": {"type": "string", "enum": ["class", "function", "method", "type", "variable", "import"]}
           }
         ]
       },
+      "name": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024, "description": "Exact local spelling for definitions."},
+      "details": {"type": "boolean", "description": "Include supported qualified names and signatures in definitions."},
+      "row": {"type": "integer", "minimum": 0, "maximum": 8388608},
+      "column": {"type": "integer", "minimum": 0, "maximum": 8388608, "description": "Zero-based UTF-8 byte column."},
+      "maxAncestors": {"type": "integer", "minimum": 0, "maximum": 32},
+      "maxChildren": {"type": "integer", "minimum": 0, "maximum": 64},
+      "maxTextBytes": {"type": "integer", "minimum": 0, "maximum": 4096, "description": "node_at selected text, omitted by default."},
       "target": {
         "type": "string",
         "minLength": 1,
@@ -55,7 +62,7 @@
         "x-maxUtf8Bytes": 2048,
         "description": "Displayed signature (up to 2048 bytes) or suffix beginning after a space, e.g. void seal()."
       },
-      "startByte": {"type": "integer", "minimum": 0, "maximum": 8388608, "description": "Select a candidate by location instead of signature."},
+      "startByte": {"type": "integer", "minimum": 0, "maximum": 8388608, "description": "UTF-8 byte offset for node_at or call root selection."},
       "depth": {"type": "integer", "minimum": 1, "maximum": 8, "description": "1 for direct calls, 2 for a two-hop chain, up to 8."},
       "maxFiles": {
         "type": "integer",
@@ -93,7 +100,7 @@
       "plan": {
         "type": "object",
         "properties": {
-          "operation": {"type": "string", "enum": ["definitions", "outline", "callers", "callees"]},
+          "operation": {"type": "string", "enum": ["definitions", "outline", "callers", "callees", "node_at"]},
           "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java"]},
           "file": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
           "scope": {
@@ -102,6 +109,14 @@
             "maxItems": 64,
             "items": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096}
           },
+          "name": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024},
+          "details": {"type": "boolean"},
+          "row": {"type": "integer", "minimum": 0, "maximum": 8388608},
+          "column": {"type": "integer", "minimum": 0, "maximum": 8388608},
+          "maxAncestors": {"type": "integer", "minimum": 0, "maximum": 32},
+          "maxChildren": {"type": "integer", "minimum": 0, "maximum": 64},
+          "maxTextBytes": {"type": "integer", "minimum": 0, "maximum": 4096},
+          "templateVersion": {"const": 1},
           "target": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024},
           "signature": {"type": "string", "minLength": 1, "maxLength": 2048, "x-maxUtf8Bytes": 2048},
           "startByte": {"type": "integer", "minimum": 0, "maximum": 8388608},
@@ -115,9 +130,9 @@
           "include": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512}},
           "exclude": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512}},
           "deadlineMs": {"type": "integer", "minimum": 1, "maximum": 300000, "default": 30000},
-          "fields": {"type": "string", "enum": ["names", "calls", "signatures"]},
-          "strategy": {"type": "string", "enum": ["file_skeleton", "call_graph", "structural_search", "batch_search"]},
-          "kinds": {"type": "array", "items": {"type": "string", "enum": ["class", "function"]}, "maxItems": 2}
+          "fields": {"type": "string", "enum": ["names", "calls", "signatures", "syntax"]},
+          "strategy": {"type": "string", "enum": ["file_skeleton", "call_graph", "node_at", "structural_search", "batch_search"]},
+          "kinds": {"type": "array", "items": {"type": "string", "enum": ["class", "function", "method", "type", "variable", "import"]}, "maxItems": 6}
         },
         "required": ["operation", "language", "strategy", "fields", "deadlineMs"],
         "additionalProperties": false
@@ -152,8 +167,8 @@
         "type": "array",
         "items": {
           "type": "object",
-          "properties": {"qualifiedName": {"type": "string"}, "signature": {"type": "string"}, "startByte": {"type": "integer", "minimum": 0}},
-          "required": ["qualifiedName", "signature", "startByte"],
+          "properties": {"qualifiedName": {"type": "string"}, "signature": {"type": "string"}, "startRow": {"type": "integer", "minimum": 0}, "startByte": {"type": "integer", "minimum": 0}},
+          "required": ["qualifiedName", "signature", "startRow", "startByte"],
           "additionalProperties": false
         },
         "maxItems": 8
@@ -161,12 +176,15 @@
       "evidence": {
         "type": "object",
         "properties": {
+          "node": {"$ref": "#/$defs/syntaxNode"},
+          "ancestors": {"type": "array", "items": {"$ref": "#/$defs/syntaxNode"}, "maxItems": 32},
+          "children": {"type": "array", "items": {"$ref": "#/$defs/syntaxNode"}, "maxItems": 64},
           "items": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
-                "kind": {"type": "string", "enum": ["class", "function"]},
+                "kind": {"type": "string", "enum": ["class", "function", "method", "type", "variable", "import"]},
                 "status": {"type": "string", "enum": ["complete", "empty", "partial", "clipped", "failed"]},
                 "error": {"type": "string"},
                 "absenceSupported": {"type": "boolean"},
@@ -176,6 +194,10 @@
                     "type": "object",
                     "properties": {
                       "name": {"type": "string"},
+                      "qualifiedName": {"type": "string", "maxLength": 1024},
+                      "signature": {"type": "string", "maxLength": 2048},
+                      "signatureTruncated": {"type": "boolean"},
+                      "declarationRange": {"$ref": "#/$defs/range"},
                       "nameTruncated": {"type": "boolean"},
                       "path": {"type": "string"},
                       "range": {"$ref": "#/$defs/range"}
@@ -189,7 +211,7 @@
               "required": ["kind", "status", "matches", "absenceSupported"],
               "additionalProperties": false
             },
-            "maxItems": 2
+            "maxItems": 6
           },
           "entries": {
             "type": "array",
@@ -273,6 +295,18 @@
     "required": ["status", "next", "absenceSupported"],
     "additionalProperties": false,
     "$defs": {
+      "syntaxNode": {
+        "type": "object",
+        "properties": {
+          "type": {"type": "string"},
+          "field": {"type": "string"},
+          "range": {"$ref": "#/$defs/range"},
+          "text": {"type": "string", "maxLength": 4096},
+          "textTruncated": {"type": "boolean"}
+        },
+        "required": ["type", "range"],
+        "additionalProperties": false
+      },
       "location": {
         "type": "object",
         "properties": {"path": {"type": "string"}, "qualifiedName": {"type": "string"}, "range": {"$ref": "#/$defs/range"}},

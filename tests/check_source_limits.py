@@ -37,9 +37,9 @@ def check(program, root):
         with wire_session(program, root, *flags) as (_, _, request):
             tools = request("tools/list", {})["tools"]
             descriptor = next(tool for tool in tools if tool["name"] == "symbol_search")
-            assert descriptor["inputSchema"]["properties"]["startByte"]["maximum"] == limit
             fields = descriptor["outputSchema"]["properties"]["plan"]["properties"]
-            assert fields["startByte"]["maximum"] == limit
+            for key in ("startByte", "row", "column"):
+                assert fields[key]["maximum"] == descriptor["inputSchema"]["properties"][key]["maximum"] == limit
             invalid = plan("callers", scope="large.py", target="target", startByte=limit+1, dryRun=True)
             assert request("tools/call", invalid)["structuredContent"]["status"] == "invalid"
             for size in (limit-1, limit, limit+1):
@@ -89,6 +89,9 @@ def check(program, root):
         outline = request("tools/call", plan())["structuredContent"]
         offset = outline["evidence"]["entries"][0]["range"]["startByte"]
         assert offset == len(prefix)
+        position = plan("node_at", language="python", startByte=offset+4, maxTextBytes=6)
+        node = request("tools/call", position)["structuredContent"]
+        assert node["status"] == "complete" and node["evidence"]["node"]["text"] == "target"
         graph = plan("callers", target="target", scope="large.py", startByte=offset)
         result = request("tools/call", graph)["structuredContent"]
         cli = subprocess.run([program, "--workspace-root", root, option, str(32*MIB), "search", "callers",

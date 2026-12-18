@@ -32,13 +32,13 @@ def check(binary, root, request):
                  {k: v for k, v in graph.items() if k != "scope"}, dict(graph, maxMatches=2)]:
         call(dict(args, dryRun=True), "invalid")
     call(dict(names, dryRun="true"), "invalid")
-    call(dict(names, language="cpp"), "unsupported")
+    call(dict(names, language="c", kinds="class"), "unsupported")
     call(dict(names, operation="unknown"), "unsupported")
     call(dict(names, language="unknown"), "unsupported")
     call(dict(graph, language=None), "invalid")
     call({k: v for k, v in graph.items() if k != "language"}, "invalid")
     call({k: v for k, v in names.items() if k != "language"}, "invalid")
-    for bad in ([], "", ["function", "function"], ["class", 1], ["function", "class", "function"], "variable"):
+    for bad in ([], "", ["function", "function"], ["class", 1], ["function", "class", "function"], "invalid"):
         call(dict(names, kinds=bad), "invalid")
     for bad in ([], 0, ["src", None], [""]):
         call(dict(names, scope=bad), "invalid")
@@ -121,6 +121,7 @@ def check(binary, root, request):
     call(names, "partial")
     ambiguous = call(graph, "ambiguous")
     assert [e["startByte"] for e in ambiguous["candidates"]] == [19, 74], ambiguous
+    assert [e["startRow"] for e in ambiguous["candidates"]] == [1, 5]
     traced = call(dict(graph, signature="void seal()"), "complete")
     assert search("callers", "--file", "flow/vault.h", "--scope", "flow", "--target", "seal",
                   "--signature", "void seal()", "--language", "cpp") == traced

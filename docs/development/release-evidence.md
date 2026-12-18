@@ -1,5 +1,11 @@
 # Release verification record
 
+## Stage 9 structural search
+
+The [stage 9 report](symbol-trials.md) records local platform, workload,
+isolation and client checks against the 8.6 baseline. It covers the working
+tree on 2026-12-18. Release packaging and pre-tag gates remain separate.
+
 ## Stage 8.6 runtime limits
 
 Local qualification on 2026-12-18 compared `14068d4` with the working

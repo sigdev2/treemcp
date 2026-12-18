@@ -3,8 +3,9 @@
 </h1>
 
 TreeMCP finds code by its syntax. From an MCP client or the terminal, you can
-find Python function definitions, C++ calls or several patterns across the same
-files. [Outline a file](docs/user/tools.md#outline-a-file) to see signatures
+[find definitions by name](docs/user/tools.md#find-definitions-by-name),
+[inspect syntax at a byte position](docs/user/tools.md#inspect-a-syntax-node)
+or search for several patterns across the same files. [Outline a file](docs/user/tools.md#outline-a-file) to see signatures
 and locations, then [trace callers or callees](docs/user/tools.md#trace-callers-and-callees)
 from a definition. Searches run locally and pick up edits on the next call.
 

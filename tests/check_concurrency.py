@@ -36,14 +36,20 @@ def check_deadlines(executable, root):
         def plan(operation, **args):
             return dict(name="symbol_search", arguments=dict(operation=operation, projectRoot=str(root), **args))
 
-        for timed_request in [plan("definitions", file="big.py"), plan("outline", file="big.py"),
-                       plan("callees", file="big.py", scope=".", target="root")]:
+        for timed_request in [plan("node_at", file="big.py", language="python", startByte=0),
+                              plan("definitions", file="big.py"),
+                              plan("definitions", file="big.py", kinds=["method", "variable", "import"]),
+                              plan("outline", file="big.py"),
+                              plan("callees", file="big.py", scope=".", target="root")]:
             timed_request["arguments"]["deadlineMs"] = 5
             expired = request("tools/call", timed_request)["structuredContent"]
             assert expired["status"] == "failed" and expired["limitsReached"] == ["deadlineMs"]
-        active = send("tools/call", plan("definitions", file="big.py"))
-        assert request("ping", {}) == {}
-        cancel(send, active)
+        for spec in (plan("node_at", language="python", file="big.py", startByte=0),
+                     plan("definitions", file="big.py"),
+                     plan("definitions", file="big.py", details=True, kinds=["function", "variable"])):
+            active = send("tools/call", spec)
+            assert request("ping", {}) == {}
+            cancel(send, active)
 
         graph = send("tools/call", plan("callers", file="root.py", scope=".", target="root"))
         assert request("ping", {}) == {}

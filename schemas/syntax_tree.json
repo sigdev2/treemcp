@@ -1,6 +1,6 @@
 {
   "name": "syntax_tree",
-  "description": "Inspect syntax nodes in preorder. Depth zero is the root. For a file over MCP, first call check_workspace with the editor project root and pass its workspaceId with path.",
+  "description": "Inspect syntax nodes in preorder. Depth zero is the root. For a known file position use symbol_search with node_at. For a file over MCP, first call check_workspace with the editor project root and pass its workspaceId with path.",
   "inputSchema": {
     "type": "object",
     "properties": {

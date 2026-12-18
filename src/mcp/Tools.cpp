@@ -3,6 +3,7 @@
 #include "Workspace.hpp"
 
 #include "BatchSearch.hpp"
+#include "Definitions.hpp"
 #include "JsonRpc.hpp"
 #include "LanguageRegistry.hpp"
 #include "SearchPlan.hpp"
@@ -156,12 +157,11 @@ QJsonObject languageList()
 {
     QJsonArray languages;
     for (const LanguageDefinition& language : LanguageRegistry::getLanguages()) {
-        QJsonArray operations { "outline", "callers", "callees" };
-        if (language.id == "python") {
-            operations.append("definitions");
-        }
+        const QJsonArray operations { "outline", "callers", "callees", "definitions", "node_at" };
         languages.append(QJsonObject { { "id", language.id },
                                        { "extensions", QJsonArray::fromStringList(language.extensions) },
+                                       { "definitionKinds", Definitions::kinds(language.id) },
+                                       { "templateVersion", Definitions::VERSION },
                                        { "operations", operations } });
     }
     return { { "languages", languages } };
@@ -226,9 +226,11 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode, qsizety
         if (name == "symbol_search") {
             // A location from an outline must be usable in both the request and the returned plan.
             const auto setOffsetLimit = [maxFileBytes](QJsonObject& fields) {
-                auto offset = fields.value("startByte").toObject();
-                offset.insert("maximum", maxFileBytes);
-                fields.insert("startByte", offset);
+                for (const auto* key : { "startByte", "row", "column" }) {
+                    auto offset = fields.value(key).toObject();
+                    offset.insert("maximum", maxFileBytes);
+                    fields.insert(key, offset);
+                }
             };
             setOffsetLimit(properties);
             if (!mode) {

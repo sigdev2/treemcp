@@ -39,9 +39,16 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 ```sh
 treemcp --workspace-root "$project_root" search definitions --language python --scope src
+treemcp --workspace-root "$project_root" search definitions --language python --scope src --kind method --name refresh --details
+treemcp --workspace-root "$project_root" search node_at --language python --file src/worker.py --row 1 --column 8 --max-text-bytes 32
 treemcp --workspace-root "$project_root" search outline --file src/worker.py
 treemcp --workspace-root "$project_root" search callers --language cpp --file navigation/cache.h --scope navigation --target Cache::clear
 ```
+
+Use the second result's path and byte position for the third command if
+the question requires syntax context. Alternatively pass `--start-byte`
+from the hit in place of both `--row` and `--column`. For unsupported kinds
+check `treemcp call languages`. A partial scan may have missed definitions.
 
 See [more CLI examples](workflows.md#more-calls-in-a-posix-shell).
 

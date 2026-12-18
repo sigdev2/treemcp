@@ -95,7 +95,8 @@ public:
         QByteArrayView sourceBytes,
         const QJsonObject& options,
         const SearchStop& observer,
-        const FunctionVisitor* visitor = nullptr) :
+        const FunctionVisitor* visitor = nullptr,
+        const DeclarationVisitor* declarations = nullptr) :
             source(sourceBytes),
             stop(observer),
             language(options.value("language").toString()),
@@ -103,6 +104,7 @@ public:
             native(language == "cpp" || language == "c"),
             separator(native || language == "rust" ? "::" : "."),
             visit(visitor),
+            emitDeclaration(declarations),
             maxEntries(options.value("maxEntries").toInt()),
             maxSignature(options.value("maxSignatureBytes").toInt())
     {
@@ -139,6 +141,7 @@ private:
     const bool native;
     const QString separator;
     const FunctionVisitor* const visit;
+    const DeclarationVisitor* const emitDeclaration;
     const int maxEntries;
     const int maxSignature;
     QJsonArray entries;
@@ -190,16 +193,16 @@ private:
     std::optional<Scope>
         add(const Scope& parent, const QString& kind, TSNode nameNode, TSNode range, const Text& signature)
     {
-        if (!visit && entries.size() == maxEntries) {
+        if (!visit && !emitDeclaration && entries.size() == maxEntries) {
             full = truncated = true;
             return {};
         }
         QString name;
         QString spelling;
+        TSNode local = nameNode;
         if (ts_node_is_null(nameNode)) {
             spelling = name = QStringLiteral("(anonymous)");
         } else {
-            TSNode local = nameNode;
             for (int depth = 0; typeOf(local) == "qualified_identifier"; ++depth) {
                 if (depth >= MAX_DEPTH || stop.requested()) {
                     incomplete = true;
@@ -242,8 +245,20 @@ private:
             incomplete = true;
             return {};
         }
+        const bool container = kind == "class" || kind == "struct" || kind == "union";
+        if (emitDeclaration) {
+            const bool member = parent.member || typeOf(nameNode) == "qualified_identifier";
+            if (!ts_node_is_null(local) &&
+                !(*emitDeclaration)(
+                    { kind, name, qualified, local, range, signature.bytes, signature.clipped, member }))
+            {
+                full = true;
+                return {};
+            }
+            return Scope { qualified, QJsonValue::Null, container || kind == "impl" || kind == "trait" };
+        }
         if (visit) {
-            return Scope { qualified, QJsonValue::Null, kind == "class" || kind == "struct" || kind == "union" };
+            return Scope { qualified, QJsonValue::Null, container };
         }
         const QJsonObject entry { { "kind", kind },
                                   { "name", name },
@@ -257,7 +272,7 @@ private:
             return {};
         }
         truncated |= signature.clipped;
-        return Scope { qualified, entries.size() - 1, kind == "class" || kind == "struct" || kind == "union" };
+        return Scope { qualified, entries.size() - 1, container };
     }
 
     void definition(TSNode node, TSNode outer, const Scope& parent, int depth, const QString& kind)
@@ -382,9 +397,13 @@ private:
             kind = "trait";
         } else if (type == "enum_declaration" || type == "enum_item") {
             kind = "enum";
+        } else if (type == "union_item") {
+            kind = "union";
         } else if (type == "struct_item") {
             kind = "struct";
-        } else if (type == "type_spec" || type == "type_alias_declaration" || type == "type_item") {
+        } else if (
+            type == "type_spec" || type == "type_alias" || type == "type_alias_declaration" || type == "type_item")
+        {
             kind = "type";
         } else if (type == "variable_declarator") {
             const auto value = field(node, "value");
@@ -505,6 +524,17 @@ private:
 };
 
 } // namespace
+
+bool visitDeclarations(
+    TSNode root,
+    QByteArrayView source,
+    const QJsonObject& arguments,
+    const SearchStop& stop,
+    const DeclarationVisitor& visit)
+{
+    const auto result = Outline(source, arguments, stop, nullptr, &visit).extract(root);
+    return !result.value("incomplete").toBool();
+}
 
 bool visitFunctions(
     TSNode root,

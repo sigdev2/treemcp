@@ -346,6 +346,15 @@ def check_skill_examples(executable):
         assert [n["qualifiedName"] for n in chain["evidence"]["nodes"]] == ["main", "reset", "Cache::clear"], chain
         assert [(e["caller"], e["callee"], e["range"]["startRow"]) for e in chain["evidence"]["edges"]] == [
             (0, 1, 4), (1, 2, 4)], chain
+        _, inventory = example("symbol_search")
+        hit, = inventory["evidence"]["items"][0]["matches"]
+        assert hit["qualifiedName"] == "Worker.refresh"
+        position, lookup = example("symbol_search")
+        assert (position["file"], position["row"], position["column"]) == (
+            hit["path"], hit["range"]["startRow"], hit["range"]["startColumn"])
+        node = lookup["evidence"]["node"]
+        assert node["range"] == hit["range"] and node["field"] == "name" and node["text"] == "refresh"
+        assert lookup["evidence"]["ancestors"][0]["type"] == "function_definition"
         assert not examples and not commands, (examples, commands)
 
 

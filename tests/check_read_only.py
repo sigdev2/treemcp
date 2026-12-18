@@ -83,6 +83,8 @@ def exercise(program, prefix=()):
                     "language": "python", "path": source.name, "workspaceId": "foreign-session"}})
                 check_invalid_workspace(rejected)
                 selected_file = dict(projectRoot=str(root), file=source.name)
+                node = call("symbol_search", operation="node_at", language="python", startByte=4, **selected_file)
+                assert node["status"] == "complete", node
                 outline = call("symbol_search", operation="outline", **selected_file)
                 assert outline["evidence"]["entries"][0]["name"] == "expected" and outline["status"] == "complete"
                 planned = call("symbol_search", operation="definitions", **selected_file)

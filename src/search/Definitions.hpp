@@ -1,0 +1,54 @@
+#ifndef TREEMCP_DEFINITIONS_HPP
+#define TREEMCP_DEFINITIONS_HPP
+
+#include "Query.hpp"
+
+#include <QJsonArray>
+#include <QJsonObject>
+
+#include <vector>
+
+namespace treemcp::Definitions {
+
+inline constexpr int VERSION = 1;
+QJsonArray kinds(const QString& language);
+
+struct Item {
+    QString kind;
+    CompiledQuery query;
+    QJsonArray names;
+    QString error;
+    bool partial = false;
+    bool clipped = false;
+    bool full = false;
+};
+
+class Search {
+public:
+    Search(const QJsonObject& plan, const TSLanguage* grammar, const SearchStop& stop);
+    void collect(TSNode root, const QByteArray& source, const QString& path);
+    const std::vector<Item>& results() const
+    {
+        return items;
+    }
+    QJsonArray limits() const
+    {
+        return reached;
+    }
+
+private:
+    const QJsonObject options;
+    const SearchStop& stop;
+    const QString filter;
+    const bool details;
+    const int maxMatches;
+    std::vector<Item> items;
+    QJsonArray reached;
+    qsizetype remaining = 160 * 1024;
+
+    void limit(Item& item, const QString& key, bool full = true);
+    void add(Item& item, const QString& path, TSNode node, const QString& name, QJsonObject extra = {});
+};
+
+} // namespace treemcp::Definitions
+#endif // TREEMCP_DEFINITIONS_HPP
