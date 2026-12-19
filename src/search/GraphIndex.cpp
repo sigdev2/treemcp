@@ -249,6 +249,10 @@ private:
 
     void scriptImport(TSNode node, Bindings& bindings)
     {
+        // Type-only imports contribute module paths but no callable bindings.
+        if (hasToken(node, "type")) {
+            return;
+        }
         const auto literal = text(field(node, "source"));
         const auto path = literal.mid(1, literal.size() - 2);
         if (!path.startsWith("./") && !path.startsWith("../")) {
@@ -263,7 +267,7 @@ private:
         children(clause, [&](TSNode group, std::string_view) {
             if (typeOf(group) == "named_imports") {
                 children(group, [&](TSNode item, std::string_view) {
-                    if (typeOf(item) == "import_specifier") {
+                    if (typeOf(item) == "import_specifier" && !hasToken(item, "type")) {
                         const auto name = text(field(item, "name"));
                         const auto alias = field(item, "alias");
                         bind(bindings, ts_node_is_null(alias) ? name : text(alias), { domain, name, inferExtension });

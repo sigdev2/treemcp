@@ -41,7 +41,7 @@ def scenario(cli, workspace, env, config, prompt, *, nested=False, ambiguous=Fal
     return steps, answer
 
 
-def search_result(step, workspace, executable=None, *, limited=False):
+def search_result(step, workspace, executable=None, *, limited=False, operation="definitions"):
     state = step["state"]
     assert state["status"] == "completed", step
     if executable:
@@ -52,10 +52,13 @@ def search_result(step, workspace, executable=None, *, limited=False):
             assert flag in (1, 3) and words[flag + 1] == "1", words
             del words[flag:flag + 2]
         assert Path(words[0]) == Path(executable) and words[1] == "--workspace-root" and Path(words[2]) == workspace
-        assert words[3:5] == ["search", "definitions"], words
+        assert words[3:5] == ["search", operation], words
     else:
         assert step["tool"] == TOOL and Path(state["input"]["projectRoot"]) == workspace, step
-    return json.loads(state["output"])
+    result = json.loads(state["output"])
+    if "plan" in result:
+        assert result["plan"]["operation"] == operation, result
+    return result
 
 
 def search_permissions(executable, workspace, *, limited=False):
@@ -71,6 +74,65 @@ def search_permissions(executable, workspace, *, limited=False):
             for flags in options:
                 rules.append({"action": "shell", "resource": f"{path} {flags} search *", "effect": "allow"})
     return rules
+
+
+def import_scenarios(cli, workspace, env, config, check_case):
+    for file, source in {
+        "modules/api.py": "from __future__ import annotations\nfrom pathlib import Path as Location\n",
+        "modules/lib.ts": "export function work(){}\nexport function hidden(){}\n",
+        "modules/main.ts": "import {type hidden as ghost, work as start} from './lib';\n"
+                           "function launch(){start(); ghost()}\n",
+        "calc.py": "def add(x, y): return x + y\n",
+        "other.py": "def add(x, y): return x - y\n",
+        "test_alias.py": "from calc import add as plus\ndef test_sum(): assert plus(1, 2) == 3\n",
+        "test_other.py": "from other import add\ndef test_diff(): assert add(1, 2) == -1\n",
+        "test_calc.py": "from calc import add\ndef test_empty(): pass\ndef test_check(): assert add(1, 2) == 3\n",
+    }.items():
+        (workspace / file).write_text(source, encoding="utf-8")
+    for use_cli in (False, True):
+        mode = "CLI" if use_cli else "MCP"
+        executable = env["TREEMCP_EXECUTABLE"] if use_cli else None
+        instruction = "Use only the CLI. " if use_cli else ""
+        with check_case(f"import inventory {mode}"):
+            prompt = "List the imported names or local aliases in modules/api.py with zero-based rows."
+            steps, answer = scenario(cli, workspace, env, config, instruction + prompt)
+            step, = steps
+            data = search_result(step, workspace, executable)
+            assert data["status"] == "complete" and data["plan"]["file"] == "modules/api.py", data
+            item, = data["evidence"]["items"]
+            assert item["kind"] == "import" and [(m["name"], m["range"]["startRow"]) for m in item["matches"]] == [
+                ("annotations", 0), ("Location", 1)]
+            assert all(s in answer for s in ("annotations", "Location", "0", "1")), answer
+        with check_case(f"imported calls {mode}"):
+            prompt = ("Which functions does launch in modules/main.ts call directly within modules? "
+                      "Give the resolved names with the call site row (zero-based) and list unresolved spellings separately.")
+            steps, answer = scenario(cli, workspace, env, config, instruction + prompt)
+            step, = steps
+            data = search_result(step, workspace, executable, operation="callees")
+            plan = data["plan"]
+            assert data["status"] == "complete" and plan["file"] == "modules/main.ts" and plan["scope"] == ["modules"]
+            assert plan["depth"] == 1 and data["unresolvedDispatch"], data
+            graph = data["evidence"]
+            edge, = graph["edges"]
+            site, = graph["unresolved"]
+            assert graph["nodes"][edge["caller"]]["qualifiedName"] == "launch"
+            assert graph["nodes"][edge["callee"]]["qualifiedName"] == "work"
+            assert edge["spelling"] == "start" and edge["range"]["startRow"] == 1 and site["spelling"] == "ghost"
+            assert all(s in answer for s in ("work", "ghost", "1")) and "unresolved" in answer.casefold(), answer
+        with check_case(f"direct tests {mode}"):
+            prompt = ("Which test functions in the project directly call add from calc.py? "
+                      "List only their names, files and zero-based call site rows.")
+            steps, answer = scenario(cli, workspace, env, config, instruction + prompt)
+            step, = steps
+            data = search_result(step, workspace, executable, operation="callers")
+            plan = data["plan"]
+            assert data["status"] == "complete" and plan["file"] == "calc.py" and plan["scope"] == ["."]
+            assert plan["depth"] == 1 and not data["clipped"] and not data["absenceSupported"]
+            graph = data["evidence"]
+            assert [(graph["nodes"][e["caller"]]["qualifiedName"], e["spelling"], e["range"]["startRow"])
+                    for e in graph["edges"]] == [("test_sum", "plus", 1), ("test_check", "add", 2)]
+            assert all(s in answer for s in ("test_sum", "test_check", "test_alias.py", "test_calc.py", "1", "2")), answer
+            assert "test_diff" not in answer and "test_empty" not in answer, answer
 
 
 def exercise(cli, workspace, env, config):
@@ -99,6 +161,8 @@ def exercise(cli, workspace, env, config):
         except (AssertionError, ValueError, IndexError, KeyError) as error:
             failures.append(label)
             print(f"Failed {label} ({type(error).__name__}) {error}", file=sys.stderr, flush=True)
+
+    import_scenarios(cli, workspace, env, config, check_case)
 
     with check_case("CLI denied"):
         denied = deepcopy(config)

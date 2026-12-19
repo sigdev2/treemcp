@@ -46,6 +46,57 @@ and both mismatched-project requests received `projectMismatch` before
 switching to the CLI. This is one live run. The paired results below
 remain the original stage 8.5 measurements.
 
+### Import and call checks on 2026-12-19
+
+The expanded [scenario driver](../../tests/check_opencode.py) passed 18 of 18
+checks in separate OpenCode 2.6.3 sessions on Windows with the installed
+Release package and a local model. An earlier run with the build-tree
+executable stopped after Bash could not load the runtime dependencies.
+The installed package includes those libraries beside the executable.
+
+The four new sessions each used one search after loading the skill.
+Through both MCP and explicit CLI, the model chose `definitions` with
+`kinds: "import"` for a Python import inventory and reported the future
+feature and the local alias on the correct rows. For a TypeScript function
+under edit it chose `callees` at depth one, identified the value import's
+target and reported the type-only spelling as unresolved. The client had
+MCP connected for the CLI requests.
+
+Four additional Russian-language sessions asked for module paths in TSX
+or direct test callers of a Python function. All four returned the
+expected paths, names and rows. Three used one search. In the fourth,
+the model used two CLI searches for the test callers. The skill now
+shows how to answer from a single project-wide `callers` result.
+The repeat included a second phrasing of the caller question on both
+interfaces. All six sessions used one search and returned the requested
+locations. One answer also ruled out any other direct callers despite
+`absenceSupported: false`. The skill now explicitly limits the claim to
+confirmed edges.
+
+Adding both direct test caller scenarios brought the driver to 20 checks.
+The first run passed 19 of 20. For a Python inventory from the editor
+root the model returned the right symbols with one CLI command despite
+an available MCP server and no CLI request. The skill now distinguishes
+an executable path in the client context from an explicit CLI request.
+The full repeat passed 20 of 20. All six new sessions used one search
+after loading the skill. Both direct caller searches identified the test
+using an alias and the one using the original name. They excluded the
+test for a homonym in another module and an unrelated test in the same
+file.
+
+A separate repeat of the Russian caller question exposed an overstatement
+in the CLI answer. It reported the right two tests but inferred that other
+files contained no calls to that name. One called a different function
+with the same name. The final caller guidance limits the answer to
+confirmed edges and warns against drawing conclusions from the scanned
+file list. In two fresh sessions, one per interface, the model returned
+the correct tests and rows with one search and avoided that claim.
+The six new driver scenarios also passed on this final wording. The other
+14 scenarios were last run in the full repeat above.
+
+These checks cover current operations and do not qualify the planned
+roadmap stages.
+
 ## Method
 
 OpenCode ran standalone as the test client on Windows. Each workflow used

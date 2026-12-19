@@ -215,6 +215,11 @@ before any scan. Use a custom pattern for other syntax.
 | Go | Functions and receiver methods | Type declarations and aliases | `var`, `const` and simple short declaration names | Import path |
 | Java | Classes, records, constructors (including compact record constructors) and methods with bodies in classes, interfaces, enums and enum constants | Interfaces and enums | Field and local declarators | Identifier or dotted path before any wildcard |
 
+For Python, `from __future__ import annotations` yields `annotations` and
+`from pkg import Item as Local` yields `Local`. A wildcard import supplies
+no individual names. For TypeScript and TSX, an import used only for types
+still contributes its module path.
+
 Keep quotes or angle brackets when filtering literal import paths. These
 are syntactic matches. No package resolution, destructuring expansion,
 access checks or type inference takes place.
@@ -590,6 +595,9 @@ comprehension targets and `with` and `except` aliases. Local class methods
 keep their class qualification.
 In Python, a later function definition can replace a same-scope import.
 Conditional rebinding between the two leaves the target unresolved.
+In TypeScript and TSX, `import type` creates no callable bindings. In
+`import {type View, render} from './ui'`, only `render` can resolve through
+that import. An unresolved call may still appear while editing the file.
 In Go, receivers, named results and range variables introduce bindings.
 Java uses separate lookup for method names and receiver variables.
 It does not infer types, evaluate build configuration or imports, choose

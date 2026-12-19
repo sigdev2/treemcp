@@ -364,6 +364,10 @@ def declaration_scopes(root, call):
     assert callees(graph("anon.cpp", "(anonymous)::run")) == [("leaf", "(anonymous)::leaf")]
     write(root, "crate.rs", "fn leaf() {} mod inner {fn leaf() {} pub fn run() {crate::leaf(); leaf();}}")
     assert callees(graph("crate.rs", "inner::run")) == [("crate::leaf", "leaf"), ("leaf", "inner::leaf")]
+    write(root, "pair.rs", "struct Pair;\nimpl Pair { fn left() { read(); } }\n"
+                           "impl Pair { fn right() { write(); } }\nfn read() {} fn write() {}\n")
+    assert callees(graph("pair.rs", "Pair::left")) == [("read", "read")]
+    assert callees(graph("pair.rs", "Pair::right")) == [("write", "write")]
 
     for file, source, sep in [
         ("local.py", "def leaf():pass\ndef run():\n    class C:\n        @staticmethod\n"
@@ -500,6 +504,90 @@ def binding_cases(root, call):
     assert links(graph("patterns.py")) == [("run", "leaf")]
 
 
+def import_bindings(root, call):
+    write(root, "__init__.py", "from . import helpers\ndef run(): helpers.leaf()\n")
+    write(root, "helpers.py", "def leaf(): pass\n")
+    direct = call(dict(file="__init__.py", target="run", scope="helpers.py"))
+    assert direct["evidence"]["nodes"][1]["path"] == "helpers.py"
+    assert [e["spelling"] for e in direct["evidence"]["edges"]] == ["helpers.leaf"]
+    package = write(root, "ops/__init__.py", "def add(x, y): return x + y\n")
+    write(root, "ops/other.py", "def add(x, y): return x - y\n")
+    write(root, "ops/test_other.py", "from ops.other import add\ndef test_other(): add(3, 2)\n")
+    source = "from ops import add as plus\ndef test_sum(): plus(1, 2)\n"
+    alias = write(root, "ops/test_alias.py", source)
+    normal = "from ops import add\ndef test_unrelated(): pass\ndef test_check(): add(1, 2)\n"
+    direct = write(root, "ops/test_ops.py", normal)
+    query = dict(operation="callers", file="ops/__init__.py", scope="ops", target="add")
+    result = call(query)
+    edges(result, ["add", "test_sum", "test_check"], [(1, 0, "plus", span(source, "plus(1, 2)")),
+                                                      (2, 0, "add", span(normal, "add(1, 2)"))])
+    assert [n["path"] for n in result["evidence"]["nodes"]] == [query["file"], "ops/test_alias.py", "ops/test_ops.py"]
+    # Repeat in the same session after rebinding the alias and removing the last caller.
+    alias.write_bytes(source.replace("from ops import", "from ops.other import").encode())
+    edges(call(query), ["add", "test_check"], [(1, 0, "add", span(normal, "add(1, 2)"))])
+    direct.unlink()
+    edges(call(query, "empty"), ["add"], [])
+    package.write_bytes(b"def total(x, y): return x + y\n")
+    assert call(query, "stale")["next"] == "refreshTarget"
+    edges(call(dict(query, target="total"), "empty"), ["total"], [])
+
+    for ext in ("js", "ts", "tsx"):
+        lib, app = "modules/lib." + ext, "modules/app." + ext
+        write(root, lib, "export function hidden(){} export function real(){} export function type(){}")
+        outgoing = dict(file=app, target="run", scope="modules")
+        incoming = dict(operation="callers", file=lib, target="hidden", scope="modules")
+        source = "import './lib'; function run(){hidden()}"
+        write(root, app, source)
+        result = call(outgoing)
+        edges(result, ["run"], [])
+        assert result["evidence"]["unresolved"][0]["spelling"] == "hidden"
+        if ext == "js":
+            continue
+
+        # A type-only name used as a value during editing cannot prove a call.
+        for clause in ("type {hidden}", "{type hidden}"):
+            source = f"import {clause} from './lib'; function run(){{hidden()}}"
+            write(root, app, source)
+            for query, target in ((outgoing, "run"), (incoming, "hidden")):
+                result = call(query)
+                edges(result, [target], [])
+                site, = result["evidence"]["unresolved"]
+                assert site["spelling"] == "hidden" and site["range"] == span(source, "hidden()")
+                assert result["unresolvedDispatch"] and not result["evidence"]["ambiguous"]
+
+        source = "import {type hidden as go, real} from './lib'; function run(){go(); real()}"
+        write(root, app, source)
+        result = call(outgoing)
+        edges(result, ["run", "real"], [(0, 1, "real", span(source, "real()"))])
+        site, = result["evidence"]["unresolved"]
+        assert site["spelling"] == "go" and site["range"] == span(source, "go()")
+        edges(call(incoming, "empty"), ["hidden"], [])
+        edges(call(dict(incoming, target="real")), ["real", "run"], [(1, 0, "real", span(source, "real()"))])
+
+        # An identifier spelled 'type' is a valid value import.
+        source = "import {type as go} from './lib'; function run(){go()}"
+        write(root, app, source)
+        edges(call(outgoing), ["run", "type"], [(0, 1, "go", span(source, "go()"))])
+
+
+def accessors(root, call):
+    for file, source in [
+        ("prop.py", "class Box:\n    @property\n    def value(self): return load()\n"
+                    "    @value.setter\n    def value(self, v): save(v)\n"),
+        ("prop.js", "class Box { get value() { return load(); } set value(v) { save(v); } }"),
+    ]:
+        write(root, file, source)
+        query = dict(file=file, target="Box.value")
+        choices = call(query, "ambiguous")["candidates"]
+        assert len(choices) == 2
+        for choice, spelling in zip(choices, ["load", "save"]):
+            result = call(dict(query, startByte=choice["startByte"]))
+            node, = result["evidence"]["nodes"]
+            assert node["range"]["startByte"] == choice["startByte"] and node["qualifiedName"] == query["target"]
+            site, = result["evidence"]["unresolved"]
+            assert site["spelling"] == spelling and node["range"]["startByte"] < site["range"]["startByte"]
+
+
 def budgets(root, call):
     write(root, "wide.py", "".join(f"class T{i}: pass\n" for i in range(1600)) + "def run(): pass\n")
     wide = dict(file="wide.py", target="run")
@@ -574,6 +662,8 @@ def check(program, root, request, sizes):
     lookup_boundaries(root, call)
     declaration_scopes(root, call)
     binding_cases(root, call)
+    import_bindings(root, call)
+    accessors(root, call)
     budgets(root, call)
 
 

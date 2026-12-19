@@ -197,6 +197,16 @@ kind such as `method` for C has no search result.
 {"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"node_at","language":"python","file":"src/worker.py","row":1,"column":8,"maxTextBytes":32}}
 ```
 
+## Which headers does a file include?
+
+Use the import kind for an inventory. Here the match is `"cache.h"` at
+row 0, including the quotes. An import inventory alone cannot establish
+who calls a function. Use `callers` or `callees` for that question.
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"definitions","file":"navigation/jobs.cpp","kinds":"import"}}
+```
+
 ## More calls in a POSIX shell
 
 Set `project_root` to the absolute editor root in each shell session as in
@@ -306,5 +316,13 @@ JSON
 JSON
 "${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
 {"operation":"node_at","language":"python","file":"src/worker.py","row":1,"column":8,"maxTextBytes":32}
+JSON
+```
+
+### List included headers
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"definitions","file":"navigation/jobs.cpp","kinds":"import"}
 JSON
 ```

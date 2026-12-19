@@ -23,6 +23,7 @@ QString pattern(const QString& language, const QString& kind, bool details)
         if (kind == "import") {
             return "(import_statement name: (dotted_name) @name) "
                    "(import_from_statement name: (dotted_name) @name) "
+                   "(future_import_statement name: (dotted_name) @name) "
                    "(aliased_import alias: (identifier) @name)";
         }
         if (!details && kind == "function") {

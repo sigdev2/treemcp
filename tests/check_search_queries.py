@@ -372,6 +372,11 @@ def check_skill_examples(executable):
         node = lookup["evidence"]["node"]
         assert node["range"] == hit["range"] and node["field"] == "name" and node["text"] == "refresh"
         assert lookup["evidence"]["ancestors"][0]["type"] == "function_definition"
+        _, imports = example("symbol_search")
+        item, = imports["evidence"]["items"]
+        assert item["kind"] == "import" and item["status"] == "complete"
+        header, = item["matches"]
+        assert (header["path"], header["name"], header["range"]["startRow"]) == ("navigation/jobs.cpp", '"cache.h"', 0)
         assert not examples and not commands, (examples, commands)
 
         # Check the combined inventory and the two explicit single-kind examples.

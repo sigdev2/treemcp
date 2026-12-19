@@ -67,6 +67,10 @@ the question requires syntax context. Alternatively pass `--start-byte`
 from the hit in place of both `--row` and `--column`. For unsupported kinds
 check `treemcp call languages`. A partial scan may have missed definitions.
 
+For imported names or include paths use `search definitions --file navigation/jobs.cpp --kind import`.
+Keep the spelling returned by the grammar, including any quotes. See the
+[paired import example](workflows.md#which-headers-does-a-file-include).
+
 See [more CLI examples](workflows.md#more-calls-in-a-posix-shell).
 
 Exit 0 returns one UTF-8 JSON object. Check status, coverage, diagnostics and

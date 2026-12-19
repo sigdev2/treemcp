@@ -296,3 +296,236 @@ stage 8.6 query, file and scoped admission classes.
 runtime budgets and paired OpenCode tasks. Correct answers rose from
 17 to 24 and accepted routes from 11 to 23 in 24 trials. Reported token
 use fell 12.0% overall, with most savings on scoped line counts.
+
+## Shared requirements for stages 11–15
+
+These stages describe planned work. The [user guide](../user/tools.md) and
+runtime discovery describe the shipped API. Each stage must pass the
+[post-MVP checks](testing.md#post-mvp-acceptance) and the following checks
+before it is marked complete.
+
+- [ ] Keep the eight MCP tools and one native planner. Add built-in searches
+  as `symbol_search` operations or options. Share argument validation,
+  `dryRun`, normalized plans, evidence, limits and diagnostics with
+  `treemcp search` and `treemcp call symbol_search`. Preserve existing defaults.
+  Advertise supported operations and kinds through `languages`. Reject
+  unsupported combinations before opening files.
+- [ ] Keep the editor project root, read-only workspace, ignore policy and
+  deterministic traversal. Share reads and parses within a request. Retain
+  no source or index across requests. Bound work, memory and serialized
+  evidence. Check cancellation, deadlines and fresh results after edits.
+  Preserve zero-based UTF-8 byte ranges and distinguish incomplete analysis
+  from clipped output. Allow absence claims only for a complete empty search
+  within its stated scope and supported semantics.
+- [ ] Update schemas, CLI help, examples, the [portable skill](../../integrations/opencode-v2/.opencode/skills/structural-search/SKILL.md)
+  and both [MCP](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
+  and [CLI](../../integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md)
+  references as each capability ships. Exercise the installed package on
+  Windows and Linux. Keep low-level Tree-sitter searches available for
+  patterns outside the built-in operations.
+
+### Local model acceptance for every stage
+
+- [ ] Before changing the skill, define tasks, hand-labelled answers and the
+  shortest valid sequence of calls for each task and transport. Include the
+  required operation, arguments, evidence and stopping condition. Allow
+  equally efficient alternatives. Give the model the task and project
+  context without naming the intended tool. Include held-out phrasings.
+- [ ] Use OpenCode as a test client with a local tool-capable model. Compare
+  baseline and candidate in fresh sessions with the same model and settings.
+  Test direct MCP, standalone CLI, explicit CLI with MCP connected, a
+  mismatched root and denied access. Verify the actual tool calls, exit
+  status, structured results and final answer independently. Check nested
+  working directories, ambiguity, incomplete scans and clipping.
+- [ ] Apply the [paired trial procedure](testing.md#tool-selection-and-token-cost).
+  Require a correct answer on an accepted route for every new task on both
+  transports and no regression in the existing answer or route counts.
+  A correct answer obtained through unnecessary reads, repeated searches or
+  a forbidden fallback fails the route check. Fix the planner, discoverability
+  or skill where the failure originates. Rerun failed cases and fresh
+  variants before closing the stage.
+- [ ] Record successes and attempts per task, extra calls, full-file reads,
+  latency and model-visible tokens including schemas, instructions and
+  results. Publish sanitized outcomes and limitations. Keep local settings,
+  machine paths and raw transcripts outside project documentation.
+
+## 11. Add seven grammars and qualify all sixteen
+
+### 11.1 Integrate the parsers
+
+- [ ] Pin each grammar, scanner, license and source hash under the
+  [dependency policy](dependencies.md). Verify Tree-sitter ABI compatibility,
+  offline builds, package notices and runtime isolation on both platforms.
+  Measure binary size, startup, parse time and peak memory before and after.
+- [ ] Register language IDs and extensions consistently in discovery, CLI
+  inference, directory selection and batch search. Preserve explicit grammar
+  selection for ambiguous paths. Check every extension with positive and
+  negative scoped searches. Replace any negative test using a newly
+  supported language with a genuinely unknown ID.
+- [ ] For each grammar, document the supported definition kinds, name and
+  owner rules, imports, callable bodies, decisions counted in `metrics` and
+  boundaries of call resolution. Exercise `syntax_tree`, `query_validate`
+  with and without explanation, `structural_search`, `batch_search` and all
+  six existing `symbol_search` operations. Validate the expected limitations
+  of constructs that need runtime or compiler information.
+
+### 11.2 Implement and test each language
+
+Each item includes extraction, navigation, metrics, matching CLI and MCP
+results and local model tasks. These are the minimum language-specific cases.
+
+- [ ] **Ruby** (`ruby`, `.rb`). Test nested modules and classes, reopened
+  classes, instance and singleton methods, predicate and setter names,
+  blocks, `require` and `require_relative`. Separate dynamic dispatch from
+  direct calls.
+- [ ] **Kotlin** (`kotlin`, `.kt`, `.kts`). Test packages, import aliases,
+  top-level and extension functions, objects, companion members, data
+  classes, constructors, overloads, nullable receivers and script bodies.
+- [ ] **Swift** (`swift`, `.swift`). Test structs, classes, protocols,
+  extensions, initializers, argument labels, overloads, generic and async
+  functions, imports and closure boundaries.
+- [ ] **PHP** (`php`, `.php`). Test mixed markup and PHP, namespaces, grouped
+  `use` aliases, traits, interfaces, static and instance methods, anonymous
+  functions and dynamic calls. Define behavior for snippets without tags.
+- [ ] **Haskell** (`haskell`, `.hs`). Test modules, qualified imports, data
+  and type declarations, signatures, multiple equations, guards, local
+  `let` and `where` bindings and infix operators. Define how equations
+  contribute to one function's ranges and metrics.
+- [ ] **Zig** (`zig`, `.zig`). Test `pub fn`, container declarations,
+  functions in structs, `@import`, `comptime`, error handling and test blocks.
+  Distinguish built-ins and indirect calls from resolved functions.
+- [ ] **C#** (`csharp`, `.cs`). Test block and file-scoped namespaces,
+  `using` aliases, partial classes, records, properties and accessors,
+  constructors, overloaded and generic methods, local functions and async
+  calls. Keep overloads distinct across files.
+
+### 11.3 Verify coverage and tool selection
+
+- [ ] Extend the shared fixture matrices, query fuzz seeds and package checks.
+  Hand-label names, signatures, parent indices, spelling and declaration
+  ranges, exact call sites and complexity. Include Unicode, CRLF, empty
+  files, errors followed by valid declarations, edits, deletion, duplicate
+  names, unsupported kinds and resource limits. Run existing languages
+  alongside the new ones to catch changes in extension selection.
+- [ ] Teach the skill when to infer a grammar, when to supply it explicitly
+  and when discovery is needed. On each new language verify a name lookup,
+  a file overview, a call question and a metric question without preliminary
+  reads. Use a custom query for a construct outside the advertised kinds.
+
+## 12. Find related tests and assess change impact
+
+- [ ] Extend `callers` with optional impact details. Reuse `file`, `scope`,
+  `target`, `signature` or `startByte`, `depth` and existing graph budgets.
+  Return direct and transitive callers with minimum hop counts, an example
+  shortest path through the returned edges and affected files. Keep each
+  call site and expand a definition once, including cycles and diamonds.
+- [ ] Add a `tests` operation using the same root selection and reverse
+  traversal. Search production and test files in the requested scope before
+  filtering test candidates. Recognize documented language-specific test
+  functions, attributes, annotations, test blocks and framework callbacks.
+  Report the test location, path to the target and reason for selection.
+  Distinguish direct calls, paths through helpers and weaker name or file
+  hints. Keep unresolved or ambiguous sites out of confirmed paths.
+- [ ] Accept explicit changed declaration locations or caller-supplied
+  changed ranges for a bounded impact request. Match ranges to enclosing
+  declarations. Report unmapped or stale locations, including deleted code
+  absent from current files. Leave version control and test execution to
+  the client. Do not infer runtime coverage or safety from an empty graph.
+- [ ] Test homonyms, aliases, unused imports, unrelated tests in matching
+  files, test helpers, anonymous callbacks, recursion, ignored tests,
+  repeated changes and budget exhaustion. Check both missed tests and
+  false positives against hand-labelled candidates.
+- [ ] Teach and verify three routes on the local model. Use ordinary
+  `callers` for direct callers, `tests` for related tests and one bounded
+  impact request for a change review. Require evidence for every confirmed
+  path and an explicit qualification for incomplete scans.
+
+## 13. Read selected declarations and group file requests
+
+- [ ] Add `source` to `symbol_search`. Select a named declaration by
+  `file` and `target`, with optional kind, signature or declaration
+  `startByte`. Reuse the selection rules of the graph where applicable.
+  Support classes, types and other advertised declarations as well as
+  functions. Return bounded candidates on ambiguity and report stale
+  selections after edits. Never choose the first overload by default.
+- [ ] Return the path, qualified name, full declaration range and source
+  slice, including applicable decorators, attributes and template headers.
+  Bound text by bytes, preserve UTF-8 boundaries and original line endings,
+  and identify the returned range and clipping. Keep bodies out of ordinary
+  definitions and outlines. Keep `node_at` for syntax at a position.
+- [ ] Add an ordered `items` form to `outline` and `source` for independent
+  requests. Give each item a unique ID, file, optional grammar and any
+  required selector. Exclude conflicting single-item arguments. Support
+  the same structure via CLI JSON. Keep `batch_search` for independent
+  Tree-sitter patterns over shared paths.
+- [ ] Validate the envelope before reads. Isolate item failures, preserve
+  input order and identify skipped or clipped items under shared limits.
+  Read each unique file once and parse once per file and grammar. Test
+  duplicates, shared headers, invalid and denied paths, stale overloads,
+  Unicode clipping, large bodies, cancellation and partial success.
+- [ ] Teach the skill to choose `outline` for signatures, `source` for a
+  requested implementation and the ordered form for independent selections.
+  Verify that a known target needs one search and that dependent choices
+  wait for the previous answer. Compare calls and tokens with full-file
+  reads and separate requests on the local model.
+
+## 14. Filter declarations, explain metrics and inspect documentation
+
+- [ ] Extend `definitions` with explicit owner, qualified-name and prefix
+  filters. Preserve literal case-sensitive `name` by default. Define valid
+  combinations, qualification separators and support per kind. Apply all
+  filters before display limits. Test overloads, nested names, punctuation,
+  same-name owners and matches beyond the unfiltered output budget.
+- [ ] Add `references` for syntax-based occurrences of an identifier in a
+  file or scope. Return path, spelling range, enclosing declaration where
+  available and role such as definition, import, call, member access or
+  value use. Keep name matches distinct from uses resolved to a known
+  declaration. Test aliases, shadowing, strings, comments and unrelated
+  homonyms. Preserve `callers` for confirmed incoming calls.
+- [ ] Extend `metrics` with optional thresholds for function detail and a
+  breakdown by decision kind. Keep aggregate counts over all scanned code.
+  The base score plus the breakdown must equal the documented complexity.
+  Check nested functions, ties, exact threshold boundaries and consistency
+  under clipping. Preserve existing scores and default response size.
+- [ ] Add opt-in documentation information to `outline` and `definitions`.
+  Specify per-grammar attachment rules for comments, attributes and
+  docstrings. Support filtering for missing documentation. Distinguish
+  missing, unsupported and incomplete evidence. Bound summary text, report
+  its source range and omit it by default. Test unrelated comments,
+  decorators, blank lines, literal strings and truncation.
+- [ ] Update and qualify the skill with paired tasks that distinguish
+  finding a declaration, locating all name uses, tracing actual calls,
+  reviewing complex functions and finding undocumented APIs. Check that
+  narrow questions avoid project-wide scans and body reads. Measure
+  extra extraction cost with optional detail both enabled and disabled.
+
+## 15. Map repositories and trace module dependencies
+
+- [ ] Add `dependencies` to `symbol_search` for direct imports, reverse
+  dependencies and bounded paths between modules. Accept a file, scope,
+  direction and depth. Reuse the import and export rules of the graph.
+  Report the source path, import spelling and range, destination when
+  resolved and evidence for each step. Distinguish external, ambiguous,
+  type-only, side-effect and unresolved imports. Keep file dependencies
+  separate from function calls.
+- [ ] Add a compact `repository_map` operation over a bounded scope. Report
+  languages, file and declaration counts, principal directories, candidate
+  entry points and frequently referenced modules with supporting locations.
+  Document the ranking criteria, tie-breaks and limits. Label static counts
+  and inferred entry points explicitly. Preserve totals when lists are
+  truncated and explain omitted files when scanning is incomplete.
+- [ ] Define mixed-language discovery, including shared headers, explicit
+  grammar restrictions and files with no supported grammar. Count each file
+  once. Reuse request-local parsing and bounded aggregation. Never invoke
+  a build, package manager, Git or network resolver to complete a graph.
+  Measure resource use on small, large, sparse and densely connected projects.
+- [ ] Verify exact nodes and edges on multi-directory fixtures with cycles,
+  duplicate basenames, aliases, re-exports, ignored files and missing targets.
+  Cover projects without imports, overlapping paths, limited depth and
+  changes between calls. Compare counts with independent inventories.
+- [ ] Teach the skill to start unfamiliar-project questions with one map,
+  follow a requested module relationship with `dependencies` and use
+  `outline` or `callers` directly for known files or functions. Run local
+  model tasks for onboarding, dependency tracing and narrow lookups.
+  Compare answer quality, unnecessary file reads and total tokens with
+  the previous stage. Verify that partial maps cannot justify absence claims.

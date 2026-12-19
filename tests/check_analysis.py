@@ -123,6 +123,18 @@ def check(binary, root, request):
         assert not invalid["valid"] and invalid["diagnostic"]["byteOffset"] == 1
         assert invalid == validate("(unknown_node)", language, False)
 
+    # Pin the decision rules independently of the mixed fixtures above.
+    for path, source, expected in [
+        ("decisions.py", "def test(a, b):\n    if a and b or a: return 1\n", 2),
+        ("decisions.py", "def read():\n    with open('x') as f: return f.read()\n", 1),
+        ("decisions.go", "package demo\nfunc wait(ch chan int) { select { case <-ch: return; default: return } }\n", 1),
+    ]:
+        write(root, path, source)
+        result = metrics(file=path, details=True)["evidence"]
+        function, = result["functions"]
+        assert function["complexity"] == result["totals"]["maxComplexity"] == expected
+        assert function["maxNesting"] == expected - 1
+
     file = "src/a.py"
     args = dict(file=file, details=True)
     dry = metrics("planned", dryRun=True, **args)

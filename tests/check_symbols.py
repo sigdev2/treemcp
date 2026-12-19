@@ -53,6 +53,25 @@ def declaration_forms(root, call):
     def evidence(file, operation="definitions", **options):
         return call(dict(operation=operation, file=file, **options))["evidence"]
 
+    write(root, "point.c", "typedef struct { int x; int y; } Point;\n")
+    entries = evidence("point.c", "outline")["entries"]
+    assert [(e["kind"], e["name"], e["parent"]) for e in entries] == [
+        ("struct", "(anonymous)", None), ("field", "x", 0), ("field", "y", 0), ("alias", "Point", None)]
+    assert evidence("point.c", "metrics")["totals"]["declarations"] == 3
+    types, fields = evidence("point.c", kinds=["type", "variable"])["items"]
+    assert [m["name"] for m in types["matches"]] == ["Point"]
+    assert [m["name"] for m in fields["matches"]] == ["x", "y"]
+
+    write(root, "pair.rs", "pub(crate) struct Pair(i32, i32);\n"
+                           "impl Pair { fn left(&self) -> i32 { self.0 } }\n"
+                           "impl Pair { fn right(&self) -> i32 { self.1 } }\n")
+    entries = evidence("pair.rs", "outline")["entries"]
+    assert [(e["kind"], e["qualifiedName"], e["parent"]) for e in entries] == [
+        ("struct", "Pair", None), ("impl", "Pair", None), ("function", "Pair::left", 1),
+        ("impl", "Pair", None), ("function", "Pair::right", 3)]
+    methods, = evidence("pair.rs", kinds="method", details=True)["items"]
+    assert [m["declarationRange"] for m in methods["matches"]] == [entries[i]["range"] for i in (2, 4)]
+
     for file in ("api.d.ts", "api.tsx"):
         write(root, file, "export declare class API {run(): void}\nexport declare type Key = string;\n"
                           "declare namespace N { abstract class B {abstract f(): number;} }\n")
@@ -91,6 +110,10 @@ def declaration_forms(root, call):
     hits = evidence(file, kinds="method", details=True)["items"][0]["matches"]
     assert [m["qualifiedName"] for m in hits] == ["Phase.A.run", "Phase.B.run"]
     assert evidence(file, "metrics")["totals"]["functions"] == 2
+    write(root, file, "enum Phase {" + "X"*1025 + " {void run(){} }; void ok(){} }")
+    partial = call(dict(operation="outline", file=file), "partial")
+    assert not partial["hasSyntaxErrors"] and not partial["clipped"]
+    assert [e["qualifiedName"] for e in partial["evidence"]["entries"]] == ["Phase", "Phase.ok"]
     for ext in ("js", "ts", "tsx"):
         file = "gen." + ext
         write(root, file, "const gen = function* () { yield 1; };")
@@ -120,6 +143,8 @@ def check(binary, root, request):
     entries = request("tools/call", {"name": "languages"})["structuredContent"]["languages"]
     check_languages(root, call, entries)
     declaration_forms(root, call)
+    check_imports(root, call)
+    check_recovery(root, call)
     check_definitions(root, call, flags)
     check_positions(root, call, flags)
 
@@ -185,6 +210,74 @@ def check_languages(root, call, entries):
         item, = clipped["evidence"]["items"]
         assert clipped["limitsReached"] == ["maxSignatureBytes"] and item["status"] == "clipped"
         assert item["matches"] == [dict(function, signature=signature[:1], signatureTruncated=True)]
+
+
+def check_imports(root, call):
+    # Items identify individual spellings, including aliases and grouped imports.
+    cases = [
+        ("py", "from __future__ import annotations\n", ["annotations"]),
+        ("py", "from __future__ import (annotations as flags,)\n", ["flags"]),
+        ("py", "from __future__ import annotations, division as short\n"
+               "import os.path as local, sys\nfrom . import utils\nfrom ..models import Base, Model as Entry\n",
+         ["annotations", "short", "local", "sys", "utils", "Base", "Entry"]),
+        ("go", 'package demo\nimport (\n f "fmt"\n _ "embed"\n)\nimport "os"\n', ['"fmt"', '"embed"', '"os"']),
+        ("rs", "pub use crate::api::Run;\nuse std::io::{Read, Write};\n",
+         ["crate::api::Run", "std::io::{Read, Write}"]),
+        ("java", "import java.util.*;\nimport static java.lang.Math.PI;\n", ["java.util", "java.lang.Math.PI"]),
+        ("js", "import './setup'; import * as api from './api'; require('./legacy');", ["'./setup'", "'./api'"]),
+        *[(ext, "import type {Props} from './types'; import {type View, run} from './view';",
+           ["'./types'", "'./view'"]) for ext in ("ts", "tsx")],
+    ]
+    for ext, body, names in cases:
+        file = "imports." + ext
+        source = ("# π\r\n" if ext == "py" else "// π\r\n") + body
+        write(root, file, source)
+        args = dict(operation="definitions", file=file, kinds="import")
+        expected = [dict(name=name, path=file, range=span(source, name)) for name in names]
+        item, = call(args)["evidence"]["items"]
+        assert item["matches"] == expected, (file, item)
+        filtered, = call(dict(args, name=names[-1], details=True, maxMatches=1))["evidence"]["items"]
+        assert filtered["matches"] == expected[-1:]
+        if ext == "py" and len(names) > 1:
+            for original in ("division", "os.path", "Model"):
+                call(dict(args, name=original), "empty")
+
+
+def check_recovery(root, call):
+    # Each file contains an actual parser error followed by a usable declaration.
+    cases = {
+        "py": ("def bad(: pass\ndef ok(): pass\n", "(:", "():"),
+        "c": ("int bad(void){return 1 }\nvoid ok(void) {}", "1 }", "1; }"),
+        "hpp": ("int bad(){return 1 }\nvoid ok() {}", "1 }", "1; }"),
+        "java": ("class Demo { int bad(){return 1 } void ok(){} }", "1 }", "1; }"),
+        "go": ("package p\nfunc bad( {}\nfunc ok(){}\n", "( {", "() {"),
+        "rs": ("fn bad( {}\nfn ok() {}\n", "( {", "() {"),
+        **{ext: ("function bad() { const a = ; }\nfunction ok() {}", "= ;", "= 1;")
+           for ext in ("js", "ts", "tsx")},
+    }
+    assert set(cases) == {entry[0] for entry in FIXTURES.values()}
+    for ext, (source, damaged, repair) in cases.items():
+        file = "recover." + ext
+        for broken in (True, False):
+            text = source if broken else source.replace(damaged, repair)
+            write(root, file, text)
+            status = "partial" if broken else "complete"
+            args = dict(operation="definitions", file=file, kinds="function")
+            hit = call(dict(args, name="ok"), status)
+            match, = hit["evidence"]["items"][0]["matches"]
+            assert match["range"] == span(text, "ok")
+            miss = call(dict(args, name="missing"), "partial" if broken else "empty")
+            item, = miss["evidence"]["items"]
+            assert item["matches"] == [] and item["status"] == miss["status"]
+            outline = call(dict(operation="outline", file=file), status)
+            assert [e["name"] for e in outline["evidence"]["entries"]].count("ok") == 1
+            metrics = call(dict(operation="metrics", file=file), status)
+            totals = metrics["evidence"]["totals"]
+            assert (totals["errorNodes"] + totals["missingNodes"] > 0) == broken
+            for data in (hit, miss, outline, metrics):
+                assert data["hasSyntaxErrors"] == broken, (file, data)
+            for data in (hit, miss, metrics):
+                assert bool(data.get("diagnostics")) == broken, (file, data)
 
 
 def check_definitions(root, call, flags):

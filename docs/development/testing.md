@@ -147,8 +147,15 @@ exits unsuccessfully if any route failed. An inventory of both definition
 kinds normally requires one search. Two additional scenarios set
 `--max-batch-queries 1` and require separate, sequential class and function
 searches. The MCP scenario supplies the limit through the tool schema.
-The CLI scenario checks the flag in both commands. For a checkout omit
-`--package-root`.
+The CLI scenario checks the flag in both commands. Six scenarios require
+one search each for a Python import inventory including future imports,
+outgoing calls with mixed type and value imports in TypeScript, or tests
+directly calling a Python function through ordinary and aliased imports.
+Run each task through MCP and explicit CLI with MCP connected. Check the
+reported rows, exclude unrelated tests and distinguish resolved and
+unresolved calls.
+For a checkout omit `--package-root`. On Windows use the installed binary
+with its runtime DLLs so the client's Bash process can start it.
 
 ```sh
 python tests/check_opencode.py /path/to/bin/treemcp \

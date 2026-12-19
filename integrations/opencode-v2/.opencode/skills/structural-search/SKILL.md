@@ -1,6 +1,6 @@
 ---
 name: structural-search
-description: Measure code, explain queries and find syntax nodes, definitions, signatures and calls with TreeMCP via direct MCP or standalone CLI.
+description: Measure code, explain queries and find syntax nodes, imports, definitions, signatures and calls with TreeMCP via direct MCP or standalone CLI.
 ---
 
 # TreeMCP source lookup
@@ -8,6 +8,8 @@ description: Measure code, explain queries and find syntax nodes, definitions, s
 The `structural-search` skill is already loaded. Use these instructions directly.
 
 If several editor projects could own the task and none is selected, ask which project to use and wait. Make no tool calls. Keep the selected absolute editor root even in a subdirectory. Use project-relative file names.
+
+**Use MCP by default.** A configured executable, editor root or shell describes the environment. Only a request to run the CLI overrides the default when MCP is available.
 
 **CLI only** is binding. If the user asks for CLI and the shell tool is missing, disabled or denied, stop. Tell the user the CLI is unavailable. Do not call MCP, read files or substitute another tool.
 
@@ -92,7 +94,11 @@ For name lookups use `definitions` before writing custom queries. For **method d
 `{"operation":"definitions","language":"cpp","scope":"lib","kinds":"method","name":"save","details":true}`
 `"<exe>" --workspace-root "<root>" search definitions --language cpp --scope lib --kind method --name save --details`
 
-Other kinds include type, variable and import. On unsupported combinations (e.g. C methods) report the limit. See languages.definitionKinds for supported kinds. A partial inventory cannot establish absence.
+For imported names or module paths use one `definitions` search with kind `import`. Python returns names or local aliases including future imports. JavaScript and TypeScript return quoted module paths, including side effects and type imports.
+`{"operation":"definitions","file":"lib/api.py","kinds":"import"}`
+`"<exe>" --workspace-root "<root>" search definitions --file lib/api.py --kind import`
+
+Other kinds include type and variable. On unsupported combinations (e.g. C methods) report the limit. See languages.definitionKinds for supported kinds. A partial inventory cannot establish absence.
 
 ### Python names
 
@@ -112,11 +118,17 @@ For one file use `file` or `--file` instead of scope. Report names and rows only
 
 Keep `file` as the defining file and `scope` as the requested directory, even for a one-file budget. Use `.` only for the entire project. For .h always pass `language` or `--language` (`c` or `cpp`) with a local name. Only qualified targets like `Type::method` imply C++.
 
+**Which tests directly call a known function in this project?** Use one project-wide `callers` search. Skip test-file discovery, name lookups and separate searches per directory.
+`{"operation":"callers","file":"lib/api.py","scope":".","target":"refresh"}`
+`"<exe>" --workspace-root "<root>" search callers --file lib/api.py --scope . --target refresh`
+
+Answer with confirmed test edges only. Give the caller name, caller path and call-site row, including calls through aliases. Mention partial results or clipping when present, then stop. Never infer anything about other files from `scanned.files`. A different function with the same name can have its own callers. Avoid claims that the list is exhaustive.
+
 For callers of an ambiguous name, include the grammar and pass the local target directly. Use the returned candidates and startRow to ask for a choice.
 `{"operation":"callers","language":"cpp","file":"lib/api.h","scope":"lib","target":"save"}`
 `"<exe>" --workspace-root "<root>" search callers --language cpp --file lib/api.h --scope lib --target save`
 
-Direct calls from main
+For direct calls from main use `callees`. Separate unresolved spellings from confirmed targets.
 `{"operation":"callees","file":"app/main.cpp","scope":"app","target":"main"}`
 `"<exe>" --workspace-root "<root>" search callees --file app/main.cpp --scope app --target main`
 
