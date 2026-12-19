@@ -80,7 +80,11 @@ plan boundary, the 16-entry diagnostic limit and evidence from files beyond
 the displayed path list. `search.queries` checks the shipped examples, including
 the method-to-node sequence. `scheduler.stdio-gates` fills the admission
 budget with a node lookup, six definition kinds and competing work.
-The read-only trace expects ten source reads including the lookup and metrics.
+The read-only trace checks the advertised hints and expects eleven source
+reads, including one for each of the six `symbol_search` operations.
+On a [profiling build](search-performance.md#profile-a-test-build),
+`benchmark.serialization` verifies that recording suppresses the hints
+and `package.reject-profile` checks the CPack refusal.
 
 Run the [runtime driver](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/scripts/qualify-runtime.py) with
 `python -B scripts/qualify-runtime.py <release-binary> samples.json --symbols`.

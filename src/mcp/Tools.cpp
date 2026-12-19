@@ -218,6 +218,12 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode, qsizety
             tools = {};
             return;
         }
+#ifdef TREEMCP_SEARCH_PROFILE
+        // The test profiler writes events even for discovery and validation.
+        if (SearchProfile::enabled()) {
+            descriptor.remove("annotations");
+        }
+#endif
         if (name == "batch_search") {
             setItemLimit(descriptor, "inputSchema", "queries", maxBatchQueries);
             setItemLimit(descriptor, "outputSchema", "items", maxBatchQueries);

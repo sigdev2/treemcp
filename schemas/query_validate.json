@@ -1,6 +1,7 @@
 {
   "name": "query_validate",
   "description": "Compile a Tree-sitter query and check its predicates without reading source. Set explain for captures, predicates and cost warnings.",
+  "annotations": { "readOnlyHint": true },
   "inputSchema": {
     "type": "object",
     "properties": {

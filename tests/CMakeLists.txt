@@ -22,6 +22,12 @@ add_test(NAME protocol.stdio COMMAND check-protocol "$<TARGET_FILE:treemcp>"
     "${PROJECT_SOURCE_DIR}/schemas")
 add_test(NAME search.stdio COMMAND check-protocol "$<TARGET_FILE:treemcp>" --search)
 
+if(TREEMCP_SEARCH_PROFILE)
+    add_test(NAME package.reject-profile COMMAND "${CMAKE_COMMAND}"
+        "-DCONFIG=${PROJECT_BINARY_DIR}/CPackConfig.cmake" -P "${CMAKE_CURRENT_SOURCE_DIR}/CheckProfilePackage.cmake")
+    set_tests_properties(package.reject-profile PROPERTIES TIMEOUT 30)
+endif()
+
 add_executable(check-scheduler CheckScheduler.cpp)
 target_link_libraries(check-scheduler PRIVATE treemcp_core)
 treemcp_set_warnings(check-scheduler)

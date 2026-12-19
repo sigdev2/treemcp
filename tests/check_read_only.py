@@ -70,6 +70,14 @@ def exercise(program, prefix=()):
                     assert not reply.get("isError"), reply
                     return reply["structuredContent"]
 
+                tools = request("tools/list", {})["tools"]
+                read_only_tools = {"languages", "query_validate", "syntax_tree", "symbol_search",
+                                   "structural_search", "batch_search"}
+                assert {tool["name"] for tool in tools} == read_only_tools | {"check_workspace", "release_workspace"}
+                for tool in tools:
+                    hint = tool.get("annotations", {}).get("readOnlyHint", False)
+                    assert hint is (tool["name"] in read_only_tools), tool["name"]
+
                 languages = call("languages")["languages"]
                 assert "python" in {entry["id"] for entry in languages}
                 query = dict(language="python", query="(identifier) @name")
@@ -92,8 +100,10 @@ def exercise(program, prefix=()):
                 assert outline["evidence"]["entries"][0]["name"] == "expected" and outline["status"] == "complete"
                 planned = call("symbol_search", operation="definitions", **selected_file)
                 assert planned["status"] == "complete" and planned["scanned"]["treeBuilds"] == 1
-                graph = call("symbol_search", operation="callers", scope=".", target="expected", **selected_file)
-                assert graph["scanned"]["filesRead"] == 1 and graph["evidence"]["edges"] == [] and graph["status"] == "empty"
+                for operation in ("callers", "callees"):
+                    graph = call("symbol_search", operation=operation, scope=".", target="expected", **selected_file)
+                    assert graph["scanned"]["filesRead"] == 1
+                    assert graph["evidence"]["edges"] == [] and graph["status"] == "empty"
                 mismatch = call("symbol_search", operation="outline", projectRoot=str(outside), file=source.name)
                 assert mismatch["status"] == "projectMismatch" and "scanned" not in mismatch
                 tree = call("syntax_tree", language="python", path=source.name, **selection)

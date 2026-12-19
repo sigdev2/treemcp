@@ -72,6 +72,9 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
             selected = await client.call_tool("check_workspace", {"projectRoot": str(workspace)})
             identifier = selected.structuredContent["workspaceId"]
             for tool in catalog.tools:
+                session_tool = tool.name in ("check_workspace", "release_workspace")
+                hint = tool.annotations.readOnlyHint if tool.annotations else None
+                assert (hint is True) == (not session_tool), tool.name
                 Draft202012Validator.check_schema(tool.inputSchema)
                 Draft202012Validator.check_schema(tool.outputSchema)
                 inputs = Draft202012Validator(tool.inputSchema)

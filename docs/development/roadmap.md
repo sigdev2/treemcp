@@ -313,7 +313,9 @@ and runtime discovery describe the shipped API.
   Advertise supported operations and kinds through `languages`. Reject
   unsupported combinations before opening files.
 - [x] Keep the editor project root, read-only workspace, ignore policy and
-  deterministic traversal. Share reads and parses within a request. Retain
+  deterministic traversal. Every new operation or option must preserve the
+  [read-only contract](protocol.md#read-only-tools) of its tool. Exercise it
+  in the read-only trace. Share reads and parses within a request. Retain
   no source or index across requests. Bound work, memory and serialized
   evidence. Check cancellation, deadlines and fresh results after edits.
   Preserve zero-based UTF-8 byte ranges and distinguish incomplete analysis

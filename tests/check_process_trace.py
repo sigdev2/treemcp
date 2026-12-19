@@ -8,6 +8,10 @@ import re
 from check_read_only import drop_write_override, exercise
 
 
+EXPECTED_READS = 11  # Six symbol searches, one syntax tree and two pairs of single and batch searches.
+WRITE_CHUNK = 16 * 1024  # StdioServer::writeChunk splits large replies such as tools/list.
+
+
 def linux_trace(directory, sizes):
     # strace filters file, descriptor, network and process calls. An unfamiliar call in
     # those classes needs review before a new runtime can qualify.
@@ -49,7 +53,7 @@ def linux_trace(directory, sizes):
                 writes.append(int(line.rsplit(" = ", 1)[1]))
             else:
                 raise AssertionError(line)
-    assert images == 1 and reads == 10 and writes == sizes, (images, reads, writes, sizes)
+    assert images == 1 and reads == EXPECTED_READS and writes == sizes, (images, reads, writes, sizes)
 
 
 def windows_trace(path, sizes):
@@ -103,7 +107,7 @@ def windows_trace(path, sizes):
         elif call.startswith("Nt") and call.endswith("File"):
             assert call.startswith("NtQuery"), line
     # Match every native write on one handle to the frames received through the stdout pipe.
-    assert reads == 10 and len(output_handles) == 1 and writes == sizes, (reads, writes, sizes)
+    assert reads == EXPECTED_READS and len(output_handles) == 1 and writes == sizes, (reads, writes, sizes)
 
 
 def main():
@@ -123,12 +127,16 @@ def main():
     else:
         prefix = ["strace", "-ff", "-yy", "-s", "256", "-e", "trace=%file,%desc,%network,%process,mmap",
                   "-o", directory / "strace"]
-    sizes = exercise(args.program.resolve(), prefix)
+    # A release binary must ignore the profiler even with a writable destination.
+    os.environ["TREEMCP_SEARCH_PROFILE_DIR"] = str(directory)
+    frames = exercise(args.program.resolve(), prefix)
+    assert not list(directory.glob("*.jsonl")), "Release binary wrote a search profile"
+    sizes = [min(WRITE_CHUNK, size - offset) for size in frames for offset in range(0, size, WRITE_CHUNK)]
     if os.name == "nt":
         windows_trace(path, sizes)
     else:
         linux_trace(directory, sizes)
-    print(f"{os.name}: one server, ten fixture reads, {len(sizes)} protocol writes, "
+    print(f"{os.name}: one server, {EXPECTED_READS} fixture reads, {len(sizes)} protocol writes, "
           "zero filesystem mutations, child processes or network activity in trace")
 
 

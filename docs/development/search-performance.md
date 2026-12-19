@@ -49,7 +49,9 @@ and that the complete batch line precedes the ping line.
 ## Profile a test build
 
 Configure with `-DTREEMCP_SEARCH_PROFILE=ON` and pass `--profiles` a new directory.
-This records JSON lines keyed by process and JSON-RPC ID. Production Release
+The benchmark sets `TREEMCP_SEARCH_PROFILE_DIR` for the server. With a nonempty
+value, the instrumented server records JSON lines keyed by process and JSON-RPC
+ID and omits the [read-only hints](protocol.md#read-only-tools). Production
 builds omit the instrumentation. Compare instrumented timings within a separate
 series because phase timers add work to each file and match.
 

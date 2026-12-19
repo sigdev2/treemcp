@@ -1,6 +1,7 @@
 {
   "name": "languages",
   "description": "List the compiled language IDs and their registered file extensions and navigation capabilities.",
+  "annotations": { "readOnlyHint": true },
   "inputSchema": {
     "type": "object",
     "properties": {},

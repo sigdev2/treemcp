@@ -70,12 +70,17 @@ void record(const QJsonObject& entry)
 
 } // namespace
 
+bool enabled()
+{
+    return !directory().isEmpty();
+}
+
 Request::Request(const QJsonValue& requestId, const QString& name) :
         id(requestId),
         tool(name),
         started(Clock::now())
 {
-    if (!directory().isEmpty()) {
+    if (enabled()) {
         current = this;
     }
 }

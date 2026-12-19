@@ -46,6 +46,19 @@ Unknown methods receive
 handshake completes receive `-32002`. The server issues no client requests.
 Unknown notifications and unsolicited well-formed responses are ignored.
 
+## Read-only tools
+
+`tools/list` sets `annotations.readOnlyHint` to `true` for `languages`,
+`query_validate`, `syntax_tree`, `symbol_search`, `structural_search` and
+`batch_search`. This hint applies to every operation and option of each
+tool. Keep future searches read-only. The [workspace boundary](security.md)
+applies independently of client handling of the hint.
+
+`check_workspace` and `release_workspace` omit the hint because they manage
+shared registrations in session memory. Neither changes project files.
+An instrumented [test build](search-performance.md#profile-a-test-build)
+omits the hint on all tools while recording profiling events.
+
 ## Tool errors
 
 When the output or scheduler budget is exhausted, a tool request can

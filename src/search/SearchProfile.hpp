@@ -48,6 +48,8 @@ enum class Phase {
 };
 
 #ifdef TREEMCP_SEARCH_PROFILE
+bool enabled();
+
 struct Counters {
     std::atomic_int64_t calls = 0;
     std::atomic_int64_t ns = 0;

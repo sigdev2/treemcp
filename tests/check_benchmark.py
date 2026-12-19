@@ -71,9 +71,11 @@ def check_serialization(executable):
         env = dict(os.environ, TREEMCP_SEARCH_PROFILE_DIR=str(root))
         children = []
         with wire_session(executable, root, env=env, process=children.append) as connection:
-            send, receive, _ = connection
-            for request in requests:
-                ident = send("tools/call", request)
+            send, receive, request = connection
+            tools = request("tools/list", {})["tools"]
+            assert tools and not any(t.get("annotations", {}).get("readOnlyHint") for t in tools)
+            for params in requests:
+                ident = send("tools/call", params)
                 reply, sizes[ident] = receive()
                 assert reply["id"] == ident and "structuredContent" in reply["result"]
             (root / "dense.py").write_text("alpha\n" * 2000, encoding="utf-8")

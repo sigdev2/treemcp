@@ -1,6 +1,7 @@
 {
   "name": "symbol_search",
   "description": "One search for definitions, a syntax node, a file API, metrics or calls. Verifies projectRoot directly. Cite zero-based startRow. Respect status and unresolvedDispatch. A complete answer needs no verification call.",
+  "annotations": { "readOnlyHint": true },
   "inputSchema": {
     "type": "object",
     "properties": {

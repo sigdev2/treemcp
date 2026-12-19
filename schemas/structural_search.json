@@ -1,6 +1,7 @@
 {
   "name": "structural_search",
   "description": "Run one custom Tree-sitter query on inline source, a file or a directory tree. For files pass workspaceId from check_workspace. Use symbol_search for built-in definitions, outlines and calls.",
+  "annotations": { "readOnlyHint": true },
   "inputSchema": {
     "type": "object",
     "properties": {

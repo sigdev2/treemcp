@@ -42,6 +42,11 @@ Linux uses executable-relative library paths and the host loader and glibc,
 so build on the oldest supported distribution. A distribution supplying its
 own runtime libraries may set `TREEMCP_BUNDLE_RUNTIME=OFF`.
 
+Keep `TREEMCP_SEARCH_PROFILE=OFF` for packaging. CPack rejects instrumented
+builds even when the profile output directory is unset. Enabling both
+`TREEMCP_RELEASE_AUDIT` and `TREEMCP_SEARCH_PROFILE` fails at configure time.
+Use a separate build directory for [profiling](search-performance.md#profile-a-test-build).
+
 For publishable packages configure Release with `-DTREEMCP_RELEASE_AUDIT=ON`,
 runtime bundling, Python 3.10+ and the reference Qt/compiler kit. CPack then
 checks native providers and produces an archive-derived SBOM. [Dependency audit](dependencies.md#reference-package-audit) · [Publication](publication.md)
