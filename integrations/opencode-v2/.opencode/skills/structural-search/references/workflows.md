@@ -207,6 +207,26 @@ who calls a function. Use `callers` or `callees` for that question.
 {"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"definitions","file":"navigation/jobs.cpp","kinds":"import"}}
 ```
 
+## Distinguish a partial scan from clipped output
+
+For a one-file Python budget under `src`, keep the directory in `scope`.
+The totals cover two code lines in `src/task.py` alone. The scan stopped
+before `src/worker.py`, so report partial coverage and stop.
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"metrics","language":"python","scope":"src","maxFiles":1}}
+```
+
+For a one-match function inventory the result shows `dispatch` at
+`src/task.py:0`. Report that the match limit omitted further evidence.
+Neither result supports an absence claim. Only an empty result or kind
+with `absenceSupported: true` establishes absence within the selected
+scope, filters and supported syntax.
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"definitions","language":"python","scope":"src","kinds":"function","maxMatches":1}}
+```
+
 ## More calls in a POSIX shell
 
 Set `project_root` to the absolute editor root in each shell session as in
@@ -324,5 +344,16 @@ JSON
 ```sh
 "${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
 {"operation":"definitions","file":"navigation/jobs.cpp","kinds":"import"}
+JSON
+```
+
+### Limit the scan or the result
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"metrics","language":"python","scope":"src","maxFiles":1}
+JSON
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"definitions","language":"python","scope":"src","kinds":"function","maxMatches":1}
 JSON
 ```

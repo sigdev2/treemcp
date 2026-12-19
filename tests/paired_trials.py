@@ -1,0 +1,107 @@
+"""Collect private OpenCode sessions for the paired local model check."""
+
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+from check_opencode import SKILL, prepare_project
+from trial_cases import SOURCES, TASKS, trials
+
+
+def scenarios(manifest):
+    variants = manifest.get("variants")
+    if variants is None:
+        yield from trials()
+        return
+    if not isinstance(variants, dict) or not variants or not variants.keys() <= TASKS.keys() or "read" in variants:
+        raise ValueError("Expected task names for the follow-up run")
+    for task, mode, variant, prompt in trials():
+        # Preserve the explicit read instruction and pair it with the same question.
+        name = "overview" if task == "read" else task
+        if name not in variants:
+            continue
+        pair = variants[name]
+        if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(q, str) and q.strip() for q in pair):
+            raise ValueError(f"Expected a root and nested prompt for {task}")
+        yield task, mode, variant, prompt.replace(TASKS[name].prompts[variant], pair[variant])
+
+
+def populate(root):
+    for name, source in SOURCES.items():
+        path = root / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(source.encode())
+    (root / "modules/src").mkdir(parents=True)
+    (root / "modules/src/worker.py").write_bytes(b"def nested_marker(): pass\n")
+
+
+def session(args, directory, mode, variant, prompt):
+    workspace = directory / "project"
+    package = args.package.resolve()
+    server = package / "bin" / ("treemcp.exe" if os.name == "nt" else "treemcp")
+    env, config = prepare_project(directory, workspace, package / "share/doc/treemcp",
+                                  server, args.base_url.replace("{variant}", str(variant)), args.model)
+    populate(workspace)
+    servers = config["mcp"]["servers"]
+    if mode == "cli":
+        servers.clear()
+    if mode == "mismatch":
+        other = directory / "other"
+        (other / "src").mkdir(parents=True)
+        (other / "src/worker.py").write_bytes(b"def other_marker(): pass\n")
+        servers["treemcp"]["command"][-1] = other.as_posix()
+    if mode in ("mcp", "denied"):
+        config["permissions"] = [rule for rule in config["permissions"] if rule["action"] != "shell"]
+    config["permissions"].append({"action": "read", "resource": "*", "effect": "allow"})
+    (workspace / "opencode.json").write_text(json.dumps(config), encoding="utf-8")
+    skill = (workspace / ".opencode/skills" / SKILL / "SKILL.md").read_text(encoding="utf-8").split("---\n", 2)[2]
+    context = (f"\nThe editor project root is {workspace.as_posix()}. The configured TreeMCP executable is "
+               f"{server.as_posix()}. The shell is Bash. TreeMCP MCP is {'connected' if servers else 'disabled'}.")
+    (workspace / "AGENTS.md").write_text(skill + context, encoding="utf-8")
+    start = time.monotonic()
+    run = subprocess.run([args.client, "run", "--standalone", "--title", "trial", "--model", "fixture/agent",
+                          "--format", "json", prompt], cwd=workspace / "modules" if variant else workspace,
+                         env=env, capture_output=True, timeout=420)
+    events = [json.loads(line) for line in run.stdout.splitlines()]
+    if run.returncode or not events or any(e["type"] == "error" for e in events):
+        raise RuntimeError((run.returncode, run.stderr, run.stdout[-2000:]))
+    return dict(workspace=str(workspace), server=str(server), prompt=prompt, events=events,
+                seconds=round(time.monotonic() - start, 2))
+
+
+def collect(args):
+    args.client = shutil.which(args.client) or args.client
+    version = subprocess.check_output([args.client, "--version"], text=True).strip()
+    args.output.mkdir(parents=True, exist_ok=False)
+    manifest = dict(client=version, model=args.model, package=str(args.package.resolve()),
+                    cases=sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest())
+    if args.variants:
+        manifest["variants"] = json.loads(args.variants.read_bytes())
+    if args.settings:
+        manifest["settings"] = sha256(args.settings.read_bytes()).hexdigest()
+    (args.output / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for task, mode, variant, prompt in scenarios(manifest):
+        key = f"{task}-{mode}-{variant}"
+        with tempfile.TemporaryDirectory() as temp:
+            record = session(args, Path(temp), mode, variant, prompt)
+        (args.output / f"{key}.json").write_text(json.dumps(record), encoding="utf-8")
+        calls = [e["part"]["tool"] for e in record["events"] if e["type"] == "tool_use"]
+        print(key, record["seconds"], calls, flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--client", default="opencode")
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--base-url", required=True, help="Local endpoint, optionally with a {variant} seed selector")
+    parser.add_argument("--settings", type=Path, help="Private model and seed settings file to fingerprint")
+    parser.add_argument("--variants", type=Path, help="Follow-up JSON mapping selected tasks to two fresh prompts")
+    collect(parser.parse_args())

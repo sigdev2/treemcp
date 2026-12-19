@@ -48,9 +48,24 @@ def check(root, image):
                                 capture_output=True, cwd=root, env=env, timeout=120)
         if result.returncode:
             raise RuntimeError(f"{options}: exit {result.returncode}\n{result.stderr}\n{result.stdout}")
-        return result.stdout
+        return result.stderr if options == ("--help",) else result.stdout
 
     run("--self-check")
+    worker = "src/worker.py"
+    # Exercise every advertised operation through both CLI forms, including
+    # default expansion. Keep expectations independent of the flag parser.
+    cases = {
+        "definitions": (dict(file=worker, kinds="function"), ["--file", worker, "--kind", "function"]),
+        "outline": (dict(file=worker), ["--file", worker]),
+        "node_at": (dict(file=worker, language="python", row=1, column=8, maxTextBytes=32),
+                    ["--file", worker, "--language", "python", "--row", "1", "--column", "8", "--max-text-bytes", "32"]),
+        "metrics": (dict(file=worker, details=True), ["--file", worker, "--details"]),
+        "callers": (dict(file="navigation/cache.h", target="Cache::clear", scope="navigation"),
+                    ["--file", "navigation/cache.h", "--target", "Cache::clear", "--scope", "navigation"]),
+        "callees": (dict(file=worker, target="Worker.refresh", scope="."),
+                    ["--file", worker, "--target", "Worker.refresh", "--scope", "."]),
+    }
+    results = {}
     frames = [
         {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {},
          "clientInfo": {"name": "package-check", "version": "1"}}},
@@ -83,18 +98,21 @@ def check(root, image):
             if miss != {"matches": False}:
                 raise ValueError(f"Packaged project check matched a different root: {miss}")
             mcp_result = call(5, "structural_search", dict(args, workspaceId=match["workspaceId"]))
-            outline_args = {"operation": "outline", "file": "src/worker.py"}
-            outline = call(6, "symbol_search", dict(outline_args, projectRoot=str(workspace)))
-            method = outline["evidence"]["entries"][1]
-            graph_args = dict(outline_args, operation="callees", scope=".", target=method["qualifiedName"],
-                              startByte=method["range"]["startByte"])
-            graph = call(8, "symbol_search", dict(graph_args, projectRoot=str(workspace)))
-            intent = dict(outline_args, operation="definitions", kinds="function")
-            planned = call(9, "symbol_search", dict(intent, projectRoot=str(workspace)))
-            node_args = dict(outline_args, operation="node_at", language="python", row=1, column=8, maxTextBytes=32)
-            node = call(10, "symbol_search", dict(node_args, projectRoot=str(workspace)))
-            metrics_args = dict(outline_args, operation="metrics", details=True)
-            metrics = call(11, "symbol_search", dict(metrics_args, projectRoot=str(workspace)))
+            languages = call(6, "languages", {})
+            for index, (operation, (options, flags)) in enumerate(cases.items(), 10):
+                if operation == "callees":
+                    method = results["outline"]["evidence"]["entries"][1]
+                    options["startByte"] = method["range"]["startByte"]
+                    flags.extend(["--start-byte", str(options["startByte"])])
+                request = dict(options, operation=operation, projectRoot=str(workspace))
+                preview = call(2 * index, "symbol_search", dict(request, dryRun=True))
+                result = call(2 * index + 1, "symbol_search", request)
+                if (preview != dict(plan=result["plan"], status="planned", next="execute", absenceSupported=False)
+                        or result["plan"]["operation"] != operation
+                        or result["status"] != ("empty" if operation == "callees" else "complete")
+                        or result["absenceSupported"] != (result["status"] == "empty")):
+                    raise ValueError(f"Unexpected packaged plan or status: {preview}, {result}")
+                results[operation] = result
             explain_args = dict(language="python", query="(_) @item", explain=True)
             explained = call(12, "query_validate", explain_args)
             if call(7, "release_workspace", {"workspaceId": match["workspaceId"]}) != {"released": True}:
@@ -111,29 +129,35 @@ def check(root, image):
     if (init["id"] != 1 or init["result"]["protocolVersion"] != "2025-11-25" or
             catalog["id"] != 2 or set(names) != expected or len(names) != len(expected)):
         raise ValueError("Unexpected packaged MCP catalog or handshake")
-    for name in ("check_workspace", "release_workspace", "symbol_search", "query_validate"):
+    for name in expected:
         schema = json.loads((root / doc / f"schemas/{name}.json").read_bytes())
         if schema != next(tool for tool in catalog["result"]["tools"] if tool["name"] == name):
             raise ValueError(f"Packaged {name} schema disagrees with tools/list")
-    cli_plan = json.loads(run("--workspace-root", str(workspace), "search", "definitions",
-                              "--kind", "function", "--file", "src/worker.py"))
-    if cli_plan != planned or planned["evidence"]["items"][0]["matches"][0]["name"] != "refresh":
-        raise ValueError(f"Unexpected packaged plan: {planned}")
-    cli_outline = json.loads(run("--workspace-root", str(workspace), "call", "symbol_search", "--args", "-",
-                                 data=json.dumps(outline_args)))
-    if cli_outline != outline or [e["qualifiedName"] for e in outline["evidence"]["entries"]] != ["Worker", "Worker.refresh"]:
-        raise ValueError(f"Unexpected packaged skeleton: {outline}")
-    cli_graph = json.loads(run("--workspace-root", str(workspace), "call", "symbol_search", "--args", "-",
-                               data=json.dumps(graph_args)))
-    if graph != cli_graph or graph["evidence"]["nodes"][0]["qualifiedName"] != "Worker.refresh":
-        raise ValueError(f"Unexpected packaged graph: {graph}")
-    for tool, options, expected_result in (("symbol_search", node_args, node),
-                                            ("symbol_search", metrics_args, metrics),
-                                            ("query_validate", explain_args, explained)):
-        cli = json.loads(run("--workspace-root", str(workspace), "call", tool, "--args", "-",
-                             data=json.dumps(options)))
-        if cli != expected_result:
-            raise ValueError(f"Packaged CLI and MCP results differ for {options}")
+    help_search = re.search(r"\[search ([\w|]+)\]", run("--help"))
+    if (not help_search or set(help_search[1].split("|")) != cases.keys()
+            or json.loads(run("call", "languages")) != languages
+            or not languages["languages"] or any(set(lang["operations"]) != cases.keys()
+                                                for lang in languages["languages"])):
+        raise ValueError("Packaged discovery, help and operation fixtures disagree")
+    base = ["--workspace-root", str(workspace)]
+    for operation, (options, flags) in cases.items():
+        direct = json.loads(run(*base, "search", operation, *flags))
+        cli = json.loads(run(*base, "call", "symbol_search", "--args", "-",
+                             data=json.dumps(dict(options, operation=operation))))
+        if direct != results[operation] or cli != direct:
+            raise ValueError(f"Packaged search, call and MCP results differ for {operation}")
+    if results["definitions"]["evidence"]["items"][0]["matches"][0]["name"] != "refresh":
+        raise ValueError("Unexpected packaged definition")
+    if [e["qualifiedName"] for e in results["outline"]["evidence"]["entries"]] != ["Worker", "Worker.refresh"]:
+        raise ValueError("Unexpected packaged skeleton")
+    incoming = results["callers"]["evidence"]
+    edge, = incoming["edges"]
+    if (incoming["nodes"][edge["caller"]]["qualifiedName"] != "reset" or edge["range"]["startRow"] != 4
+            or results["callees"]["evidence"]["nodes"][0]["qualifiedName"] != "Worker.refresh"):
+        raise ValueError("Unexpected packaged graph")
+    if json.loads(run(*base, "call", "query_validate", "--args", "-", data=json.dumps(explain_args))) != explained:
+        raise ValueError("Packaged query explanations differ")
+    node, metrics = results["node_at"], results["metrics"]
     hit = node["evidence"]["node"]
     if node["status"] != "complete" or (hit["type"], hit["field"], hit["text"]) != ("identifier", "name", "refresh"):
         raise ValueError(f"Unexpected packaged node: {node}")

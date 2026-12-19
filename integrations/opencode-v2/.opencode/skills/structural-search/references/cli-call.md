@@ -60,12 +60,20 @@ treemcp --workspace-root "$project_root" search definitions --language python --
 treemcp --workspace-root "$project_root" search node_at --language python --file src/worker.py --row 1 --column 8 --max-text-bytes 32
 treemcp --workspace-root "$project_root" search outline --file src/worker.py
 treemcp --workspace-root "$project_root" search callers --language cpp --file navigation/cache.h --scope navigation --target Cache::clear
+treemcp --workspace-root "$project_root" search callees --file navigation/start.cpp --scope navigation --target main --depth 2
 ```
 
 Use the second result's path and byte position for the third command if
 the question requires syntax context. Alternatively pass `--start-byte`
 from the hit in place of both `--row` and `--column`. For unsupported kinds
 check `treemcp call languages`. A partial scan may have missed definitions.
+
+Keep the project-relative directory as `--scope` from any working directory.
+Use `--max-files` to limit scanning and `--max-matches` to limit matches
+per definition kind. Report partial coverage and clipping independently.
+Only claim absence for an empty result or kind with `absenceSupported: true`
+within the requested scope and supported syntax.
+[Compare both limits](workflows.md#distinguish-a-partial-scan-from-clipped-output).
 
 For imported names or include paths use `search definitions --file navigation/jobs.cpp --kind import`.
 Keep the spelling returned by the grammar, including any quotes. See the

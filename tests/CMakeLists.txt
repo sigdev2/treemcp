@@ -89,6 +89,9 @@ if(Python3_Interpreter_FOUND)
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_symbols.py" "$<TARGET_FILE:treemcp>")
     add_test(NAME search.plan COMMAND "${Python3_EXECUTABLE}"
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_plan.py" "$<TARGET_FILE:treemcp>")
+    add_test(NAME search.trials COMMAND "${Python3_EXECUTABLE}"
+        -B "${CMAKE_CURRENT_SOURCE_DIR}/check_trials.py" "$<TARGET_FILE:treemcp>")
+    list(APPEND protocol_tests search.trials)
     add_test(NAME search.graph COMMAND "${Python3_EXECUTABLE}"
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_graph.py" "$<TARGET_FILE:treemcp>")
     add_test(NAME search.skeleton COMMAND "${Python3_EXECUTABLE}"

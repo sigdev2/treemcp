@@ -377,15 +377,41 @@ def check_skill_examples(executable):
         assert item["kind"] == "import" and item["status"] == "complete"
         header, = item["matches"]
         assert (header["path"], header["name"], header["range"]["startRow"]) == ("navigation/jobs.cpp", '"cache.h"', 0)
+        _, counts = example("symbol_search")
+        assert counts["status"] == "partial" and not counts["clipped"] and not counts["absenceSupported"]
+        assert counts["scanned"]["files"] == ["src/task.py"] and counts["limitsReached"] == ["maxFiles"]
+        assert counts["evidence"]["totals"]["codeLines"] == 2
+        _, names = example("symbol_search")
+        assert names["status"] == "clipped" and names["clipped"] and not names["absenceSupported"]
+        assert names["limitsReached"] == ["maxMatches"] and names["scanned"]["filesRead"] == 2
+        functions, = names["evidence"]["items"]
+        match, = functions["matches"]
+        assert not functions["absenceSupported"] and functions["status"] == "clipped"
+        assert (match["path"], match["name"], match["range"]["startRow"]) == ("src/task.py", "dispatch", 0)
         assert not examples and not commands, (examples, commands)
 
-        # Check the combined inventory and the two explicit single-kind examples.
+        # Every inline MCP search must work as written after expanding placeholders.
         skill = (guides.parent / "SKILL.md").read_text(encoding="utf-8")
+        operations = set()
+        for payload in re.findall(r"`(\{.*?\})`", skill):
+            args = json.loads(payload)
+            if "operation" not in args:
+                continue
+            assert args["projectRoot"] == "<root>", args
+            if args.get("scope") == "<scope>":
+                args["scope"] = "src"
+            preview = dict(args, projectRoot=str(root), dryRun=True)
+            result = request("tools/call", dict(name="symbol_search", arguments=preview))["structuredContent"]
+            assert result["status"] == "planned" and result["plan"]["operation"] == args["operation"], result
+            operations.add(args["operation"])
+        assert operations == {"definitions", "node_at", "outline", "metrics", "callers", "callees"}
+
+        # Check the combined inventory and the two explicit single-kind examples.
         section = skill.split("### Python classes and functions together\n", 1)[1].split("\n## ", 1)[0]
         single, payload = re.findall(r"`(\{.*?\})`", section)
         classes, functions, command = re.findall(r'`("<exe>" .+?)`', section)
         args = json.loads(payload)
-        assert args == dict(operation="definitions", language="python", scope="src")
+        assert args == dict(projectRoot="<root>", operation="definitions", language="python", scope="src")
         words = shlex.split(command)
         assert words[:3] == ["<exe>", "--workspace-root", "<root>"] and "--kind" not in words
         reply = request("tools/call", dict(name="symbol_search", arguments=dict(args, projectRoot=str(root))))

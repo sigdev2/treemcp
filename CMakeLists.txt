@@ -102,8 +102,10 @@ install(FILES assets/TreeMCP-logo.png DESTINATION "${CMAKE_INSTALL_DOCDIR}/asset
 install(FILES docs/README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
 install(DIRECTORY docs/user docs/development DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
 install(DIRECTORY tests/fixtures/opencode DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")
-install(FILES tests/check_opencode.py DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests")
-install(FILES tests/fixtures/workspace-ignore.json DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")
+install(FILES tests/check_opencode.py tests/paired_trials.py tests/score_trials.py tests/trial_cases.py
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests")
+install(FILES tests/fixtures/workspace-ignore.json tests/fixtures/trial-variants.json
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")
 install(FILES ${tool_descriptors} DESTINATION "${CMAKE_INSTALL_DOCDIR}/schemas")
 install(DIRECTORY integrations/ DESTINATION "${CMAKE_INSTALL_DOCDIR}/integrations")
 install(DIRECTORY config/ DESTINATION "${CMAKE_INSTALL_DOCDIR}/config")

@@ -283,7 +283,7 @@ int main(int argc, char* argv[])
     arguments.addPositionalArgument(
         QStringLiteral("search"),
         QStringLiteral("Find definitions or syntax nodes, measure or outline code, or trace calls."),
-        QStringLiteral("[search definitions|node_at|outline|callers|callees|metrics]"));
+        QStringLiteral("[search %1]").arg(treemcp::SearchPlan::operations().join('|')));
     QStringList textFlags { "--workspace-root" };
     for (const auto& option : SEARCH_OPTIONS) {
         if (option.value == Value::Text || option.value == Value::List) {

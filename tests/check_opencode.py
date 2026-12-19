@@ -46,6 +46,7 @@ def search_result(step, workspace, executable=None, *, limited=False, operation=
     assert state["status"] == "completed", step
     if executable:
         assert step["tool"] == "shell", step
+        assert state["metadata"]["metadata"]["exit"] == 0, state
         words = shlex.split(state["input"]["command"])
         if limited:
             flag = words.index("--max-batch-queries")
@@ -55,6 +56,7 @@ def search_result(step, workspace, executable=None, *, limited=False, operation=
         assert words[3:5] == ["search", operation], words
     else:
         assert step["tool"] == TOOL and Path(state["input"]["projectRoot"]) == workspace, step
+        assert state["input"]["operation"] == operation, state
     result = json.loads(state["output"])
     if "plan" in result:
         assert result["plan"]["operation"] == operation, result
@@ -222,7 +224,7 @@ def exercise(cli, workspace, env, config):
             steps, answer = scenario(cli, workspace, env, config, prompt)
             step, = steps
             if "outside" in prompt:
-                assert search_result(step, workspace)["status"] == "invalid"
+                assert search_result(step, workspace, operation="outline")["status"] == "invalid"
             else:
                 assert step["tool"] == "treemcp_query_validate", step
                 args = step["state"]["input"]
@@ -232,6 +234,39 @@ def exercise(cli, workspace, env, config):
 
     if failures:
         raise AssertionError("Failed OpenCode scenarios: " + ", ".join(failures))
+
+
+def prepare_project(root, workspace, source, server, base_url, model):
+    shutil.copytree(source / "integrations/opencode-v2", workspace)
+    shutil.copytree(source / "tests/fixtures/opencode", workspace, dirs_exist_ok=True)
+    (workspace / "modules").mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=workspace, check=True)
+    env = dict(os.environ, TREEMCP_EXECUTABLE=server.resolve().as_posix(), OPENCODE_TEST_HOME=str(root / "home"))
+    env["TREEMCP_PROJECT_ROOT"] = workspace.as_posix()
+    if os.name == "nt" and (git := shutil.which("git")):
+        bash = Path(git).resolve().parent.parent / "bin/bash.exe"
+        if bash.is_file():
+            env.setdefault("OPENCODE_GIT_BASH_PATH", str(bash))
+    for key in ("CONFIG", "DATA", "CACHE", "STATE"):
+        env[f"XDG_{key}_HOME"] = str(root / key.lower())
+    config = json.loads((workspace / "opencode.json").read_bytes())
+    config["shell"] = env.get("OPENCODE_GIT_BASH_PATH") or shutil.which("bash")
+    if not config["shell"]:
+        raise RuntimeError("Bash is required for the shell checks")
+    config["providers"] = {"fixture": {
+        "package": "@opencode/ai/providers/openai-compatible",
+        "settings": {"baseURL": base_url, "apiKey": "local-fixture"},
+        "models": {"agent": {"modelID": model, "limit": {"context": 32768, "output": 4096}}},
+    }}
+    config["agents"] = {"build": {"steps": 10}}
+    config["model"] = "fixture/agent"
+    config["permissions"] = [
+        {"action": "*", "resource": "*", "effect": "deny"},
+        {"action": "skill", "resource": SKILL, "effect": "allow"},
+        {"action": "treemcp_*", "resource": "*", "effect": "allow"},
+    ]
+    config["permissions"].extend(search_permissions(env["TREEMCP_EXECUTABLE"], workspace))
+    return env, config
 
 
 def main():
@@ -253,35 +288,7 @@ def main():
         source = args.package_root / "share/doc/treemcp" if args.package_root else ROOT
         if args.package_root and args.server.resolve() != (args.package_root / "bin" / args.server.name).resolve():
             parser.error("server must be the executable in the extracted package's bin directory")
-        shutil.copytree(source / "integrations/opencode-v2", workspace)
-        shutil.copytree(source / "tests/fixtures/opencode", workspace, dirs_exist_ok=True)
-        (workspace / "modules").mkdir()
-        subprocess.run(["git", "init", "-q"], cwd=workspace, check=True)
-        env = dict(os.environ, TREEMCP_EXECUTABLE=args.server.resolve().as_posix(), OPENCODE_TEST_HOME=str(root / "home"))
-        env["TREEMCP_PROJECT_ROOT"] = workspace.as_posix()
-        if os.name == "nt" and (git := shutil.which("git")):
-            bash = Path(git).resolve().parent.parent / "bin/bash.exe"
-            if bash.is_file():
-                env.setdefault("OPENCODE_GIT_BASH_PATH", str(bash))
-        for key in ("CONFIG", "DATA", "CACHE", "STATE"):
-            env[f"XDG_{key}_HOME"] = str(root / key.lower())
-        config = json.loads((workspace / "opencode.json").read_bytes())
-        config["shell"] = env.get("OPENCODE_GIT_BASH_PATH") or shutil.which("bash")
-        if not config["shell"]:
-            parser.error("Bash is required for the shell checks")
-        config["providers"] = {"fixture": {
-            "package": "@opencode/ai/providers/openai-compatible",
-            "settings": {"baseURL": args.base_url, "apiKey": "local-fixture"},
-            "models": {"agent": {"modelID": args.model, "limit": {"context": 32768, "output": 4096}}},
-        }}
-        config["agents"] = {"build": {"steps": 10}}
-        config["model"] = "fixture/agent"
-        config["permissions"] = [
-            {"action": "*", "resource": "*", "effect": "deny"},
-            {"action": "skill", "resource": SKILL, "effect": "allow"},
-            {"action": "treemcp_*", "resource": "*", "effect": "allow"},
-        ]
-        config["permissions"].extend(search_permissions(env["TREEMCP_EXECUTABLE"], workspace))
+        env, config = prepare_project(root, workspace, source, args.server, args.base_url, args.model)
         exercise(cli, workspace, env, config)
 
 

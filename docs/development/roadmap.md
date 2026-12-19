@@ -299,25 +299,27 @@ use fell 12.0% overall, with most savings on scoped line counts.
 
 ## Shared requirements for stages 11–15
 
-These stages describe planned work. The [user guide](../user/tools.md) and
-runtime discovery describe the shipped API. Each stage must pass the
-[post-MVP checks](testing.md#post-mvp-acceptance) and the following checks
-before it is marked complete.
+The checkboxes here track the [shared checks](testing.md#shared-checks-for-stages-1115)
+and their [initial results](shared-trials.md) on the current API. Stages
+11–15 remain planned. Repeat these checks and the
+[post-MVP checks](testing.md#post-mvp-acceptance) for each stage with its
+own fixtures before marking it complete. The [user guide](../user/tools.md)
+and runtime discovery describe the shipped API.
 
-- [ ] Keep the eight MCP tools and one native planner. Add built-in searches
+- [x] Keep the eight MCP tools and one native planner. Add built-in searches
   as `symbol_search` operations or options. Share argument validation,
   `dryRun`, normalized plans, evidence, limits and diagnostics with
   `treemcp search` and `treemcp call symbol_search`. Preserve existing defaults.
   Advertise supported operations and kinds through `languages`. Reject
   unsupported combinations before opening files.
-- [ ] Keep the editor project root, read-only workspace, ignore policy and
+- [x] Keep the editor project root, read-only workspace, ignore policy and
   deterministic traversal. Share reads and parses within a request. Retain
   no source or index across requests. Bound work, memory and serialized
   evidence. Check cancellation, deadlines and fresh results after edits.
   Preserve zero-based UTF-8 byte ranges and distinguish incomplete analysis
   from clipped output. Allow absence claims only for a complete empty search
   within its stated scope and supported semantics.
-- [ ] Update schemas, CLI help, examples, the [portable skill](../../integrations/opencode-v2/.opencode/skills/structural-search/SKILL.md)
+- [x] Update schemas, CLI help, examples, the [portable skill](../../integrations/opencode-v2/.opencode/skills/structural-search/SKILL.md)
   and both [MCP](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
   and [CLI](../../integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md)
   references as each capability ships. Exercise the installed package on
@@ -326,25 +328,25 @@ before it is marked complete.
 
 ### Local model acceptance for every stage
 
-- [ ] Before changing the skill, define tasks, hand-labelled answers and the
+- [x] Before changing the skill, define tasks, hand-labelled answers and the
   shortest valid sequence of calls for each task and transport. Include the
   required operation, arguments, evidence and stopping condition. Allow
   equally efficient alternatives. Give the model the task and project
   context without naming the intended tool. Include held-out phrasings.
-- [ ] Use OpenCode as a test client with a local tool-capable model. Compare
+- [x] Use OpenCode as a test client with a local tool-capable model. Compare
   baseline and candidate in fresh sessions with the same model and settings.
   Test direct MCP, standalone CLI, explicit CLI with MCP connected, a
   mismatched root and denied access. Verify the actual tool calls, exit
   status, structured results and final answer independently. Check nested
   working directories, ambiguity, incomplete scans and clipping.
-- [ ] Apply the [paired trial procedure](testing.md#tool-selection-and-token-cost).
+- [x] Apply the [paired trial procedure](testing.md#tool-selection-and-token-cost).
   Require a correct answer on an accepted route for every new task on both
   transports and no regression in the existing answer or route counts.
   A correct answer obtained through unnecessary reads, repeated searches or
   a forbidden fallback fails the route check. Fix the planner, discoverability
   or skill where the failure originates. Rerun failed cases and fresh
   variants before closing the stage.
-- [ ] Record successes and attempts per task, extra calls, full-file reads,
+- [x] Record successes and attempts per task, extra calls, full-file reads,
   latency and model-visible tokens including schemas, instructions and
   results. Publish sanitized outcomes and limitations. Keep local settings,
   machine paths and raw transcripts outside project documentation.

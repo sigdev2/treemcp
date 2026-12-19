@@ -123,6 +123,8 @@ def check_examples(root, binary, project):
                 "app/main.cpp": [("app/main.cpp", "main", "run"), ("app/main.cpp", "run", "leaf")],
                 "lib/cache.h": [("lib/reset.cpp", "reset", "Cache::clear")],
                 "navigation/cache.h": [("navigation/jobs.cpp", "reset", "Cache::clear")],
+                "navigation/start.cpp": [("navigation/start.cpp", "main", "reset"),
+                                         ("navigation/jobs.cpp", "reset", "Cache::clear")],
                 "src/worker.py": [("src/api.py", "answer", "Worker.refresh")],
             }[path]
             nodes = evidence["nodes"]
@@ -135,7 +137,7 @@ def check_examples(root, binary, project):
 
     user = root / "docs/user"
     cli = root / "integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md"
-    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (16, 6)), (cli, (8, 0))]:
+    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (16, 6)), (cli, (9, 0))]:
         text = page.read_text(encoding="utf-8")
         commands = [line for block in re.findall(r"^```sh\n(.*?)^```$", text, re.M | re.S)
                     for line in block.splitlines() if line.startswith(("treemcp ", "echo "))]

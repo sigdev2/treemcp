@@ -178,6 +178,28 @@ def check(binary, root, request):
                   "--kind", "function")["status"] == "invalid"
     assert search("definitions", "--scope", "src", "--scope", "flow", "--language", "python",
                   "--dry-run") == call(dict(both, scope=["src", "flow"], dryRun=True), "planned")
+    # Project-relative previews must be equivalent from a nested working
+    # directory, including defaults and errors that precede file access.
+    previews = {
+        "outline": ({}, []),
+        "definitions": (dict(kinds="function"), ["--kind", "function"]),
+        "node_at": (dict(startByte=4), ["--start-byte", "4"]),
+        "metrics": (dict(details=True), ["--details"]),
+        "callers": (dict(scope="src", target="dispatch"), ["--scope", "src", "--target", "dispatch"]),
+        "callees": (dict(scope="src", target="dispatch"), ["--scope", "src", "--target", "dispatch"]),
+    }
+    assert all(set(entry["operations"]) == previews.keys() for entry in languages)
+    for operation, (options, flags) in previews.items():
+        args = dict(operation=operation, language="python", file="src/b.py", **options)
+        options = [operation, "--file", "src/b.py", "--language", "python", *flags]
+        preview = call(dict(args, dryRun=True), "planned")
+        assert search(*options, "--dry-run") == preview
+        actual = call(args, "empty" if operation in ("callers", "callees") else "complete")
+        assert search(*options) == actual and preview["plan"] == actual["plan"]
+    unsupported = dict(operation="definitions", language="c", file="absent.h", kinds="method")
+    for dry in (True, False):
+        assert search("definitions", "--language", "c", "--file", "absent.h", "--kind", "method",
+                      *(["--dry-run"] if dry else [])) == call(dict(unsupported, dryRun=dry), "unsupported")
     for args in [("--file", "a", "--file", "b"), ("--max-files", "abc"), ("--args", "{}"),
                  ("--project-root", "other"), ("extra",)]:
         search("outline", *args, reject=True)

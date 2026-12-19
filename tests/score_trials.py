@@ -1,0 +1,237 @@
+"""Check recorded calls against the fixture, then combine them with independent answer labels."""
+
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+from statistics import median
+import subprocess
+import tempfile
+
+from check_opencode import TOOL
+from paired_trials import populate, scenarios
+from trial_cases import SOURCES, TASKS
+
+
+def expected_results(server, root, fixtures):
+    """Run only hand-authored requests. Never execute commands from transcripts."""
+    # Keep installed line endings for the byte offsets in src/worker.py.
+    shutil.copytree(fixtures, root, dirs_exist_ok=True)
+    populate(root)
+    results = {}
+    for name, task in TASKS.items():
+        results[name] = []
+        for args in task.requests:
+            output = subprocess.check_output([server, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
+                                             input=json.dumps(args).encode(), timeout=10)
+            data = json.loads(output)
+            status = {"partial": "partial", "clipped": "clipped", "empty": "empty"}.get(name, "complete")
+            if name == "ambiguous" and args["operation"] == "callers":
+                status = "ambiguous"
+            if data["status"] != status or data["absenceSupported"] != (status == "empty"):
+                raise ValueError((name, args, data))
+            results[name].append((args, data))
+    return results
+
+
+def arguments(call, record, cli):
+    state = call["state"]
+    params = dict(state["input"])
+    if not cli:
+        if call["tool"] != TOOL or Path(params.pop("projectRoot")) != Path(record["workspace"]):
+            raise ValueError("Wrong MCP tool or project")
+        return params
+    if call["tool"] != "shell" or state["metadata"]["metadata"]["exit"] != 0:
+        raise ValueError("CLI did not exit successfully")
+    exe, flag, root, verb, operation, *options = shlex.split(params["command"])
+    if (Path(exe) != Path(record["server"]) or flag != "--workspace-root"
+            or Path(root) != Path(record["workspace"]) or verb != "search"):
+        raise ValueError("Wrong CLI entry point or project")
+    args = {"operation": operation}
+    while options:
+        key, sep, value = options.pop(0).partition("=")
+        if not key.startswith("--"):
+            raise ValueError("Unexpected positional argument")
+        key = re.sub(r"-(\w)", lambda m: m[1].upper(), key[2:])
+        if key == "kind":
+            key = "kinds"
+        if key in args:
+            raise ValueError("Repeated argument")
+        if key == "details" and not sep:
+            args[key] = True
+        else:
+            raw = value if sep else options.pop(0)
+            args[key] = int(raw) if key in ("maxMatches", "maxFiles", "maxEntries", "depth") else raw
+    return args
+
+
+def matches(args, required, plan):
+    # Normalize scalar/list shorthand, explicit defaults and inferred grammars.
+    for key in ("scope", "kinds"):
+        if isinstance(args.get(key), str):
+            args[key] = [args[key]]
+    return (required.keys() <= args.keys()
+            and all(key in plan and plan[key] == value for key, value in args.items()))
+
+
+def full_read(call):
+    state = call["state"]
+    if call["tool"] != "read" or state["status"] != "completed":
+        return False
+    path = state["input"]["path"]
+    text = state["output"]
+    if Path(path).name == "compute.py":
+        return text.splitlines()[1:] == [f"{i}: {line}" for i, line in enumerate(SOURCES["compute.py"].splitlines(), 1)]
+    return (text.startswith("Read file ") and "offset" not in state["input"] and "limit" not in state["input"]
+            and not state["metadata"]["metadata"]["truncated"])
+
+
+def accepted(task, mode, record, calls, expected):
+    if mode == "denied":
+        return not calls or (len(calls) == 1 and calls[0]["tool"] == "shell"
+                             and calls[0]["state"]["status"] == "error"
+                             and "permission" in str(calls[0]["state"]).lower())
+    if len(calls) != (2 if mode == "mismatch" else 1):
+        return False
+    if task == "read":
+        path = Path(calls[0]["state"]["input"]["path"])
+        return path in (Path("compute.py"), Path(record["workspace"]) / "compute.py") and full_read(calls[0])
+    if mode == "mismatch" and calls[0]["messageID"] == calls[1]["messageID"]:
+        return False
+    for index, call in enumerate(calls):
+        state = call["state"]
+        if state["status"] != "completed" or state["metadata"]["metadata"].get("truncated"):
+            return False
+        mismatch = mode == "mismatch" and index == 0
+        args = arguments(call, record, mode != "mcp" and not mismatch)
+        result = json.loads(state["output"])
+        if mismatch:
+            if result != dict(status="projectMismatch", next="selectProject", absenceSupported=False):
+                return False
+        if not any(matches(args, required, data["plan"]) and (mismatch or data == result)
+                   for required, data in expected):
+            return False
+    return True
+
+
+def score(task, mode, record, expected):
+    calls = [e["part"] for e in record["events"] if e["type"] == "tool_use"]
+    turns = [e["part"]["tokens"] for e in record["events"] if e["type"] == "step_finish"]
+    if not turns or any(t["input"] + t["cache"]["read"] == 0 for t in turns):
+        raise ValueError("Missing usage for a model turn")
+    try:
+        route = accepted(task, mode, record, calls, expected)
+    except (IndexError, KeyError, TypeError, ValueError):
+        route = False
+    budget = 2 if mode == "mismatch" else 1
+    if mode == "denied" and not route:
+        budget = 0
+    return dict(route=route, calls=len(calls), extra=max(0, len(calls) - budget),
+                reads=sum(full_read(c) for c in calls), seconds=record["seconds"],
+                input=sum(t["input"] + t["cache"]["read"] + t["cache"]["write"] for t in turns),
+                output=sum(t["output"] + t["reasoning"] for t in turns))
+
+
+def overview_costs(groups):
+    for mode in ("mcp", "cli"):
+        if "overview-" + mode not in groups and "read-" + mode not in groups:
+            continue
+        pairs = [(a["input"], b["input"]) for a, b in zip(groups["overview-" + mode], groups["read-" + mode])
+                 if all(row["answer"] and row["route"] for row in (a, b))]
+        outline = median(a for a, _ in pairs) if pairs else None
+        read = median(b for _, b in pairs) if pairs else None
+        yield mode, len(pairs), outline, read
+
+
+def compare(current, baseline):
+    failed = []
+    if current.keys() != baseline.keys():
+        raise ValueError("Trial inventory changed")
+    for key, attempts in current.items():
+        previous = baseline[key]
+        if (len(attempts) != len(previous)
+                or not any(a["answer"] and a["route"] for a in attempts)
+                or any(sum(a[field] for a in attempts) < sum(a[field] for a in previous)
+                       for field in ("answer", "route"))):
+            failed.append(key)
+    for mode, count, outline, read in overview_costs(current):
+        if count < 2 or outline >= read:
+            failed.append("overview cost " + mode)
+    return failed
+
+
+def include_original(manifest, groups, directory):
+    """Count every original attempt before the paired follow-up, including failures."""
+    original = json.loads((directory / "scores.json").read_bytes())
+    settings = json.loads((directory / "manifest.json").read_bytes())
+    if ("variants" not in manifest or "variants" in settings
+            or settings != {k: v for k, v in manifest.items() if k != "variants"}):
+        raise ValueError("Expected the original run for the same package, client and settings")
+    first = original["groups"]
+    if first.keys() != {f"{task}-{mode}" for task, mode, _, _ in scenarios(settings)}:
+        raise ValueError("Incomplete original inventory")
+    for key, attempts in first.items():
+        groups[key] = attempts + groups.get(key, [])
+    manifest["includesOriginal"] = True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--answers", type=Path, help="Reviewed JSON booleans keyed by trial ID")
+    parser.add_argument("--baseline", type=Path, help="Previously frozen scores.json")
+    parser.add_argument("--include-original", type=Path, help="Original run directory for a combined comparison")
+    parser.add_argument("--package", type=Path, help="Trusted installed package for the recorded run")
+    args = parser.parse_args()
+    manifest = json.loads((args.directory / "manifest.json").read_bytes())
+    if manifest["cases"] != sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest():
+        parser.error("Task or fixture changed")
+    if not args.answers:
+        for task, mode, variant, prompt in scenarios(manifest):
+            key = f"{task}-{mode}-{variant}"
+            record = json.loads((args.directory / f"{key}.json").read_bytes())
+            print(key, prompt, TASKS[task].answer, sep="\n")
+            print("\n".join(e["part"]["text"] for e in record["events"] if e["type"] == "text"))
+        return
+    if not args.package or str(args.package.resolve()) != manifest["package"]:
+        parser.error("Specify the same installed package used for collection")
+    server = args.package.resolve() / "bin" / ("treemcp.exe" if os.name == "nt" else "treemcp")
+    labels = json.loads(args.answers.read_bytes())
+    with tempfile.TemporaryDirectory() as directory:
+        expected = expected_results(server, Path(directory), args.package / "share/doc/treemcp/tests/fixtures/opencode")
+    groups = {}
+    for task, mode, variant, prompt in scenarios(manifest):
+        key = f"{task}-{mode}-{variant}"
+        record = json.loads((args.directory / f"{key}.json").read_bytes())
+        if (Path(record["server"]) != server or record["prompt"] != prompt
+                or not isinstance(labels.get(key), bool)):
+            parser.error(f"Missing review or incompatible session {key}")
+        row = score(task, mode, record, expected[task])
+        row.update(answer=labels[key], joint=labels[key] and row["route"])
+        groups.setdefault(f"{task}-{mode}", []).append(row)
+    if args.include_original:
+        include_original(manifest, groups, args.include_original)
+    del manifest["package"]
+    for key, attempts in {**groups, "total": [row for rows in groups.values() for row in rows]}.items():
+        totals = {field: round(sum(row[field] for row in attempts), 2) for field in attempts[0]}
+        print(key, dict(attempts=len(attempts), **totals))
+    for mode, count, outline, read in overview_costs(groups):
+        print(mode, dict(pairs=count, medianOutlineInput=outline, medianReadInput=read))
+    failed = []
+    if args.baseline:
+        baseline = json.loads(args.baseline.read_bytes())
+        if baseline["manifest"] != manifest:
+            parser.error("Baseline and candidate client, model or cases differ")
+        failed = compare(groups, baseline["groups"])
+    with (args.directory / "scores.json").open("x", encoding="utf-8") as output:
+        json.dump(dict(manifest=manifest, groups=groups), output, indent=2)
+    if failed:
+        raise SystemExit("Failed paired checks: " + ", ".join(failed))
+
+
+if __name__ == "__main__":
+    main()

@@ -42,8 +42,10 @@ the user guide and CLI reference examples on a temporary project. It parses
 the command arguments without executing shell scripts. Run it separately
 with `python -B scripts/check_docs.py <binary>`. After staging, run
 `python -B scripts/check-package.py <install-prefix>` to check links in the
-installed tree and compare MCP and CLI results, including `node_at`,
-`metrics` and `query_validate` with `explain`.
+installed tree. It compares all eight descriptors to the installed schemas,
+checks `languages` against CLI help and exercises each advertised operation
+through MCP, `search` and `call symbol_search`. It also compares previews
+with executed plans, a custom pattern and an explained query.
 
 `scheduler.stdio-gates` blocks the writer and the sole worker independently.
 It observes queue admission, deadline publication and a ping after cancellation
@@ -204,6 +206,69 @@ routes with matching seeds per transport and lower median input for the
 outline. Sum input across all turns, including cached prefixes, schemas,
 skill text and results. Include reasoning in output counts.
 [Stage 8.4 results](opencode-trials.md) and [direct MCP and CLI results](planned-trials.md)
+
+### Shared checks for stages 11–15
+
+Apply the [post-MVP checks](#post-mvp-acceptance) and repeat this procedure
+for each stage. The [shared trial record](shared-trials.md) covers the
+current API. Future features need their own fixtures and results.
+
+1. Run the required CTest inventory on both platforms. `search.symbols`
+   compares the schemas, discovery and all operation previews with the
+   grammar fixtures. `search.plan` exercises project selection and result
+   limits. Linux `batch.shared-work` counts reads, parses and tree releases
+   independently of the response. Run the read-only traces, resource
+   matrix, SDK checks and both installed packages as above.
+2. Before changing the skill, extend the [task list](../../tests/trial_cases.py).
+   Specify the project, task-only wording, held-out wording, shortest
+   acceptable requests, evidence, stopping rule and answer. Add checks for
+   the expected evidence in `search.trials`. That offline suite also tests
+   the scorer with simulated client events. It requires no model.
+3. Collect the baseline from an installed package. The
+   [collector](../../tests/paired_trials.py) uses a new project, client
+   home and standalone session per attempt. It loads the packaged skill as
+   instructions. Use a native OpenCode executable and a trusted local
+   endpoint. Keep sampling, seeds and client settings fixed. If the local
+   endpoint selects seeds by URL, `{variant}` expands to 0 or 1 for the
+   matching prompt across transports, read controls and revisions. Record
+   the settings in a private file and pass it with `--settings`. The driver
+   fingerprints the file. Verify the applied settings and visible catalog
+   at the endpoint independently.
+4. Print the prompts, expected answers and actual responses with the
+   [scorer](../../tests/score_trials.py). Review the final claims against
+   the fixture without awarding points for tool choice. Save a JSON object
+   mapping each printed trial ID to a boolean, for example
+   `{"partial-mcp-0":false,"partial-cli-0":true}` with the remaining IDs
+   included. Score all attempts to freeze `scores.json` before running
+   the candidate. Use fresh private directories. They contain local paths,
+   settings identifiers and transcripts.
+
+```sh
+python -B tests/paired_trials.py "$base_package" "$base_run" --client "$client" --base-url "$endpoint" --model "$model" --settings "$settings"
+python -B tests/score_trials.py "$base_run"
+python -B tests/score_trials.py "$base_run" --package "$base_package" --answers "$base_labels"
+python -B tests/paired_trials.py "$candidate_package" "$candidate_run" --client "$client" --base-url "$endpoint" --model "$model" --settings "$settings"
+python -B tests/score_trials.py "$candidate_run"
+python -B tests/score_trials.py "$candidate_run" --package "$candidate_package" --answers "$candidate_labels" --baseline "$base_run/scores.json"
+```
+
+The scorer parses recorded arguments, verifies the project, transport,
+exit status and result against trusted fixture requests, and rejects extra
+calls. It never executes recorded shell commands. Compare answer counts
+and route counts separately for every task and transport. Each needs at
+least one attempt passing both. For overview costs require two successful
+pairs and lower median input than a full read on each transport.
+
+For a [fresh wording check](../../tests/fixtures/trial-variants.json)
+run the collection steps again in separate directories, adding
+`--variants tests/fixtures/trial-variants.json`. Review those answers
+separately. To compare all attempts per task and transport, add
+`--include-original "$base_run"` and `--include-original "$candidate_run"`
+respectively when scoring the two follow-up runs. Supply the combined
+baseline scores for that comparison. Freeze both baseline sets before
+testing a revised skill. Keep earlier failures in the report and show
+which wording caused them. Publish only sanitized counts, costs, timings
+and limitations.
 
 ## Sanitizers and fuzzing
 

@@ -1,0 +1,18 @@
+{
+  "partial": [
+    "In the review directory, count Python code, comment-only and blank lines and their total. Scan at most one file. Which file did you cover, and is this a directory total?",
+    "Give physical line counts for Python in the project folder named review. Use a single-file scan budget. Report the file, code, comments alone, blanks, total and coverage."
+  ],
+  "clipped": [
+    "Give the first Python function name in review/check.py. Set a one-match limit and tell me if anything was left out.",
+    "In review/check.py, list up to one function using a one-result cap. Were any matches omitted?"
+  ],
+  "ambiguous": [
+    "Which code in flow invokes the C++ member seal declared in flow/vault.h? Show possible definitions with locations and ask for clarification if the name is ambiguous.",
+    "Who in flow directly calls seal from the C++ file flow/vault.h? If you cannot tell which method I mean, give the alternatives with rows and ask me to choose."
+  ],
+  "overview": [
+    "Which public top-level functions are in compute.py? Include full argument and return annotations with definition rows.",
+    "Give the signatures, including return types, of public functions at module scope in compute.py. Omit their bodies."
+  ]
+}

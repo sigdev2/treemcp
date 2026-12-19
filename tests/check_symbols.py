@@ -141,12 +141,53 @@ def check(binary, root, request):
         return json.loads(subprocess.check_output([binary, "--workspace-root", root, "search", *args], timeout=20))
 
     entries = request("tools/call", {"name": "languages"})["structuredContent"]["languages"]
+    check_discovery(binary, root, request, entries)
     check_languages(root, call, entries)
     declaration_forms(root, call)
     check_imports(root, call)
     check_recovery(root, call)
     check_definitions(root, call, flags)
     check_positions(root, call, flags)
+
+
+def check_discovery(binary, root, request, entries):
+    tools = request("tools/list", {})["tools"]
+    catalog = {tool["name"]: tool for tool in tools}
+    assert len(tools) == 8 and catalog.keys() == {
+        "symbol_search", "languages", "syntax_tree", "query_validate", "structural_search", "batch_search",
+        "check_workspace", "release_workspace"}
+    assert json.loads(subprocess.check_output([binary, "call", "languages"], timeout=10)) == {"languages": entries}
+    inputs = catalog["symbol_search"]["inputSchema"]["properties"]
+    plan = catalog["symbol_search"]["outputSchema"]["properties"]["plan"]["properties"]
+    description = catalog["languages"]["outputSchema"]["properties"]["languages"]["items"]["properties"]
+    assert len(entries) == len({entry["id"] for entry in entries})
+    assert set(inputs["language"]["enum"]) == set(plan["language"]["enum"]) == {entry["id"] for entry in entries}
+    for field, key in (("operation", "operations"), ("kinds", "definitionKinds")):
+        advertised = {item for entry in entries for item in entry[key]}
+        assert all(len(entry[key]) == len(set(entry[key])) for entry in entries)
+        variants = [description[key]["items"]]
+        if field == "kinds":
+            single, multiple = inputs[field]["anyOf"]
+            variants.extend([single, multiple["items"], plan[field]["items"]])
+        else:
+            variants.extend([inputs[field], plan[field]])
+        assert all(set(schema["enum"]) == advertised for schema in variants), (field, advertised)
+
+    # Probe the complete operation matrix in one session without opening files.
+    for entry in entries:
+        language = entry["id"]
+        ext, _, _, qualified, _ = FIXTURES[language]
+        missing = "absent." + ext
+        for operation in entry["operations"]:
+            args = dict(file=missing, language=language, operation=operation, projectRoot=str(root), dryRun=True)
+            if operation in ("callers", "callees"):
+                args.update(scope=missing, target=qualified)
+            elif operation == "node_at":
+                args.update(startByte=0)
+            preview = request("tools/call", dict(name="symbol_search", arguments=args))["structuredContent"]
+            assert preview["status"] == "planned" and not preview["absenceSupported"], preview
+            assert "scanned" not in preview and "evidence" not in preview
+            assert preview["plan"]["operation"] == operation and preview["plan"]["language"] == language
 
 
 def check_languages(root, call, entries):
@@ -160,6 +201,10 @@ def check_languages(root, call, entries):
         assert entry["templateVersion"] == 1
         assert set(entry["operations"]) == {"definitions", "outline", "node_at", "callers", "callees", "metrics"}
         assert set(entry["definitionKinds"]) == set(expected)
+        for kind in {"class", "function", "method", "type", "variable", "import"} - set(expected):
+            invalid = dict(operation="definitions", language=language, file="absent." + ext, kinds=kind)
+            failure = call(invalid, "unsupported")
+            assert failure == call(dict(invalid, dryRun=True), "unsupported") and "scanned" not in failure
         args = dict(operation="definitions", file=file, kinds=entry["definitionKinds"][::-1], details=True)
         data = call(args)
         assert data["plan"]["templateVersion"] == 1 and data["plan"]["kinds"] == entry["definitionKinds"]

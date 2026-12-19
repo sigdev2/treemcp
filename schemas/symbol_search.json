@@ -22,7 +22,7 @@
         "description": "Project-relative file. For calls, the definition file."
       },
       "scope": {
-        "description": "One or more project-relative search paths. Use . for the whole project only.",
+        "description": "Required for callers and callees even when file is set. Supply one or more project-relative search paths. Use . for the whole project only.",
         "anyOf": [
           {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
           {

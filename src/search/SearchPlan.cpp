@@ -205,6 +205,11 @@ QJsonObject definitions(
 
 } // namespace
 
+QStringList operations()
+{
+    return { "outline", "callers", "callees", "definitions", "node_at", "metrics" };
+}
+
 QJsonObject failure(const QString& status, const QString& message)
 {
     auto data = result(status, status == "failed" ? "inspectError" : "reviseRequest");
@@ -335,7 +340,7 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
         setDefault("maxSignatureBytes", 512);
         args.insert("strategy", "file_skeleton");
         args.insert("fields", "signatures");
-    } else {
+    } else if (names) {
         const auto available = Definitions::kinds(language);
         QJsonArray kinds;
         const auto selected = args.value("kinds").toArray();
@@ -368,6 +373,8 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
             args.insert("fields", "names");
         }
         setDefault("maxMatches", 100);
+    } else {
+        return failure("unsupported", "Unsupported symbol_search operation");
     }
     auto plan = args;
     const bool dry = plan.take("dryRun").toBool();
@@ -436,8 +443,10 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, co
         if (!data.contains("status")) {
             search.finish(data);
         }
-    } else {
+    } else if (strategy == "structural_search" || strategy == "batch_search") {
         data = definitions(plan, *workspace, *grammar, globs, stop);
+    } else {
+        return failure("unsupported", "Unsupported search strategy");
     }
     if (data.contains("status")) {
         data.insert("plan", plan);

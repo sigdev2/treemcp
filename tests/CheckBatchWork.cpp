@@ -304,8 +304,7 @@ int main()
             return 1;
         }
     }
-    // Check the graph independently of its reported counters. The root also
-    // occurs in both selectors, and each tree must die before the next read.
+    // Count actual reads and tree lifetimes, independent of the reported counters.
     for (const auto& name : { "a.py", "b.py" }) {
         QFile file(directory.filePath(QString::fromLatin1(name)));
         const QByteArray source = *name == 'a' ? "def leaf(): pass" : "from a import leaf\ndef run(): leaf()";
@@ -313,11 +312,49 @@ int main()
             return 1;
         }
     }
-    args = { { "operation", "callers" }, { "file", "a.py" }, { "scope", QJsonArray { ".", "a.py" } },
-             { "target", "leaf" }, { "projectRoot", directory.path() } };
     deadline = Clock::now() + std::chrono::seconds(10);
     reads = builds = 0;
-    const auto graph = call("symbol_search").value("structuredContent").toObject();
+    const QJsonArray scope { ".", "a.py" };
+    QFile header(directory.filePath("api.h"));
+    if (!header.open(QIODevice::WriteOnly) || header.write("void run(void);") != 15) {
+        return 1;
+    }
+    header.close();
+    args = { { "operation", "definitions" }, { "file", "api.h" }, { "language", "c" },
+             { "kinds", "method" }, { "projectRoot", directory.path() } };
+    const auto search = [&] { return call("symbol_search").value("structuredContent").toObject(); };
+    if (search().value("status") != "unsupported" || reads != 0 || builds != 0) {
+        return 1;
+    }
+    args.remove("file");
+    args.insert("scope", scope);
+    args.insert("language", "python");
+    args.insert("kinds", QJsonArray { "class", "function", "method", "type", "variable", "import" });
+    args.insert("details", true);
+    args.insert("dryRun", true);
+    const auto preview = search();
+    if (preview.value("status") != "planned" || reads != 0 || builds != 0) {
+        return 1;
+    }
+    args.remove("dryRun");
+    const auto names = search();
+    if (names.value("plan") != preview.value("plan") || names.value("status") != "complete" ||
+        names.value("evidence").toObject().value("items").toArray().size() != 6 || reads != 2 || builds != 2 ||
+        liveTrees != 0 || ownershipError)
+    {
+        return 1;
+    }
+    args.remove("kinds");
+    args.insert("operation", "metrics");
+    const auto metrics = search();
+    if (metrics.value("status") != "complete" || reads != 4 || builds != 4 || liveTrees != 0 || ownershipError) {
+        return 1;
+    }
+    // The root also occurs in both selectors. No tree can survive a request.
+    args = { { "operation", "callers" }, { "file", "a.py" }, { "scope", scope },
+             { "target", "leaf" }, { "projectRoot", directory.path() } };
+    reads = builds = 0;
+    const auto graph = search();
     if (graph.value("evidence").toObject().value("edges").toArray().size() != 1 || reads != 2 || builds != 2 || liveTrees != 0 || ownershipError) {
         return 1;
     }

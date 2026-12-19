@@ -1,0 +1,130 @@
+"""Exercise the trial fixtures and scoring gates without OpenCode or a model."""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+
+from check_workspace import wire_session
+from paired_trials import scenarios
+from score_trials import compare, expected_results, include_original, overview_costs, score
+from trial_cases import SOURCES, TASKS, trials
+
+
+def check(binary, root):
+    expected = expected_results(binary, root, Path(__file__).parent / "fixtures/opencode")
+    with wire_session(binary, root, cwd=root / "modules") as (_, _, request):
+        for alternatives in expected.values():
+            for args, result in alternatives:
+                call = dict(name="symbol_search", arguments=dict(args, projectRoot=str(root)))
+                assert request("tools/call", call)["structuredContent"] == result
+    partial = expected["partial"][0][1]
+    assert partial["scanned"]["files"] == ["review/check.py"] and not partial["clipped"]
+    totals = partial["evidence"]["totals"]
+    assert [totals[k] for k in ("totalLines", "codeLines", "commentLines", "blankLines")] == [9, 7, 1, 1]
+    names, outline = [data["evidence"] for _, data in expected["clipped"]]
+    for entry in (names["items"][0]["matches"][0], outline["entries"][0]):
+        assert entry["name"] == "clean" and entry["range"]["startRow"] == 1
+    assert [(c["qualifiedName"], c["startRow"]) for c in expected["ambiguous"][0][1]["candidates"]] == [
+        ("Gauge::seal", 1), ("Vault::seal", 5)]
+    function, = expected["overview"][0][1]["evidence"]["entries"]
+    assert function["signature"] == "def scramble(x: int) -> int:" and function["range"]["startRow"] == 0
+    assert len(SOURCES["compute.py"].splitlines()) == 292
+    hit, = expected["root"][0][1]["evidence"]["items"][0]["matches"]
+    assert hit["name"] == "refresh" and hit["range"]["startRow"] == 1
+
+    tokens = dict(input=10, output=4, reasoning=5, cache=dict(read=6, write=7))
+    state = dict(status="completed", metadata={"metadata": {"truncated": False}})
+    command = shlex.join([binary.as_posix(), "--workspace-root", root.as_posix(), "search", "metrics",
+                          "--language", "python", "--scope", "review", "--max-files", "1"])
+    shell = dict(tool="shell", messageID=2, state=dict(state, input=dict(command=command), output=json.dumps(partial),
+                 metadata={"metadata": {"exit": 0, "truncated": False}}))
+    mcp = dict(tool="treemcp_symbol_search", messageID=1, state=dict(state, output=json.dumps(partial),
+               input=dict(TASKS["partial"].requests[0], projectRoot=str(root))))
+
+    def evaluate(mode, *calls):
+        events = [dict(type="tool_use", part=call) for call in calls]
+        events += [dict(type="step_finish", part=dict(tokens=tokens))] * 2
+        record = dict(workspace=str(root), server=str(binary), seconds=1.5, events=events)
+        return score("partial", mode, record, expected["partial"])
+
+    assert evaluate("mcp", mcp) == dict(route=True, calls=1, extra=0, reads=0, seconds=1.5, input=46, output=18)
+    assert evaluate("cli", shell)["route"] and not evaluate("cli", mcp)["route"]
+    assert evaluate("explicit", shell)["route"] and not evaluate("explicit", mcp)["route"]
+    assert evaluate("denied")["route"] and not evaluate("denied", mcp)["route"]
+    assert not evaluate("mcp", mcp, mcp)["route"] and evaluate("mcp", mcp, mcp)["extra"] == 1
+    bad = deepcopy(shell)
+    bad["state"]["metadata"]["metadata"]["exit"] = 1
+    assert not evaluate("cli", bad)["route"]
+    bad = deepcopy(mcp)
+    bad["state"]["input"]["scope"] = "."
+    assert not evaluate("mcp", bad)["route"]
+    bad = deepcopy(mcp)
+    bad["state"]["input"]["projectRoot"] = str(root / "modules")
+    assert not evaluate("mcp", bad)["route"]
+    bad = deepcopy(mcp)
+    bad["state"]["output"] = json.dumps(dict(partial, absenceSupported=True))
+    assert not evaluate("mcp", bad)["route"]
+    bad = deepcopy(shell)
+    bad["state"]["metadata"]["metadata"]["truncated"] = True
+    assert not evaluate("cli", bad)["route"]
+    assert not evaluate("mismatch", mcp, shell)["route"]
+    mcp["state"]["output"] = json.dumps(dict(status="projectMismatch", next="selectProject", absenceSupported=False))
+    assert evaluate("mismatch", mcp, shell)["route"]
+    shell["messageID"] = 1
+    assert not evaluate("mismatch", mcp, shell)["route"]
+
+    lines = [f"{row}: {line}" for row, line in enumerate(SOURCES["compute.py"].splitlines(), 1)]
+    read = dict(tool="read", state=dict(state, input={"path": str(root / "compute.py")},
+                output="Read file compute.py\n" + "\n".join(lines)))
+    record = dict(workspace=str(root), seconds=1.5, events=[
+        dict(type="tool_use", part=read), dict(type="step_finish", part=dict(tokens=tokens))])
+    control = score("read", "cli", record, [])
+    assert control["reads"] == 1 and control["route"]
+    read["state"]["output"] = read["state"]["output"].rsplit("\n", 1)[0]
+    control = score("read", "cli", record, [])
+    assert control["reads"] == 0 and not control["route"]
+
+
+def check_comparison():
+    groups = {}
+    for task, mode, _, _ in trials():
+        groups.setdefault(f"{task}-{mode}", []).append(dict(answer=True, route=True, input=2 if task == "read" else 1))
+    assert compare(groups, groups) == []
+    assert list(overview_costs(groups)) == [("mcp", 2, 1, 2), ("cli", 2, 1, 2)]
+    changed = deepcopy(groups)
+    changed["partial-cli"][0]["answer"] = False
+    changed["empty-mcp"][0]["route"] = False
+    changed["overview-cli"][0]["input"] = 4
+    assert set(compare(changed, groups)) == {"partial-cli", "empty-mcp", "overview cost cli"}
+    changed["partial-cli"][1]["route"] = False
+    assert compare(changed, changed) == ["partial-cli", "overview cost cli"]
+    changed["overview-mcp"][0]["answer"] = False
+    changed["read-mcp"][1]["route"] = False
+    assert list(overview_costs(changed)) == [("mcp", 0, None, None), ("cli", 2, 2.5, 2)]
+    assert "overview cost mcp" in compare(changed, groups)
+
+    variants = json.loads(Path(__file__).with_name("fixtures").joinpath("trial-variants.json").read_bytes())
+    manifest = {"variants": variants}
+    follow_up = {}
+    for task, mode, _, prompt in scenarios(manifest):
+        if task == "read":
+            assert prompt.startswith("Read all of compute.py once")
+            assert any(q in prompt for q in variants["overview"])
+        follow_up.setdefault(f"{task}-{mode}", []).append(dict(answer=True, route=True, input=1))
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        (root / "manifest.json").write_text("{}")
+        (root / "scores.json").write_text(json.dumps(dict(groups=changed)))
+        include_original(manifest, follow_up, root)
+    assert len(follow_up["empty-mcp"]) == 2 and len(follow_up["partial-cli"]) == 4
+    assert [a["answer"] for a in follow_up["partial-cli"]] == [False, True, True, True]
+    assert manifest["includesOriginal"]
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp:
+        check(Path(sys.argv[1]).resolve(), Path(temp))
+    check_comparison()

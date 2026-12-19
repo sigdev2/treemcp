@@ -2,6 +2,7 @@
 #define TREEMCP_SEARCHPLAN_HPP
 
 #include <QJsonObject>
+#include <QStringList>
 
 namespace treemcp {
 struct Workspace;
@@ -9,6 +10,7 @@ struct SearchStop;
 
 namespace SearchPlan {
 
+QStringList operations();
 QJsonObject failure(const QString& status, const QString& message);
 // Normalize once, before worker admission. A nonempty reply ends the request.
 QJsonObject prepare(QJsonObject& arguments, int batchLimit);
