@@ -5,9 +5,14 @@ is connected to another project. Keep the configured directory exclusions,
 worker, batch and source size limits before the command. Preserve an
 operator-supplied `--max-file-size` without raising it on errors. Use one shell invocation per
 search. Never pass projectRoot or workspaceId in CLI JSON.
+Keep `--workspace-root` before every `search` and `call`, including
+`call query_validate` and inline snippets. A client can restrict shell
+permission to this command prefix even when no file is opened.
 
-Omit `--language` for known unique file extensions. Set it on directory
-searches, unknown suffixes and ambiguous headers. For example,
+With `--file` omit `--language` for known unique file extensions. Set it
+on unknown suffixes and ambiguous headers. For `definitions`, `references`
+and `metrics` with only `--scope`, always set `--language` even if every
+path has the same extension. For example,
 `search definitions --language csharp --scope src --kind function --name Run`
 includes methods. Both `.kt` and `.kts` use `kotlin`. When unsure, run
 `call languages` for IDs, extensions, operations and kinds. For Ruby brace
@@ -102,6 +107,26 @@ per definition kind. Report partial coverage and clipping independently.
 Only claim absence for an empty result or kind with `absenceSupported: true`
 within the requested scope and supported syntax.
 [Compare both limits](workflows.md#distinguish-a-partial-scan-from-clipped-output).
+
+## Combine compatible searches
+
+Repeat `--scope` to select specific files without scanning their siblings.
+Repeat `--kind` for several built-in declaration kinds with the same filters.
+Use `--item` only for outlines (plain paths) and source (JSON selectors).
+Use `--change` for combined change impact within a grammar.
+
+```sh
+treemcp --workspace-root "$project_root" search metrics --language python --scope src/worker.py --scope src/task.py --totals-only
+treemcp --workspace-root "$project_root" search definitions --scope src --language python --kind class --kind import
+```
+
+For a single custom pattern over multiple files use `structural_search`
+with a `paths` array. For [several supplied patterns](workflows.md#run-both-supplied-python-queries)
+put the paths once at the top of `batch_search` and the grammar inside
+each entry in `queries`. Give each query a unique string ID.
+For different operations use one command per operation.
+
+## Maps and filters
 
 Use one map for orientation. For a module relationship start directly
 with the starting file and scope. Follow `edgePath` through `imports`

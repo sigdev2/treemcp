@@ -1,6 +1,7 @@
 """Check recorded calls against the fixture, then combine them with independent answer labels."""
 
 import argparse
+from copy import deepcopy
 from hashlib import sha256
 import json
 import os
@@ -44,19 +45,24 @@ def expected_results(server, root, fixtures):
     return results
 
 
-def arguments(call, record, cli):
+def cli_request(call, record):
+    """Parse the two documented forms without evaluating shell input."""
     state = call["state"]
-    params = dict(state["input"])
-    if not cli:
-        if call["tool"] != TOOL or Path(params.pop("projectRoot")) != Path(record["workspace"]):
-            raise ValueError("Wrong MCP tool or project")
-        return params
     if call["tool"] != "shell" or state["metadata"]["metadata"]["exit"] != 0:
         raise ValueError("CLI did not exit successfully")
-    exe, flag, root, verb, operation, *options = shlex.split(params["command"])
+    command = state["input"]["command"].strip()
+    heredoc = re.fullmatch(r"(.+ --args -)\s*<<\s*'(\w+)'\n(.*)\n\2", command, re.S)
+    exe, flag, root, verb, operation, *options = shlex.split(heredoc[1] if heredoc else command)
     if (Path(exe) != Path(record["server"]) or flag != "--workspace-root"
-            or Path(root) != Path(record["workspace"]) or verb != "search"):
+            or Path(root) != Path(record["workspace"])):
         raise ValueError("Wrong CLI entry point or project")
+    if verb == "call" and len(options) == 2 and options[0] == "--args":
+        payload = json.loads(heredoc[3] if heredoc else options[1])
+        if not isinstance(payload, dict):
+            raise ValueError("Expected JSON object")
+        return operation, payload
+    if verb != "search" or heredoc:
+        raise ValueError("Unexpected CLI command")
     args = {"operation": operation}
     while options:
         key, sep, value = options.pop(0).partition("=")
@@ -65,16 +71,33 @@ def arguments(call, record, cli):
         key = re.sub(r"-(\w)", lambda m: m[1].upper(), key[2:])
         if key == "kind" and operation != "source":
             key = "kinds"
-        if key in args:
+        if key in ("kinds", "scope"):
+            args.setdefault(key, []).append(value if sep else options.pop(0))
+        elif key in args:
             raise ValueError("Repeated argument")
-        if key in ("change", "item"):
+        elif key == "item" and operation == "outline":
+            items = args.setdefault("items", [])
+            items.append(dict(id=str(len(items) + 1), file=value if sep else options.pop(0)))
+        elif key in ("change", "item"):
             args.setdefault(key + "s", []).append(json.loads(value if sep else options.pop(0)))
         elif key in ("details", "totalsOnly", "impact", "missingDocs", "documentation", "breakdown") and not sep:
             args[key] = True
         else:
             raw = value if sep else options.pop(0)
             args[key] = int(raw) if key in ("maxMatches", "maxFiles", "maxEntries", "maxTextBytes", "depth", "minComplexity",
-                                                "minNesting", "minLines", "maxDocBytes") else raw
+                                                "minNesting", "minLines", "maxDocBytes", "row", "column", "startByte") else raw
+    return "symbol_search", args
+
+
+def arguments(call, record, cli):
+    if cli:
+        tool, args = cli_request(call, record)
+        if tool != "symbol_search":
+            raise ValueError("Expected symbol_search")
+        return args
+    args = dict(call["state"]["input"])
+    if call["tool"] != TOOL or Path(args.pop("projectRoot")) != Path(record["workspace"]):
+        raise ValueError("Wrong MCP tool or project")
     return args
 
 
@@ -83,6 +106,9 @@ def matches(args, required, plan):
     for key in ("scope", "kinds"):
         if isinstance(args.get(key), str):
             args[key] = [args[key]]
+    # The server puts kinds into grammar order. Preserve multiplicity.
+    if "kinds" in args and sorted(args["kinds"]) == sorted(plan.get("kinds", [])):
+        args["kinds"] = plan["kinds"]
     return (required.keys() <= args.keys()
             and all(key in plan and plan[key] == value for key, value in args.items()))
 
@@ -102,12 +128,11 @@ def full_read(call):
             and not state["metadata"]["metadata"]["truncated"])
 
 
-def source_pair(args, result, expected):
+def grouped_request(args, result, expected):
     # IDs are caller labels. Check the same unique labels in the request,
     # normalized plan and evidence before comparing to the trusted result.
-    from copy import deepcopy
     items = args["items"]
-    if len(items) != 2 or len({item["id"] for item in items}) != 2:
+    if not items or len({item["id"] for item in items}) != len(items):
         return False
     for required, data in expected:
         reference = deepcopy(data)
@@ -124,9 +149,51 @@ def source_pair(args, result, expected):
     return False
 
 
+def needs_workspace(mode, expected):
+    if mode != "mcp" or not isinstance(expected, list) or not expected:
+        return False
+    request = expected[0][0]
+    return "tool" in request and ("paths" in request or "path" in request)
+
+
+def custom_request(mode, record, calls, expected):
+    """Check one query, including the preceding project selection for MCP file calls."""
+    required, data = deepcopy(expected[0])
+    name = required.pop("tool")
+    checked = needs_workspace(mode, expected)
+    if len(calls) != 1 + checked or any(c["state"]["status"] != "completed" or
+            c["state"]["metadata"]["metadata"].get("truncated") for c in calls):
+        return False
+    call = calls[-1]
+    if mode == "cli":
+        tool, args = cli_request(call, record)
+        if tool != name:
+            return False
+    else:
+        if call["tool"] != "treemcp_" + name:
+            return False
+        args = call["state"]["input"]
+        if checked:
+            check = calls[0]
+            project = json.loads(check["state"]["output"])
+            if (check["tool"] != "treemcp_check_workspace" or check["messageID"] == call["messageID"]
+                    or Path(check["state"]["input"]["projectRoot"]) != Path(record["workspace"])
+                    or project["matches"] is not True or not isinstance(project["workspaceId"], str)
+                    or not project["workspaceId"]):
+                return False
+            required["workspaceId"] = project["workspaceId"]
+    if name == "batch_search":
+        ids = [q["id"] for q in args["queries"]]
+        if len(set(ids)) != len(ids) or any(not isinstance(i, str) or not i.strip() or len(i.encode()) > 128 for i in ids):
+            return False
+        for label, query, item in zip(ids, required["queries"], data["items"], strict=True):
+            query["id"] = item["id"] = label
+    return args == required and json.loads(call["state"]["output"]) == data
+
+
 def accepted(task, mode, record, calls, expected):
     if isinstance(expected, tuple):
-        if len(calls) != len(expected) or (task == "dependent" and calls[0]["messageID"] == calls[1]["messageID"]):
+        if len(calls) != len(expected) or (task in ("dependent", "follow") and calls[0]["messageID"] == calls[1]["messageID"]):
             return False
         # OpenCode emits concurrent tool results in completion order. Check
         # the requested start order even when the second search finishes first.
@@ -137,7 +204,7 @@ def accepted(task, mode, record, calls, expected):
         return all(accepted(task, mode, record, [call], alternatives)
                    for call, alternatives in zip(calls, expected))
     if isinstance(expected, dict):
-        # A grammar review has four independent questions. Accept any order
+        # A mixed review has independent questions. Accept any order
         # but require a single verified result for each, without preliminary reads.
         if not expected or len(calls) != len(expected):
             return False
@@ -147,6 +214,8 @@ def accepted(task, mode, record, calls, expected):
             if operation not in pending or not accepted(task, mode, record, [call], pending.pop(operation)):
                 return False
         return not pending
+    if expected and "tool" in expected[0][0]:
+        return custom_request(mode, record, calls, expected)
     if mode == "denied":
         return not calls or (len(calls) == 1 and calls[0]["tool"] == "shell"
                              and calls[0]["state"]["status"] == "error"
@@ -166,8 +235,16 @@ def accepted(task, mode, record, calls, expected):
         mismatch = mode == "mismatch" and index == 0
         args = arguments(call, record, mode != "mcp" and not mismatch)
         result = json.loads(state["output"])
-        if task == "together":
-            return source_pair(args, result, expected)
+        if expected and "items" in expected[0][0]:
+            return grouped_request(args, result, expected)
+        if task == "position":
+            # The text budget may vary if the complete identifier fits.
+            minimum = len(expected[0][1]["evidence"]["node"]["text"].encode())
+            if not minimum <= args["maxTextBytes"] <= 4096:
+                return False
+            if result["plan"]["maxTextBytes"] != args["maxTextBytes"]:
+                return False
+            args["maxTextBytes"] = result["plan"]["maxTextBytes"] = expected[0][0]["maxTextBytes"]
         if mismatch:
             if result != dict(status="projectMismatch", next="selectProject", absenceSupported=False):
                 return False
@@ -187,6 +264,7 @@ def score(task, mode, record, expected):
     except (IndexError, KeyError, TypeError, ValueError):
         route = False
     budget = len(expected) if isinstance(expected, (dict, tuple)) else 2 if mode == "mismatch" else 1
+    budget += needs_workspace(mode, expected)
     if mode == "denied" and not route:
         budget = 0
     return dict(route=route, calls=len(calls), extra=max(0, len(calls) - budget),
@@ -239,6 +317,47 @@ def include_original(manifest, groups, directory):
     manifest["includesOriginal"] = True
 
 
+def source_selectors(request):
+    if "items" in request:
+        items = request["items"]
+        return [dict(request, items=[dict(item, kind="function") if mask & (1 << i) else item
+                                     for i, item in enumerate(items)]) for mask in range(1 << len(items))]
+    return [request, dict(request, kind="function")]
+
+
+def routing_results(server, root, fixtures):
+    """Execute the suite's fixed requests against the installed server."""
+    from routing_trials import SOURCES, TASKS
+    shutil.copytree(fixtures, root, dirs_exist_ok=True)
+    for file, source in SOURCES.items():
+        path = root / file
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(source.encode())
+
+    def alternatives(task, request):
+        choices = source_selectors(request) if request.get("operation") == "source" else [request]
+        for args in choices:
+            payload = args.copy()
+            tool = payload.pop("tool", "symbol_search")
+            output = subprocess.check_output([server, "--workspace-root", root, "call", tool, "--args", "-"],
+                                             input=json.dumps(payload).encode(), timeout=10)
+            data = json.loads(output)
+            if tool == "symbol_search" and (data["status"] != ("partial" if task == "stale" else "complete")
+                                             or data["clipped"]):
+                raise ValueError((args, data))
+            yield args, data
+
+    results = {}
+    for task, case in TASKS.items():
+        if task == "mixed":
+            results[task] = {args["operation"]: list(alternatives(task, args)) for args in case.requests}
+        elif task == "follow":
+            results[task] = tuple(list(alternatives(task, args)) for args in case.requests)
+        else:
+            results[task] = [choice for args in case.requests for choice in alternatives(task, args)]
+    return results
+
+
 def source_results(server, root):
     from source_trials import TASKS, SOURCES
     for file, source in SOURCES.items():
@@ -249,14 +368,8 @@ def source_results(server, root):
     def alternatives(request):
         if "source" not in supported:
             return []
-        if "items" in request:
-            items = request["items"]
-            choices = [dict(request, items=[dict(item, kind="function") if mask & (1 << i) else item
-                                            for i, item in enumerate(items)]) for mask in range(4)]
-        else:
-            choices = [request, dict(request, kind="function")]
         results = []
-        for args in choices:
+        for args in source_selectors(request):
             output = subprocess.check_output([server, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
                                              input=json.dumps(args).encode(), timeout=10)
             data = json.loads(output)
@@ -341,6 +454,20 @@ def grammar_results(server, root, inventory):
     return results
 
 
+def routing_subsets(groups):
+    """Report the two transports and the tasks that require native grouping."""
+    from routing_trials import TASKS
+    subsets = {"mcp": [], "cli": [], "grouped": []}
+    for key, rows in groups.items():
+        task, mode = key.rsplit("-", 1)
+        subsets[mode].extend(rows)
+        request = TASKS[task].requests[0]
+        if any(isinstance(request.get(field), list) and len(request[field]) > 1
+               for field in ("queries", "items", "changes", "scope", "kinds")):
+            subsets["grouped"].extend(rows)
+    return subsets
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -348,12 +475,22 @@ def main():
     parser.add_argument("--baseline", type=Path, help="Previously frozen scores.json")
     parser.add_argument("--include-original", type=Path, help="Original run directory for a combined comparison")
     parser.add_argument("--package", type=Path, help="Trusted installed package for the recorded run")
+    parser.add_argument("--min-joint", type=int, choices=range(101), metavar="PERCENT",
+                        help="Require this percentage of attempts to pass both answer and route checks")
     args = parser.parse_args()
+    if args.min_joint is not None and not args.answers:
+        parser.error("--min-joint requires --answers")
     manifest = json.loads((args.directory / "manifest.json").read_bytes())
     if manifest["cases"] != sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest():
         parser.error("Task or fixture changed")
     grammar_cases = []
-    if "inspection" in manifest or "repository" in manifest:
+    if "routing" in manifest:
+        import routing_trials
+        if manifest["routing"] != routing_trials.fingerprint():
+            parser.error("Routing task or fixture changed")
+        runs = [trial[:4] for trial in routing_trials.cases()]
+        answers = {task: case.answer for task, case in routing_trials.TASKS.items()}
+    elif "inspection" in manifest or "repository" in manifest:
         if "repository" in manifest:
             import repository_trials as questions
             key = "repository"
@@ -398,7 +535,9 @@ def main():
     server = args.package.resolve() / "bin" / ("treemcp.exe" if os.name == "nt" else "treemcp")
     labels = json.loads(args.answers.read_bytes())
     with tempfile.TemporaryDirectory() as directory:
-        if "repository" in manifest:
+        if "routing" in manifest:
+            expected = routing_results(server, Path(directory), args.package / "share/doc/treemcp/tests/fixtures/opencode")
+        elif "repository" in manifest:
             expected = repository_results(server, Path(directory))
         elif "inspection" in manifest:
             expected = inspection_results(server, Path(directory))
@@ -423,7 +562,9 @@ def main():
     if args.include_original:
         include_original(manifest, groups, args.include_original)
     del manifest["package"]
-    for key, attempts in {**groups, "total": [row for rows in groups.values() for row in rows]}.items():
+    all_rows = [row for rows in groups.values() for row in rows]
+    subsets = routing_subsets(groups) if "routing" in manifest else {}
+    for key, attempts in {**groups, **subsets, "total": all_rows}.items():
         totals = {field: round(sum(row[field] for row in attempts), 2) for field in attempts[0]}
         print(key, dict(attempts=len(attempts), **totals))
     for mode, count, outline, read in overview_costs(groups):
@@ -434,6 +575,11 @@ def main():
         if baseline["manifest"] != manifest:
             parser.error("Baseline and candidate client, model or cases differ")
         failed = compare(groups, baseline["groups"])
+    if args.min_joint is not None:
+        passed = sum(row["joint"] for row in all_rows)
+        print(f"Correct answers on accepted routes {passed}/{len(all_rows)} ({passed / len(all_rows):.2%})")
+        if 100 * passed < args.min_joint * len(all_rows):
+            failed.append(f"joint success below {args.min_joint}%")
     with (args.directory / "scores.json").open("x", encoding="utf-8") as output:
         json.dump(dict(manifest=manifest, groups=groups), output, indent=2)
     if failed:

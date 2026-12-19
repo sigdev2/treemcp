@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from check_opencode import SKILL, prepare_project
+from check_opencode import SKILL, prepare_project, search_permissions
 from trial_cases import SOURCES, TASKS, trials
 
 
@@ -80,6 +80,10 @@ def session(args, directory, mode, variant, prompt, sources=None):
     servers = config["mcp"]["servers"]
     if mode == "cli":
         servers.clear()
+        if args.routing:
+            from routing_trials import CLI_TOOLS
+            config["permissions"] = [rule for rule in config["permissions"] if rule["action"] != "shell"]
+            config["permissions"].extend(search_permissions(server.as_posix(), workspace, tools=CLI_TOOLS))
     if mode == "mismatch":
         other = directory / "other"
         (other / "src").mkdir(parents=True)
@@ -110,7 +114,10 @@ def collect(args):
     args.output.mkdir(parents=True, exist_ok=False)
     manifest = dict(client=version, model=args.model, package=str(args.package.resolve()),
                     cases=sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest())
-    if args.repository:
+    if args.routing:
+        from routing_trials import cases, fingerprint
+        manifest["routing"] = fingerprint()
+    elif args.repository:
         manifest["repository"] = sha256(Path(__file__).with_name("repository_trials.py").read_bytes()).hexdigest()
     elif args.inspection:
         manifest["inspection"] = sha256(Path(__file__).with_name("inspection_trials.py").read_bytes()).hexdigest()
@@ -132,7 +139,7 @@ def collect(args):
     (args.output / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     if "inspection" in manifest or "repository" in manifest:
         runs = inspection_scenarios(manifest)
-    elif "impact" in manifest or "source" in manifest:
+    elif "impact" in manifest or "source" in manifest or "routing" in manifest:
         runs = cases()
     elif "grammars" in manifest:
         runs = grammar_scenarios(manifest, cases())
@@ -156,6 +163,7 @@ if __name__ == "__main__":
     parser.add_argument("--base-url", required=True, help="Local endpoint, optionally with a {variant} seed selector")
     parser.add_argument("--settings", type=Path, help="Private model and seed settings file to fingerprint")
     runs = parser.add_mutually_exclusive_group()
+    runs.add_argument("--routing", action="store_true", help="Run mixed tool selection and batching questions")
     runs.add_argument("--repository", action="store_true", help="Run stage 15 repository and module questions")
     runs.add_argument("--inspection", action="store_true", help="Run stage 14 declaration and analysis questions")
     runs.add_argument("--source", action="store_true", help="Run the stage 13 declaration and read questions")
@@ -164,6 +172,6 @@ if __name__ == "__main__":
     runs.add_argument("--grammars", action="store_true", help="Run stage 11 language tasks instead of shared controls")
     runs.add_argument("--swap-grammars", action="store_true", help="Use the other wording and directory for each transport")
     options = parser.parse_args()
-    if options.variants and (options.source or options.impact or options.grammars or options.swap_grammars):
+    if options.variants and (options.routing or options.source or options.impact or options.grammars or options.swap_grammars):
         parser.error("--variants supports shared, inspection and repository tasks only")
     collect(options)

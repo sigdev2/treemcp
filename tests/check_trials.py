@@ -7,10 +7,11 @@ import shlex
 import sys
 import tempfile
 
-from check_workspace import wire_session
+from check_workspace import checked_project, wire_session
 from paired_trials import grammar_scenarios, inspection_scenarios, scenarios
 from score_trials import (accepted, compare, expected_results, grammar_results, impact_results, include_original, inspection_results,
-                          overview_costs, repository_results, score, source_results)
+                          overview_costs, repository_results, routing_results, routing_subsets, score, source_results)
+from routing_trials import cases as routing_cases
 from trial_cases import SOURCES, TASKS, trials
 from grammar_trials import LANGUAGES, cases
 
@@ -232,6 +233,124 @@ def check(binary, root):
     assert control["reads"] == 0 and not control["route"]
 
 
+def check_routing(binary, root):
+    inventory = list(routing_cases())
+    expected = routing_results(binary, root, Path(__file__).parent / "fixtures/opencode")
+    assert len(inventory) == 2 * len(expected) == 40
+    assert {(task, mode) for task, mode, *_ in inventory} == {
+        (task, mode) for task in expected for mode in ("cli", "mcp")}
+    subsets = routing_subsets({f"{task}-{mode}": [task] for task, mode, *_ in inventory})
+    assert subsets["mcp"] == subsets["cli"] == list(expected)
+    assert subsets["grouped"] == [task for task in list(expected)[:8] for _ in range(2)]
+    assert expected["totals"][0][1]["evidence"]["totals"]["codeLines"] == 5
+    assert expected["position"][0][1]["evidence"]["node"]["text"] == "scale"
+    assert [item["status"] for item in expected["stale"][0][1]["evidence"]["results"]] == ["complete", "stale"]
+    graph = expected["changes"][0][1]["evidence"]
+    assert [(graph["nodes"][item["node"]]["qualifiedName"], item["hops"]) for item in graph["impact"]] == [
+        ("charge", 0), ("ship", 0), ("submit", 1), ("test_cash", 1), ("test_cart", 2)]
+    assert [(graph["nodes"][edge["caller"]]["qualifiedName"], edge["spelling"],
+             graph["nodes"][edge["callee"]]["qualifiedName"]) for edge in graph["edges"]] == [
+        ("submit", "pay", "charge"), ("test_cash", "charge", "charge"), ("test_cart", "submit", "submit")]
+    assert expected["patterns"][0][1]["stats"]["treeBuilds"] == 2
+    valid, failed = expected["broken"][0][1]["items"]
+    assert [match["captures"][0]["text"] for match in valid["matches"]] == ["2", "5"]
+    assert failed["incomplete"] and failed["error"]["byteOffset"] == 1
+    assert expected["validation"][0][1]["diagnostic"] == failed["error"]
+    assert [n["type"] for n in expected["tree"][0][1]["nodes"] if n["named"]] == [
+        "module", "expression_statement", "assignment"]
+
+    record = dict(workspace=str(root), server=str(binary))
+
+    def event(tool, args, result, turn=1):
+        return dict(tool=tool, messageID=turn, state=dict(status="completed", input=args, output=json.dumps(result),
+                    metadata={"metadata": {"exit": 0, "truncated": False}}))
+
+    with wire_session(binary, root) as (_, _, request):
+        workspace = checked_project(request, root)
+        check = event("treemcp_check_workspace", dict(projectRoot=str(root)), dict(matches=True, workspaceId=workspace), 0)
+
+        def replay(options, turn=1):
+            args, result = options[0]
+            payload = args.copy()
+            name = payload.pop("tool", "symbol_search")
+            calls = []
+            if name == "symbol_search":
+                payload["projectRoot"] = str(root)
+            elif "paths" in payload:
+                payload["workspaceId"] = workspace
+                calls.append(check)
+            reply = request("tools/call", dict(name=name, arguments=payload))
+            assert reply["structuredContent"] == result, (payload, reply)
+            return calls + [event("treemcp_" + name, payload, result, turn)]
+
+        for task, options in expected.items():
+            if task == "follow":
+                calls = replay(options[0]) + replay(options[1], 2)
+                assert not accepted(task, "mcp", record, replay(options[0]) + replay(options[1]), options)
+            elif task == "mixed":
+                calls = replay(options["callers"]) + replay(options["references"])
+                assert not accepted(task, "mcp", record, calls[:1], options)
+            else:
+                calls = replay(options)
+            assert accepted(task, "mcp", record, calls, options), task
+            assert not accepted(task, "mcp", record, calls + calls, options)
+
+        options = expected["broken"]
+        calls = replay(options)
+        assert not accepted("broken", "mcp", record, calls[1:], options)
+        wrong = deepcopy(calls)
+        wrong[1]["state"]["input"]["workspaceId"] = "stale"
+        assert not accepted("broken", "mcp", record, wrong, options)
+        wrong = deepcopy(calls)
+        wrong[1]["messageID"] = check["messageID"]
+        assert not accepted("broken", "mcp", record, wrong, options)
+        wrong = deepcopy(calls)
+        wrong[1]["state"]["input"]["queries"][1]["id"] = "numbers"
+        assert not accepted("broken", "mcp", record, wrong, options)
+        wrong = deepcopy(calls)
+        wrong[1]["state"]["output"] = json.dumps(expected["patterns"][0][1])
+        assert not accepted("broken", "mcp", record, wrong, options)
+
+        totals = replay(expected["totals"])
+        del totals[0]["state"]["input"]["language"]
+        assert not accepted("totals", "mcp", record, totals, expected["totals"])
+
+    prefix = shlex.join([binary.as_posix(), "--workspace-root", root.as_posix()])
+    for task, command in {
+        "apis": "search outline --item units/beta.py --item kit/core.ts",
+        "kinds": "search definitions --file units/alpha.py --kind import --kind function",
+        "totals": "search metrics --language python --scope units/alpha.py --scope units/beta.py --totals-only",
+        "changes": "search callers --impact --scope billing --depth 2 " + " ".join(
+            "--change " + shlex.quote(json.dumps(c)) for c in expected["changes"][0][0]["changes"]),
+    }.items():
+        options = expected[task]
+        call = event("shell", dict(command=prefix + " " + command), options[0][1])
+        assert accepted(task, "cli", record, [call], options), task
+        assert not accepted(task, "cli", record, [call, call], options)
+
+    args, data = expected["patterns"][0]
+    payload = json.dumps({k: v for k, v in args.items() if k != "tool"})
+    for value in (shlex.quote(payload), "- <<'JSON'\n" + payload + "\nJSON"):
+        command = prefix + " call batch_search --args " + value
+        call = event("shell", dict(command=command), data)
+        assert accepted("patterns", "cli", record, [call], expected["patterns"])
+        call["state"]["input"]["command"] = command.replace("units/beta.py", "units/skip.py")
+        assert not accepted("patterns", "cli", record, [call], expected["patterns"])
+
+    args, data = expected["validation"][0]
+    payload = json.dumps({k: v for k, v in args.items() if k != "tool"})
+    suffix = " call query_validate --args " + shlex.quote(payload)
+    call = event("shell", dict(command=prefix + suffix), data)
+    assert accepted("validation", "cli", record, [call], expected["validation"])
+    call["state"]["input"]["command"] = shlex.quote(binary.as_posix()) + suffix
+    try:
+        accepted("validation", "cli", record, [call], expected["validation"])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Expected rejection of a command without --workspace-root")
+
+
 def check_comparison():
     variants = json.loads(Path(__file__).with_name("fixtures").joinpath("inspection-variants.json").read_bytes())
     fresh = list(inspection_scenarios(dict(variants=variants)))
@@ -286,4 +405,6 @@ def check_comparison():
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         check(Path(sys.argv[1]).resolve(), Path(temp))
+    with tempfile.TemporaryDirectory() as temp:
+        check_routing(Path(sys.argv[1]).resolve(), Path(temp))
     check_comparison()

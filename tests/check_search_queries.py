@@ -432,18 +432,52 @@ def check_skill_examples(executable):
         # Every inline MCP search must work as written after expanding placeholders.
         skill = (guides.parent / "SKILL.md").read_text(encoding="utf-8")
         operations = set()
-        for payload in re.findall(r"`(\{.*?\})`", skill):
-            args = json.loads(payload)
+        cli_operations = set()
+        payloads = []
+        for match in re.finditer(r"`(\{.*?\})`", skill):
+            args = json.loads(match[1])
             if "operation" not in args:
+                payloads.append(args)
                 continue
             assert args["projectRoot"] == "<root>", args
-            if args.get("scope") == "<scope>":
-                args["scope"] = "src"
             preview = dict(args, projectRoot=str(root), dryRun=True)
             result = request("tools/call", dict(name="symbol_search", arguments=preview))["structuredContent"]
             assert result["status"] == "planned" and result["plan"]["operation"] == args["operation"], result
             operations.add(args["operation"])
+            # Inline pairs use synthetic file names. Compare the two normalized
+            # plans without opening files. The single-kind examples run below.
+            command = re.match(r'\n`("<exe>" .+?)`', skill[match.end():])
+            if command:
+                words = shlex.split(command[1])
+                assert words[:4] == ["<exe>", "--workspace-root", "<root>", "search"]
+                output = subprocess.check_output([executable, "--workspace-root", root, *words[3:], "--dry-run"],
+                                                 timeout=10)
+                assert json.loads(output) == result, (args, words)
+                cli_operations.add(words[4])
         assert operations == {"definitions", "references", "node_at", "outline", "source", "metrics", "callers", "callees", "tests", "dependencies", "repository_map"}
+        assert cli_operations == operations
+
+        custom = {}
+        for command in re.findall(r'`("<exe>" --workspace-root "<root>" call .+?)`', skill):
+            words = shlex.split(command)
+            tool, flag, payload = words[4:]
+            assert flag == "--args"
+            args = json.loads(payload)
+            if "paths" in args:
+                args["workspaceId"] = workspace_id
+            if tool == "query_validate":
+                assert args in payloads
+            if tool == "batch_search":
+                assert dict(args, workspaceId="<id>") in payloads
+            data = request("tools/call", dict(name=tool, arguments=args))["structuredContent"]
+            output = subprocess.check_output([executable, "--workspace-root", root, *words[3:]], timeout=10)
+            assert json.loads(output) == data, words
+            custom[tool] = data
+        assert custom["query_validate"]["valid"] and custom["syntax_tree"]["nodes"][0]["type"] == "module"
+        params, statements = custom["batch_search"]["items"]
+        assert params["matches"] == custom["structural_search"]["matches"]
+        assert [[hit["captures"][0]["text"] for hit in row["matches"]] for row in (params, statements)] == [
+            ["()", "(self)"], ["pass", "pass"]]
 
         # Check the combined inventory and the two explicit single-kind examples.
         section = skill.split("### Python classes and functions together\n", 1)[1].split("\n## ", 1)[0]

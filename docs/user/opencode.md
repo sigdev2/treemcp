@@ -39,6 +39,26 @@ request `class` and `function` separately with the same scope and filters.
 
 [Worked examples](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
 
+## Group related requests
+
+Ask for the evidence you need and name the files or directories to include.
+The skill groups compatible lookups before calling TreeMCP.
+
+| Request | Expected search |
+| --- | --- |
+| Compare the APIs of two files | One `outline` with two items |
+| Quote two known implementations | One `source` with two selectors, even in one file |
+| Quote a function and the helper identified by its body | Two successive `source` calls |
+| Count lines across a specific list of files in one language | One `metrics` with a scope list and `totalsOnly` |
+| Review the combined impact of several edits in one language | One `callers` with `impact` and `changes` |
+| Give all syntax roles and the confirmed callers of a name | One `references` and one `callers` |
+| Apply a Tree-sitter pattern to several files | One `structural_search` with `paths` |
+| Apply several supplied patterns to the same files | One `batch_search` with shared `paths` and separate `queries` |
+
+For the custom file searches, MCP first needs a [workspace ID](tools.md#search-a-project).
+CLI clients need permission for `call` as well as `search` to use custom tools.
+Keep the successful entries if one item fails and report which result is missing.
+
 ## Select a project
 
 Use the root of the editor project that owns the task, even when the

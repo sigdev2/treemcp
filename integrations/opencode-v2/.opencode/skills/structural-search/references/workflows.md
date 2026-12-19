@@ -79,14 +79,20 @@ For a qualified C++ call, filter both identifiers to exclude
 }
 ```
 
-## Which functions and classes occur under src?
+## Run two supplied Tree-sitter patterns over the same files
 
-Share the scope for independent queries. Group the results by ID.
+For a Python class and function inventory use a single `symbol_search`
+with operation `definitions`, language `python` and scope `src` at default limits.
+Use the batch below when the user supplied these specific query patterns.
+Share the paths and give each pattern a unique ID and its own grammar.
 Here `functions` finds `dispatch` at `src/task.py:0` and `refresh` at
 `src/worker.py:1`. The `classes` group contains `Worker` at `src/worker.py:0`.
 These are name captures. Two names in the same file do not establish
 that one encloses the other. For an inventory, report these groups and stop.
 If one item fails, keep the other item's evidence and check its flags.
+An invalid query reports its own error and byte offset. Distinguish this
+from a valid pattern with zero matches. Earlier items have priority under
+the shared match budget.
 
 ```json
 {
@@ -215,6 +221,10 @@ Use the import kind for an inventory. Here the match is `"cache.h"` at
 row 0, including the quotes. An import inventory alone cannot establish
 who calls a function. Use `callers` or `callees` for that question.
 
+Python returns the local name. For example, `from pathlib import Path as Target`
+gives `Target`. A name and row alone cannot tell you whether the source
+used an alias. Report the captured name without guessing.
+
 ```json
 {"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"definitions","file":"navigation/jobs.cpp","kinds":"import"}}
 ```
@@ -279,6 +289,17 @@ subdirectory, `src/task.py` stays `src/task.py` in its item.
 Check each ID and status in `evidence.results`. A shortened prefix has
 `textTruncated: true` and its own `textRange`. For overloads select a
 candidate by signature or declaration start only after resolving ambiguity.
+
+### Combine signatures and implementations
+
+Suppose the user wants the complete API of two files and the code of
+two known methods or functions. With MCP connected, make both calls
+through `symbol_search` even if the client also lists a CLI executable.
+Use the [grouped outline](#what-functions-does-one-module-declare) for
+all declarations and the grouped source request above for the two
+bodies. Keep the requested order in each array. The requests can run
+together when both targets are known. If the user asks for the body of
+the first method in the outline, wait for that result before selecting it.
 
 ### Find methods without documentation
 
@@ -358,7 +379,7 @@ JSON
 JSON
 ```
 
-### Search for Python functions and classes together
+### Run both supplied Python queries
 
 ```sh
 "${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call batch_search --args - <<'JSON'

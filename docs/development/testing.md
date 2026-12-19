@@ -162,6 +162,10 @@ directly calling a Python function through ordinary and aliased imports.
 Run each task through MCP and explicit CLI with MCP connected. Check the
 reported rows, exclude unrelated tests and distinguish resolved and
 unresolved calls.
+Two more sessions start in a subdirectory and request both signatures
+and selected bodies for two files. Each session must load the installed
+skill, then issue one grouped outline and one grouped source request.
+One uses MCP and one explicitly requires CLI with MCP connected.
 For a checkout omit `--package-root`. On Windows use the installed binary
 with its runtime DLLs so the client's Bash process can start it.
 
@@ -212,6 +216,47 @@ routes with matching seeds per transport and lower median input for the
 outline. Sum input across all turns, including cached prefixes, schemas,
 skill text and results. Include reasoning in output counts.
 [Stage 8.4 results](opencode-trials.md) and [direct MCP and CLI results](planned-trials.md)
+
+### Mixed requests and batches
+
+See the [recorded comparison](routing-trials.md) for the baseline,
+skill revisions and missed cases.
+
+Add `--routing` to each [paired collection](#shared-checks-for-stages-1115)
+for the [bilingual suite](../../tests/routing_trials.py). Its 20 questions
+each run twice. The English prompt starts at the editor root and the
+Russian prompt starts in a subdirectory. The transports alternate between
+tasks, giving ten sessions per language on each transport. The two
+wordings share an answer key. This design tests both languages but cannot
+separate wording effects from working directory effects.
+
+The suite covers all eleven built-in operations. The first eight questions
+require grouping with shared paths and queries, multiple change roots,
+outline or source items, several definition kinds or a list of scopes.
+Controls distinguish one pattern over multiple files, an inline syntax tree,
+validation without execution, a dependent helper lookup and a mixed
+reference and caller question. The CLI fixture permits the configured
+executable and root with `search` and the five relevant `call` commands.
+
+Check the final claims against the printed answer keys. Preserve the
+successful part of an incomplete batch. For example, a missing declaration
+does not invalidate a returned body. An unknown node type prevents that
+pattern from compiling. Count claims that it executed as errors.
+Apply the [same review procedure](#shared-checks-for-stages-1115) to every
+attempt. For a 95% target run the scorer with the reviewed labels.
+
+```sh
+python -B tests/score_trials.py "$candidate_run" --package "$candidate_package" --answers "$candidate_labels" --min-joint 95
+```
+
+This requires at least 38 of 40 sessions to have both a correct answer
+and an accepted route. The scorer also prints separate totals for MCP,
+CLI and the 16 grouped requests. It checks project selection, exact
+queries, unique IDs, ordered results and the CLI exit status. It permits
+independent operations in either order. The helper lookup and the use
+of a workspace ID must wait for the earlier result. The optional
+`--baseline` comparison additionally checks each task and transport
+for regressions and requires a joint success in every group.
 
 ### Grammar qualification
 

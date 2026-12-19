@@ -120,6 +120,7 @@ install(DIRECTORY docs/user docs/development DESTINATION "${CMAKE_INSTALL_DOCDIR
 install(DIRECTORY tests/fixtures/opencode DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")
 install(FILES tests/check_opencode.py tests/paired_trials.py tests/score_trials.py tests/trial_cases.py
               tests/grammar_trials.py tests/impact_trials.py tests/source_trials.py tests/inspection_trials.py tests/repository_trials.py
+              tests/routing_trials.py
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests")
 install(FILES tests/fixtures/workspace-ignore.json tests/fixtures/trial-variants.json tests/fixtures/inspection-variants.json
               tests/fixtures/repository-variants.json tests/fixtures/repository-evidence.json

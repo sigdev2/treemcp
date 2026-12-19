@@ -63,7 +63,7 @@ def search_result(step, workspace, executable=None, *, limited=False, operation=
     return result
 
 
-def search_permissions(executable, workspace, *, limited=False):
+def search_permissions(executable, workspace, *, limited=False, tools=()):
     def spellings(path):
         # shlex.quote leaves simple paths bare. The model may quote those paths too.
         return {shlex.quote(path), json.dumps(path, ensure_ascii=False), "'" + path.replace("'", "'\"'\"'") + "'"}
@@ -75,6 +75,8 @@ def search_permissions(executable, workspace, *, limited=False):
             options = [f"{option} --max-batch-queries 1", f"--max-batch-queries 1 {option}"] if limited else [option]
             for flags in options:
                 rules.append({"action": "shell", "resource": f"{path} {flags} search *", "effect": "allow"})
+                for tool in tools:
+                    rules.append({"action": "shell", "resource": f"{path} {flags} call {tool} --args *", "effect": "allow"})
     return rules
 
 
@@ -166,6 +168,36 @@ def exercise(cli, workspace, env, config):
             print(f"Failed {label} ({type(error).__name__}) {error}", file=sys.stderr, flush=True)
 
     import_scenarios(cli, workspace, env, config, check_case)
+
+    for mode in ("MCP", "CLI"):
+        with check_case(f"grouped APIs and implementations via {mode}"):
+            prompt = ("Give the signatures in src/task.py and src/worker.py, in that order. "
+                      "Also quote the exact implementations of dispatch in src/task.py and Worker.refresh "
+                      "in src/worker.py, in that order. Cite zero-based rows.")
+            if mode == "CLI":
+                prompt = "Use only the CLI. " + prompt
+            steps, answer = scenario(cli, workspace, env, config, prompt, nested=True)
+            assert len(steps) == 2, steps
+            operations = set()
+            for step in steps:
+                operation = json.loads(step["state"]["output"])["plan"]["operation"]
+                assert operation in ("outline", "source"), operation
+                operations.add(operation)
+                executable = env["TREEMCP_EXECUTABLE"] if mode == "CLI" else None
+                data = search_result(step, workspace, executable, operation=operation)
+                assert data["status"] == "complete" and not data["clipped"]
+                items = data["plan"]["items"]
+                assert [item["file"] for item in items] == ["src/task.py", "src/worker.py"]
+                rows = data["evidence"]["results"]
+                assert [item["id"] for item in items] == [row["id"] for row in rows]
+                assert all(row["status"] == "complete" for row in rows)
+                if operation == "source":
+                    assert [row["source"]["qualifiedName"] for row in rows] == ["dispatch", "Worker.refresh"]
+                    assert all(row["source"]["text"].replace("\r\n", "\n") in answer for row in rows)
+                else:
+                    assert all(entry["signature"] in answer for row in rows for entry in row["entries"])
+            assert operations == {"outline", "source"}
+            locations(answer)
 
     with check_case("CLI denied"):
         denied = deepcopy(config)

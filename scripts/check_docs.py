@@ -118,6 +118,8 @@ def check_examples(root, binary, project):
             if data["plan"].get("breakdown") and evidence["functions"][0]["breakdown"] != {"base": 1, "decisions": {}}:
                 raise ValueError(data)
             expected = {path for path, _ in functions} if "scope" in data["plan"] else {"src/worker.py"}
+            if args.count("--scope") == 2:
+                expected = {"src/worker.py", "src/task.py"}
             if set(data["scanned"]["files"]) != expected or evidence["totals"]["functions"] != len(expected):
                 raise ValueError(data)
             if data["plan"].get("details") and "Worker.refresh" not in {f["qualifiedName"] for f in evidence["functions"]}:
@@ -158,6 +160,8 @@ def check_examples(root, binary, project):
                 expected = {"method": {("lib/cache.h", "clear")} if "clear" in args else {("src/worker.py", "refresh")}}
             elif "variable" in args:
                 expected = {"variable": {("src/worker.py", "platform")}, "import": {("src/worker.py", "sys")}}
+            elif "import" in args:
+                expected = {"class": classes, "import": {("src/api.py", "Worker"), ("src/worker.py", "sys")}}
             elif "function" in args:
                 expected = {"function": functions}
             if {item["kind"]: {(m["path"], m["name"]) for m in item["matches"]}
@@ -191,7 +195,7 @@ def check_examples(root, binary, project):
 
     user = root / "docs/user"
     cli = root / "integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md"
-    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (33, 12)), (cli, (16, 0))]:
+    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (33, 12)), (cli, (18, 0))]:
         text = page.read_text(encoding="utf-8")
         commands = [line for block in re.findall(r"^```sh\n(.*?)^```$", text, re.M | re.S)
                     for line in block.splitlines() if line.startswith(("treemcp ", "echo "))]
