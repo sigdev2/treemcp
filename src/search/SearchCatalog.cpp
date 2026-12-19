@@ -1,0 +1,209 @@
+#include "SearchCatalog.hpp"
+
+#include <QJsonArray>
+#include <QJsonObject>
+
+#include <iterator>
+
+namespace treemcp::SearchCatalog {
+namespace {
+using Op = Operation;
+constexpr Operations GRAPH { Op::Callers, Op::Callees };
+constexpr auto SCOPED = GRAPH | Op::Definitions | Op::Metrics;
+constexpr auto ALL = SCOPED | Op::Outline | Op::NodeAt;
+constexpr Spec SPECS[] = { { Op::Outline, "outline", Input::FileOrItems, "file_skeleton", "signatures" },
+                           { Op::Callers, "callers", Input::CallRoot, "call_graph", "calls" },
+                           { Op::Callees, "callees", Input::CallRoot, "call_graph", "calls" },
+                           { Op::Definitions, "definitions", Input::FileOrScope, "structural_search", "names" },
+                           { Op::NodeAt, "node_at", Input::File, "node_at", "syntax" },
+                           { Op::Metrics, "metrics", Input::FileOrScope, "file_metrics", "summary" } };
+} // namespace
+
+const Spec* find(const QString& name)
+{
+    for (const auto& spec : SPECS) {
+        if (name == spec.name) {
+            return &spec;
+        }
+    }
+    return nullptr;
+}
+
+QStringList names(Operations supported)
+{
+    QStringList result;
+    for (const auto& spec : SPECS) {
+        if (supported.testFlag(spec.operation)) {
+            result.append(QString::fromLatin1(spec.name));
+        }
+    }
+    return result;
+}
+
+QStringList names()
+{
+    return names(ALL);
+}
+
+const QList<SearchOption>& options()
+{
+    static const QList<SearchOption> fields {
+        { "file", "file", "One project-relative file. For calls, the definition file.", ALL },
+        { "item",
+          "items",
+          "Outline each file in order. Repeat for more files. IDs start at 1.",
+          Op::Outline,
+          Value::Item },
+        { "scope", "scope", "File or directory to search. Repeat to combine scopes.", SCOPED, Value::List },
+        { "language",
+          "language",
+          "Grammar ID. Required for scopes without --file and unknown or ambiguous extensions.",
+          ALL },
+        { "kind",
+          "kinds",
+          "Definition kind. Repeat to combine. Functions include methods.",
+          Op::Definitions,
+          Value::List },
+        { "name", "name", "Exact local definition name.", Op::Definitions },
+        { "details",
+          "details",
+          "Include definition signatures or per-function metrics.",
+          { Op::Definitions, Op::Metrics },
+          Value::Flag },
+        { "totals-only",
+          "totalsOnly",
+          "Scoped metrics without individual file or function counts.",
+          Op::Metrics,
+          Value::Flag,
+          -1,
+          Requirement::Scope },
+        { "explicit-ranges",
+          "explicitRanges",
+          "Use nameRange and declarationRange in definitions or outlines.",
+          { Op::Definitions, Op::Outline },
+          Value::Flag },
+        { "row", "row", "Zero-based source row for node_at.", Op::NodeAt, Value::Number },
+        { "column", "column", "Zero-based UTF-8 byte column for node_at.", Op::NodeAt, Value::Number },
+        { "max-ancestors", "maxAncestors", "Named parents for node_at.", Op::NodeAt, Value::Number, 8 },
+        { "max-children", "maxChildren", "Named children for node_at.", Op::NodeAt, Value::Number, 0 },
+        { "max-text-bytes",
+          "maxTextBytes",
+          "Include up to this many bytes of node text.",
+          Op::NodeAt,
+          Value::Number,
+          0 },
+        { "target", "target", "Name of the caller or callee to start from.", GRAPH },
+        { "signature", "signature", "Select an overload by signature.", GRAPH },
+        { "start-byte",
+          "startByte",
+          "UTF-8 byte offset for node_at or declaration start for calls.",
+          GRAPH | Op::NodeAt,
+          Value::Number },
+        { "depth", "depth", "Call depth (default: 1).", GRAPH, Value::Number, 1 },
+        { "include",
+          "include",
+          "Include matching files. Repeat for more patterns.",
+          SCOPED,
+          Value::List,
+          -1,
+          Requirement::Scope },
+        { "exclude",
+          "exclude",
+          "Exclude matching paths. Repeat for more patterns.",
+          SCOPED,
+          Value::List,
+          -1,
+          Requirement::Scope },
+        { "max-files",
+          "maxFiles",
+          "File budget including the definition file.",
+          SCOPED,
+          Value::Number,
+          256,
+          Requirement::Scope },
+        { "max-matches", "maxMatches", "Match limit per definition kind.", Op::Definitions, Value::Number, 100 },
+        { "max-entries",
+          "maxEntries",
+          "Maximum outline entries or detailed functions.",
+          { Op::Outline, Op::Metrics },
+          Value::Number,
+          256,
+          Requirement::DetailOrOutline },
+        { "max-signature-bytes",
+          "maxSignatureBytes",
+          "UTF-8 byte limit per signature.",
+          { Op::Outline, Op::Definitions },
+          Value::Number,
+          512,
+          Requirement::DetailOrOutline },
+        { "max-nodes", "maxNodes", "Maximum graph nodes.", GRAPH, Value::Number, 128 },
+        { "max-edges", "maxEdges", "Maximum graph edges and unresolved sites.", GRAPH, Value::Number, 256 },
+        { "deadline-ms", "deadlineMs", "Search deadline in milliseconds.", ALL, Value::Number },
+        { "dry-run", "dryRun", "Show the normalized plan without reading source files.", ALL, Value::Flag }
+    };
+    return fields;
+}
+
+bool matchesSchema(const QJsonObject& properties)
+{
+    const auto choices = properties.value("operation").toObject().value("enum").toArray();
+    if (choices.size() != std::ssize(SPECS) || !properties.contains("projectRoot") ||
+        properties.size() != options().size() + 2)
+    {
+        return false;
+    }
+    for (const auto& spec : SPECS) {
+        if (!choices.contains(QString::fromLatin1(spec.name))) {
+            return false;
+        }
+    }
+    for (const auto& option : options()) {
+        const auto field = properties.value(QString::fromLatin1(option.field)).toObject();
+        const auto type = field.value("type").toString();
+        switch (option.value) {
+        case Value::Text:
+            if (type != "string") {
+                return false;
+            }
+            break;
+        case Value::Number:
+            if (type != "integer" ||
+                (option.defaultValue >= 0 &&
+                 (option.defaultValue < field.value("minimum").toInt() ||
+                  option.defaultValue > field.value("maximum").toInt())))
+            {
+                return false;
+            }
+            break;
+        case Value::Flag:
+            if (type != "boolean") {
+                return false;
+            }
+            break;
+        case Value::List:
+            if (type != "array" && !field.contains("anyOf")) {
+                return false;
+            }
+            break;
+        case Value::Item:
+            if (type != "array" || field.value("items").toObject().value("type") != "object") {
+                return false;
+            }
+            break;
+        }
+    }
+    return true;
+}
+
+Work work(const QJsonObject& plan)
+{
+    const auto* spec = find(plan.value("operation").toString());
+    const bool preview = plan.value("dryRun").toBool();
+    const bool graph = !preview && spec && spec->input == Input::CallRoot;
+    const auto items = plan.value("items").toArray().size();
+    const auto kinds = plan.value("kinds").toArray().size();
+    const int weight = preview ? 1 : graph ? 12 : (items || plan.contains("scope")) ? 4 : 2;
+    return { graph, !preview, weight + static_cast<int>(items + kinds) };
+}
+
+} // namespace treemcp::SearchCatalog

@@ -55,6 +55,18 @@ def check(binary, root):
     assert evaluate("explicit", shell)["route"] and not evaluate("explicit", mcp)["route"]
     assert evaluate("denied")["route"] and not evaluate("denied", mcp)["route"]
     assert not evaluate("mcp", mcp, mcp)["route"] and evaluate("mcp", mcp, mcp)["extra"] == 1
+    compact_args, compact = expected["partial"][1]
+    assert compact["evidence"] == {"totals": partial["evidence"]["totals"]}
+    for mode, step in (("mcp", mcp), ("cli", shell)):
+        compact_call = deepcopy(step)
+        compact_call["state"]["output"] = json.dumps(compact)
+        if mode == "cli":
+            compact_call["state"]["input"]["command"] += " --totals-only"
+        else:
+            compact_call["state"]["input"] = dict(compact_args, projectRoot=str(root))
+        assert evaluate(mode, compact_call)["route"]
+        compact_call["state"]["output"] = json.dumps(partial)
+        assert not evaluate(mode, compact_call)["route"]
     bad = deepcopy(shell)
     bad["state"]["metadata"]["metadata"]["exit"] = 1
     assert not evaluate("cli", bad)["route"]

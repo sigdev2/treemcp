@@ -102,6 +102,17 @@ def check_examples(root, binary, project):
                 raise ValueError(data)
             if data["plan"].get("details") and "Worker.refresh" not in {f["qualifiedName"] for f in evidence["functions"]}:
                 raise ValueError(data)
+            if data["plan"].get("totalsOnly") and set(evidence) != {"totals"}:
+                raise ValueError(data)
+        elif operation == "outline" and "items" in data["plan"]:
+            rows = evidence["results"]
+            if ([row["id"] for row in rows] != [item["id"] for item in data["plan"]["items"]]
+                    or [[e["qualifiedName"] for e in row["entries"]] for row in rows]
+                    != [["Worker", "Worker.refresh"], ["dispatch"]]):
+                raise ValueError(data)
+            if data["plan"].get("explicitRanges") and not all(
+                    "declarationRange" in e and "nameRange" in e for row in rows for e in row["entries"]):
+                raise ValueError(data)
         elif operation == "outline":
             expected = ["answer"] if "src/api.py" in args else ["Worker", "Worker.refresh"]
             if [e["qualifiedName"] for e in evidence["entries"]] != expected:
@@ -137,7 +148,7 @@ def check_examples(root, binary, project):
 
     user = root / "docs/user"
     cli = root / "integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md"
-    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (16, 6)), (cli, (9, 0))]:
+    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (18, 7)), (cli, (10, 0))]:
         text = page.read_text(encoding="utf-8")
         commands = [line for block in re.findall(r"^```sh\n(.*?)^```$", text, re.M | re.S)
                     for line in block.splitlines() if line.startswith(("treemcp ", "echo "))]

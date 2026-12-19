@@ -113,6 +113,13 @@ The complete result contains one top-level function. Answer
 class declarations when present. An explicit export list or a re-export
 would require separate evidence if the user asks about runtime visibility.
 
+For several independent overviews send one `symbol_search` with
+`{"projectRoot":"<root>","operation":"outline","items":[{"id":"a","file":"src/task.py"},{"id":"b","file":"src/worker.py"}]}`.
+Read `evidence.results` in order and check each status. Set `language` on
+an item when its extension is ambiguous. To locate names and declarations
+in the same result use `explicitRanges: true`. For combined line counts
+across files use `metrics` with `scope`, `language` and `totalsOnly: true`.
+
 ## Which method on this unfamiliar class exposes a clear operation, and who calls it?
 
 The header belongs to a C++ project. Start with its outline.

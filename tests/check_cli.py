@@ -206,7 +206,7 @@ def check(executable, root, workers):
     assert rejected.returncode == 2 and b"Use --workspace-root for search." in rejected.stderr, rejected
     help_text = subprocess.run([executable, "--help"], capture_output=True, timeout=5, check=True).stderr
     assert b"--workspace-mode" in help_text and b"multi-project" in help_text, help_text
-    assert b"Required for node_at, scopes without --file" in b" ".join(help_text.split()), help_text
+    assert b"Required for scopes without --file" in b" ".join(help_text.split()), help_text
     invoke("syntax_tree", "--args", json.dumps({**language, "path": "../outside.py"}),
            exit_code=1, message=b"Expected a relative workspace path")
     invoke("structural_search", "--args", json.dumps({**single, "query": "(missing_node)"}),

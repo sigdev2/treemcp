@@ -18,6 +18,12 @@ namespace treemcp::LanguageRegistry {
 
 const QList<LanguageDefinition>& getLanguages()
 {
+    using Op = SearchCatalog::Operation;
+    // Capabilities are opt-in. Adding a grammar or operation cannot enable an untested pair.
+    constexpr SearchCatalog::Operations navigation { Op::Outline,     Op::Callers, Op::Callees,
+                                                     Op::Definitions, Op::NodeAt,  Op::Metrics };
+    static const QStringList classes { "class", "function", "method", "type", "variable", "import" };
+    static const QStringList functions { "function", "method", "type", "variable", "import" };
     static const QList<LanguageDefinition> LANGUAGES {
         { QStringLiteral("cpp"),
           { QStringLiteral(".cpp"),
@@ -28,19 +34,33 @@ const QList<LanguageDefinition>& getLanguages()
             QStringLiteral(".hh"),
             QStringLiteral(".hxx"),
             QStringLiteral(".h") },
-          tree_sitter_cpp() },
-        { QStringLiteral("python"), { QStringLiteral(".py"), QStringLiteral(".pyi") }, tree_sitter_python() },
-        { QStringLiteral("c"), { QStringLiteral(".c"), QStringLiteral(".h") }, tree_sitter_c() },
-        { QStringLiteral("rust"), { QStringLiteral(".rs") }, tree_sitter_rust() },
+          tree_sitter_cpp(),
+          navigation,
+          classes },
+        { QStringLiteral("python"),
+          { QStringLiteral(".py"), QStringLiteral(".pyi") },
+          tree_sitter_python(),
+          navigation,
+          classes },
+        { QStringLiteral("c"),
+          { QStringLiteral(".c"), QStringLiteral(".h") },
+          tree_sitter_c(),
+          navigation,
+          { "function", "type", "variable", "import" } },
+        { QStringLiteral("rust"), { QStringLiteral(".rs") }, tree_sitter_rust(), navigation, functions },
         { QStringLiteral("javascript"),
           { QStringLiteral(".js"), QStringLiteral(".jsx"), QStringLiteral(".mjs"), QStringLiteral(".cjs") },
-          tree_sitter_javascript() },
+          tree_sitter_javascript(),
+          navigation,
+          { "class", "function", "method", "variable", "import" } },
         { QStringLiteral("typescript"),
           { QStringLiteral(".ts"), QStringLiteral(".mts"), QStringLiteral(".cts") },
-          tree_sitter_typescript() },
-        { QStringLiteral("tsx"), { QStringLiteral(".tsx") }, tree_sitter_tsx() },
-        { QStringLiteral("go"), { QStringLiteral(".go") }, tree_sitter_go() },
-        { QStringLiteral("java"), { QStringLiteral(".java") }, tree_sitter_java() }
+          tree_sitter_typescript(),
+          navigation,
+          classes },
+        { QStringLiteral("tsx"), { QStringLiteral(".tsx") }, tree_sitter_tsx(), navigation, classes },
+        { QStringLiteral("go"), { QStringLiteral(".go") }, tree_sitter_go(), navigation, functions },
+        { QStringLiteral("java"), { QStringLiteral(".java") }, tree_sitter_java(), navigation, classes }
     };
     return LANGUAGES;
 }

@@ -113,6 +113,11 @@ def check(root, image):
                         or result["absenceSupported"] != (result["status"] == "empty")):
                     raise ValueError(f"Unexpected packaged plan or status: {preview}, {result}")
                 results[operation] = result
+            group = dict(operation="outline", items=[dict(id="1", file=worker), dict(id="2", file="src/task.py")],
+                         explicitRanges=True)
+            totals = dict(operation="metrics", language="python", scope="src", totalsOnly=True)
+            grouped = call(50, "symbol_search", dict(group, projectRoot=str(workspace)))
+            summary = call(51, "symbol_search", dict(totals, projectRoot=str(workspace)))
             explain_args = dict(language="python", query="(_) @item", explain=True)
             explained = call(12, "query_validate", explain_args)
             if call(7, "release_workspace", {"workspaceId": match["workspaceId"]}) != {"released": True}:
@@ -146,6 +151,18 @@ def check(root, image):
                              data=json.dumps(dict(options, operation=operation))))
         if direct != results[operation] or cli != direct:
             raise ValueError(f"Packaged search, call and MCP results differ for {operation}")
+    for request, flags, expected in (
+        (group, ["outline", "--item", worker, "--item", "src/task.py", "--explicit-ranges"], grouped),
+        (totals, ["metrics", "--language", "python", "--scope", "src", "--totals-only"], summary),
+    ):
+        if (json.loads(run(*base, "search", *flags)) != expected or expected["status"] != "complete"
+                or json.loads(run(*base, "call", "symbol_search", "--args", "-", data=json.dumps(request))) != expected):
+            raise ValueError(f"Packaged search option mismatch for {request}")
+    selected = grouped["evidence"]["results"][0]["entries"][1]
+    if (selected["nameRange"] != results["definitions"]["evidence"]["items"][0]["matches"][0]["range"]
+            or selected["declarationRange"] != results["outline"]["evidence"]["entries"][1]["range"]
+            or set(summary["evidence"]) != {"totals"} or summary["evidence"]["totals"]["functions"] != 2):
+        raise ValueError("Incorrect packaged ranges or aggregate counts")
     if results["definitions"]["evidence"]["items"][0]["matches"][0]["name"] != "refresh":
         raise ValueError("Unexpected packaged definition")
     if [e["qualifiedName"] for e in results["outline"]["evidence"]["entries"]] != ["Worker", "Worker.refresh"]:

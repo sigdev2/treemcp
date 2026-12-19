@@ -6,6 +6,7 @@
 #include "Definitions.hpp"
 #include "JsonRpc.hpp"
 #include "LanguageRegistry.hpp"
+#include "SearchCatalog.hpp"
 #include "SearchPlan.hpp"
 #include "SingleFile.hpp"
 
@@ -156,13 +157,13 @@ QString validateArguments(const QJsonObject& schema, QJsonObject& arguments)
 QJsonObject languageList()
 {
     QJsonArray languages;
-    const auto operations = QJsonArray::fromStringList(SearchPlan::operations());
     for (const LanguageDefinition& language : LanguageRegistry::getLanguages()) {
-        languages.append(QJsonObject { { "id", language.id },
-                                       { "extensions", QJsonArray::fromStringList(language.extensions) },
-                                       { "definitionKinds", Definitions::kinds(language.id) },
-                                       { "templateVersion", Definitions::VERSION },
-                                       { "operations", operations } });
+        languages.append(
+            QJsonObject { { "id", language.id },
+                          { "extensions", QJsonArray::fromStringList(language.extensions) },
+                          { "definitionKinds", QJsonArray::fromStringList(language.definitionKinds) },
+                          { "templateVersion", Definitions::VERSION },
+                          { "operations", QJsonArray::fromStringList(SearchCatalog::names(language.operations)) } });
     }
     return { { "languages", languages } };
 }
@@ -224,6 +225,10 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode, qsizety
         auto schema = descriptor.value("inputSchema").toObject();
         auto properties = schema.value("properties").toObject();
         if (name == "symbol_search") {
+            if (!SearchCatalog::matchesSchema(properties)) {
+                tools = {};
+                return;
+            }
             // A location from an outline must be usable in both the request and the returned plan.
             const auto setOffsetLimit = [maxFileBytes](QJsonObject& fields) {
                 for (const auto* key : { "startByte", "row", "column" }) {

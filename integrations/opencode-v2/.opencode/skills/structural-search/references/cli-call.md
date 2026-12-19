@@ -43,7 +43,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 ```sh
 treemcp --workspace-root "$project_root" search metrics --file src/worker.py --details
-treemcp --workspace-root "$project_root" search metrics --scope src --language python --max-files 25
+treemcp --workspace-root "$project_root" search metrics --scope src --language python --max-files 25 --totals-only
 treemcp --workspace-root "$project_root" call query_validate --args '{"language":"python","query":"(_) @node","explain":true}'
 ```
 
@@ -57,8 +57,9 @@ just validity, pattern count or an error offset.
 ```sh
 treemcp --workspace-root "$project_root" search definitions --language python --scope src
 treemcp --workspace-root "$project_root" search definitions --language python --scope src --kind method --name refresh --details
-treemcp --workspace-root "$project_root" search node_at --language python --file src/worker.py --row 1 --column 8 --max-text-bytes 32
+treemcp --workspace-root "$project_root" search node_at --file src/worker.py --row 1 --column 8 --max-text-bytes 32
 treemcp --workspace-root "$project_root" search outline --file src/worker.py
+treemcp --workspace-root "$project_root" search outline --item src/worker.py --item src/task.py --explicit-ranges
 treemcp --workspace-root "$project_root" search callers --language cpp --file navigation/cache.h --scope navigation --target Cache::clear
 treemcp --workspace-root "$project_root" search callees --file navigation/start.cpp --scope navigation --target main --depth 2
 ```
@@ -67,6 +68,11 @@ Use the second result's path and byte position for the third command if
 the question requires syntax context. Alternatively pass `--start-byte`
 from the hit in place of both `--row` and `--column`. For unsupported kinds
 check `treemcp call languages`. A partial scan may have missed definitions.
+
+The grouped outline returns IDs `"1"` and `"2"` in `evidence.results`.
+With `--explicit-ranges` select a call target by `declarationRange.startByte`
+and a syntax node by `nameRange.startByte`. For custom IDs or shared headers
+pass an `items` array to `call symbol_search --args -`.
 
 Keep the project-relative directory as `--scope` from any working directory.
 Use `--max-files` to limit scanning and `--max-matches` to limit matches

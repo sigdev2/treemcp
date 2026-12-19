@@ -84,36 +84,19 @@ bool accepts(const QString& kind, const Declaration& decl)
 
 } // namespace
 
-QJsonArray kinds(const QString& language)
-{
-    QJsonArray result;
-    if (language != "c" && language != "rust" && language != "go") {
-        result.append("class");
-    }
-    result.append("function");
-    if (language != "c") {
-        result.append("method");
-    }
-    if (language != "javascript") {
-        result.append("type");
-    }
-    result.append("variable");
-    result.append("import");
-    return result;
-}
-
 Search::Search(const QJsonObject& plan, const TSLanguage* grammar, const SearchStop& observer) :
         options(plan),
         stop(observer),
         filter(plan.value("name").toString()),
         details(plan.value("details").toBool()),
+        explicitRanges(plan.value("explicitRanges").toBool()),
         maxMatches(plan.value("maxMatches").toInt())
 {
     const auto language = plan.value("language").toString();
     for (const auto kind : plan.value("kinds").toArray()) {
         auto& item = items.emplace_back();
         item.kind = kind.toString();
-        const auto source = pattern(language, item.kind, details);
+        const auto source = pattern(language, item.kind, details || explicitRanges);
         if (!source.isEmpty()) {
             const auto compiled = item.query.compile(grammar, source, stop);
             if (const auto* error = std::get_if<QueryDiagnostic>(&compiled)) {
@@ -140,7 +123,7 @@ void Search::add(Item& item, const QString& path, const TSRange& range, const QS
     }
     extra.insert("name", name);
     extra.insert("path", path);
-    extra.insert("range", nodeRange(range));
+    extra.insert(explicitRanges ? "nameRange" : "range", nodeRange(range));
     if (!SingleFile::appendEntry(item.names, extra, remaining)) {
         limit(item, "outputBytes");
     }
@@ -174,9 +157,11 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
                         continue;
                     }
                     QJsonObject extra;
+                    if (details || explicitRanges) {
+                        extra.insert("declarationRange", nodeRange(decl.range));
+                    }
                     if (details) {
                         extra.insert("qualifiedName", decl.qualified);
-                        extra.insert("declarationRange", nodeRange(decl.range));
                         extra.insert("signature", QString::fromUtf8(decl.signature));
                         extra.insert("signatureTruncated", decl.clipped);
                         if (decl.clipped) {

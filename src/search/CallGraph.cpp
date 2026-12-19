@@ -1,6 +1,6 @@
 #include "CallGraph.hpp"
 
-#include "FileSkeleton.hpp"
+#include "DeclarationSelector.hpp"
 #include "GraphIndex.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
@@ -184,105 +184,6 @@ private:
     }
 };
 
-// Select on the very tree that supplied the graph index. Never reopen the
-// root between matching a displayed signature and resolving its byte offset.
-QJsonObject selectRoot(const Graph::Index& index, TSNode root, const QByteArray& source, qsizetype& rootId)
-{
-    const auto& args = index.arguments;
-    const auto target = args.value("target").toString();
-    const auto signature = args.value("signature").toString();
-    const int start = args.value("startByte").toInt(-1);
-    const auto named = [&](const QString& name) {
-        return name == target || name.section(index.separator, -1) == target;
-    };
-    QJsonArray candidates;
-    bool clipped = false;
-    const auto problem = [&](const QString& status, const QString& message) {
-        return QJsonObject {
-            { "status", status },          { "message", message },
-            { "absenceSupported", false }, { "next", status == "ambiguous" ? "chooseTarget" : "refreshTarget" },
-            { "candidates", candidates },  { "clipped", clipped }
-        };
-    };
-    if (index.full || index.incomplete || ts_node_has_error(root)) {
-        auto reply = problem("partial", "Cannot establish a unique definition in an incomplete root index");
-        if (index.full) {
-            reply.insert("limitsReached", QJsonArray { "index" });
-            reply.insert("clipped", true);
-        }
-        return reply;
-    }
-    QList<qsizetype> matches;
-    for (qsizetype id = 0; id < index.functions.size(); ++id) {
-        const auto& fn = index.functions.at(id);
-        if (named(fn.name) && (start < 0 || fn.range.start_byte == static_cast<uint32_t>(start))) {
-            matches.append(id);
-        }
-    }
-    if (matches.isEmpty()) {
-        return problem("stale", "Missing definition or stale location");
-    }
-    if (matches.size() == 1 && signature.isEmpty()) {
-        rootId = matches.first();
-        return {};
-    }
-    // Candidate selection must not depend on the display budget of an outline.
-    QHash<uint32_t, qsizetype> offsets;
-    for (auto id : std::as_const(matches)) {
-        offsets.insert(index.functions.at(id).range.start_byte, id);
-    }
-    int selected = 0;
-    bool signatureClipped = false;
-    auto options = args;
-    options.insert("maxSignatureBytes", 2048);
-    const auto candidate = [&](const Declaration& decl) {
-        return decl.kind == "function" && offsets.contains(ts_node_start_byte(decl.range));
-    };
-    const auto issue = visitDeclarations(
-        root,
-        source,
-        options,
-        index.stop,
-        [&](const Declaration& decl) {
-            const auto offset = ts_node_start_byte(decl.range);
-            const auto id = offsets.value(offset);
-            if (decl.qualified != index.functions.at(id).name || decl.clipped) {
-                signatureClipped = decl.clipped;
-                clipped |= signatureClipped;
-                return false;
-            }
-            offsets.remove(offset);
-            const auto text = QString::fromUtf8(decl.signature);
-            if (!signature.isEmpty() && text != signature && !text.endsWith(" " + signature)) {
-                return !offsets.isEmpty();
-            }
-            ++selected;
-            rootId = id;
-            if (candidates.size() < 8) {
-                candidates.append(QJsonObject { { "qualifiedName", decl.qualified },
-                                                { "signature", text },
-                                                { "startRow", qint64 { ts_node_start_point(decl.range).row } },
-                                                { "startByte", qint64 { offset } } });
-            } else {
-                clipped = true;
-            }
-            return !offsets.isEmpty();
-        },
-        candidate);
-    if (!offsets.isEmpty() || !issue.isEmpty()) {
-        auto reply = problem("partial", "Cannot verify all candidate signatures");
-        reply.insert("limitsReached", QJsonArray { signatureClipped ? "maxSignatureBytes" : "analysis" });
-        return reply;
-    }
-    if (selected == 0) {
-        return problem("stale", "No matching signature");
-    }
-    if (selected > 1) {
-        return problem("ambiguous", "Multiple matching definitions");
-    }
-    return {};
-}
-
 } // namespace
 
 SingleFile::Result callGraph(
@@ -344,7 +245,12 @@ SingleFile::Result callGraph(
             }
         }
         if (file == path) {
-            selection = selectRoot(index, root, *bytes, rootId);
+            DeclarationSelector selector(arguments, index.separator);
+            for (qsizetype id = 0; id < index.functions.size(); ++id) {
+                const auto& fn = index.functions.at(id);
+                selector.consider(id, fn.name, fn.range);
+            }
+            selection = selector.finish(root, *bytes, stop, index.full, index.incomplete, rootId);
         }
         scopeBytes -= file.toUtf8().size() + 3;
         if (scopeBytes >= 0) {

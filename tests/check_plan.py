@@ -69,6 +69,77 @@ def check_budgets(root, call):
             assert data["evidence"]["nodes"][edge["caller"]]["path"] == paths[-1]
 
 
+def check_outlines(root, call, search):
+    file = "group/api.py"
+    path = write(root, file, "@trace\ndef run(): return 1\n\nclass Box:\n    def use(self): run()\n")
+    write(root, "group/empty.py", "")
+    write(root, "group/bad.py", "def invalid(:\n")
+    write(root, "group/dual.h", "void start(void);\n")
+    a = dict(id="1", file=file)
+    b = dict(id="2", file="group/empty.py")
+    items = [a, b, dict(a, id="3")]
+    args = dict(operation="outline", items=items, explicitRanges=True)
+    preview = call(dict(args, dryRun=True), "planned")
+    assert "scanned" not in preview and "language" not in preview["plan"]
+    assert preview["plan"]["items"] == [dict(item, language="python") for item in items]
+    data = call(args, "complete")
+    assert data["plan"] == preview["plan"]
+    assert search("outline", "--item", file, "--item", b["file"], "--item", file, "--explicit-ranges") == data
+    assert data["scanned"] == dict(files=[file, b["file"]], filesRead=2, treeBuilds=2, filesTruncated=False)
+    first, second, third = data["evidence"]["results"]
+    assert dict(first, id="3") == third and second["status"] == "empty" and second["absenceSupported"]
+    assert first["entries"] == call(dict(operation="outline", file=file, explicitRanges=True), "complete")["evidence"]["entries"]
+    assert first["entries"][-1]["parent"] == 1
+    assert call(dict(args, items=[b]), "empty")["absenceSupported"]
+    # The ID limit counts UTF-8 bytes. Defaults preserve the original outline format.
+    boundary = "\u03c0" * 64
+    grouped = call(dict(operation="outline", items=[dict(a, id=boundary)]), "complete")
+    row, = grouped["evidence"]["results"]
+    single = call(dict(operation="outline", file=file), "complete")
+    assert row["id"] == boundary and row["entries"] == single["evidence"]["entries"]
+    entry = first["entries"][0]
+    assert "range" not in entry and entry["declarationRange"]["startByte"] == 0
+    found = dict(operation="definitions", file=file, name="run", explicitRanges=True, kinds="function")
+    hit, = call(found, "complete")["evidence"]["items"][0]["matches"]
+    assert hit == dict(path=file, name="run", nameRange=entry["nameRange"], declarationRange=entry["declarationRange"])
+    assert call(found, "complete") == search("definitions", "--file", file, "--name", "run", "--explicit-ranges",
+                                             "--kind", "function")
+    byte = hit["nameRange"]["startByte"]
+    node = call(dict(operation="node_at", file=file, startByte=byte), "complete")
+    assert node["evidence"]["node"]["range"] == hit["nameRange"]
+    target = dict(operation="callers", file=file, scope=file, target=entry["qualifiedName"])
+    call(dict(target, startByte=byte), "stale")
+    edge, = call(dict(target, startByte=hit["declarationRange"]["startByte"]), "complete")["evidence"]["edges"]
+    assert edge["range"]["startRow"] == 4
+    dual = dict(id="c", file="group/dual.h", language="c")
+    mixed = [dual, a, dict(dual, id="cpp", language="cpp"), dict(id="missing", file="group/gone.py"),
+             dict(id="syntax", file="group/bad.py"), b]
+    data = call(dict(args, items=mixed), "partial")
+    assert data["scanned"]["filesRead"] == 4 and data["scanned"]["treeBuilds"] == 5
+    rows = data["evidence"]["results"]
+    assert [r["id"] for r in rows] == [item["id"] for item in mixed]
+    assert [r["status"] for r in rows] == ["complete"] * 3 + ["failed", "partial", "empty"]
+    assert rows[3]["message"] and rows[4]["hasSyntaxErrors"] and data["hasSyntaxErrors"]
+    assert not data["clipped"] and not data["absenceSupported"]
+    for bad in (dict(file=file), dict(language="python"), dict(scope="group"), dict(items=[]),
+                dict(items=[a, a]), dict(items=[dict(a, id=" ")]), dict(items=[dict(a, id=boundary + "x")]),
+                dict(items=[dict(a, id=str(i)) for i in range(17)]), dict(items=[dict(a, language="cpp")]),
+                dict(items=[a, dict(b, file="../invalid.py")]), dict(items=[dict(a, file="group/dual.h")]),
+                dict(items=[dict(a, other=True)]), dict(operation="metrics"), dict(operation="node_at")):
+        for dry in (False, True):
+            assert "scanned" not in call(dict(args, **bad, dryRun=dry), "invalid")
+    clipped = call(dict(args, maxEntries=1), "clipped")
+    assert clipped["limitsReached"] == ["maxEntries"] and clipped["evidence"]["results"][1]["status"] == "empty"
+    path.write_bytes(b"def changed(): pass\n")
+    assert call(args, "complete")["evidence"]["results"][2]["entries"][0]["name"] == "changed"
+    path.write_bytes(b"def large(): pass\n" * 1024)
+    huge = call(dict(args, maxEntries=1024), "clipped")
+    assert "outputBytes" in huge["limitsReached"] and huge["scanned"]["filesRead"] == 1
+    assert [r["status"] for r in huge["evidence"]["results"]] == ["clipped", "skipped", "skipped"]
+    path.unlink()
+    assert call(args, "partial")["evidence"]["results"][0]["status"] == "failed"
+
+
 def check(binary, root, request):
     def call(args, status):
         result = request("tools/call", {"name": "symbol_search", "arguments": dict(args, projectRoot=str(root))})
@@ -297,6 +368,7 @@ def check(binary, root, request):
             assert reason in call(dict(opts, file="binary.py"), "failed")["message"]
 
     check_budgets(root, call)
+    check_outlines(root, call, search)
 
 
 def check_roots(binary, parent):

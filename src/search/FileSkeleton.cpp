@@ -118,6 +118,7 @@ public:
             python(language == "python"),
             native(language == "cpp" || language == "c"),
             separator(native || language == "rust" ? "::" : "."),
+            explicitRanges(options.value("explicitRanges").toBool()),
             emitDeclaration(declarations),
             wanted(filter),
             maxEntries(options.value("maxEntries").toInt()),
@@ -150,6 +151,7 @@ public:
                 }
             }
             output.insert("limitsReached", limits);
+            output.insert("entryBytes", SingleFile::ENTRY_BUDGET - remaining);
         }
         return output;
     }
@@ -161,6 +163,7 @@ private:
     const bool python;
     const bool native;
     const QString separator;
+    const bool explicitRanges;
     const DeclarationVisitor* const emitDeclaration;
     const DeclarationVisitor* const wanted;
     const int maxEntries;
@@ -319,13 +322,16 @@ private:
             return Scope { qualified, QJsonValue::Null, container || kind == "impl" || kind == "trait" };
         }
         renderSignature(signature);
-        const QJsonObject entry { { "kind", kind },
-                                  { "name", name },
-                                  { "qualifiedName", qualified },
-                                  { "parent", parent.index },
-                                  { "range", nodeRange(range) },
-                                  { "signature", QString::fromUtf8(signature.bytes) },
-                                  { "signatureTruncated", signature.clipped } };
+        QJsonObject entry { { "kind", kind },
+                            { "name", name },
+                            { "qualifiedName", qualified },
+                            { "parent", parent.index },
+                            { "signature", QString::fromUtf8(signature.bytes) },
+                            { "signatureTruncated", signature.clipped } };
+        entry.insert(explicitRanges ? "declarationRange" : "range", nodeRange(range));
+        if (explicitRanges && !ts_node_is_null(local)) {
+            entry.insert("nameRange", nodeRange(identifier));
+        }
         if (!SingleFile::appendEntry(entries, entry, remaining)) {
             full = truncated = true;
             return {};

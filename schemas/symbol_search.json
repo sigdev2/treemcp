@@ -11,15 +11,27 @@
       "operation": {
         "type": "string",
         "enum": ["definitions", "outline", "callers", "callees", "node_at", "metrics"],
-        "description": "Names: definitions with file or scope. Line counts and complexity: metrics with file or scope, details for individual functions. Syntax at a position: node_at with file, language and startByte or row + column. File API: outline with file. Who calls a method: callers. Calls from a function: callees. Both directions take file, target and scope and return the root definition."
+        "description": "Names: definitions with file or scope. Line counts and complexity: metrics with file or scope, details for individual functions. Syntax at a position: node_at with file and startByte or row + column. File APIs: outline with file or items. Who calls a method: callers. Calls from a function: callees. Both directions take file, target and scope and return the root definition."
       },
       "language": {
         "type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java"],
-        "description": "Required for node_at, scope alone and unknown extensions. For .h specify c or cpp unless the target uses C++ qualification (::)."
+        "description": "Required for scope alone and unknown extensions. For .h specify c or cpp unless the target uses C++ qualification (::)."
       },
       "file": {
         "type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096,
         "description": "Project-relative file. For calls, the definition file."
+      },
+      "items": {
+        "description": "Outline several files in one call. Unique IDs. Omit top-level file and language.",
+        "type": "array", "minItems": 1, "maxItems": 16,
+        "items": {
+          "type": "object", "additionalProperties": false, "required": ["id", "file"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1, "maxLength": 128, "x-maxUtf8Bytes": 128},
+            "file": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
+            "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java"]}
+          }
+        }
       },
       "scope": {
         "description": "Required for callers and callees even when file is set. Supply one or more project-relative search paths. Use . for the whole project only.",
@@ -32,7 +44,7 @@
         ]
       },
       "kinds": {
-        "description": "Definitions only. Default: function (including methods) and class where supported. Use method for methods alone. See languages for definitionKinds.",
+        "description": "Definitions only. Default: function (including methods) and class where supported. Use method alone for methods. Both kinds repeat methods. See languages for definitionKinds.",
         "anyOf": [
           {"type": "string", "enum": ["class", "function", "method", "type", "variable", "import"]},
           {
@@ -43,6 +55,8 @@
       },
       "name": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024, "description": "Exact local spelling for definitions."},
       "details": {"type": "boolean", "description": "Include definition signatures or per-function metrics."},
+      "totalsOnly": {"type": "boolean", "description": "Scoped metrics. True for combined counts without individual files or functions."},
+      "explicitRanges": {"type": "boolean", "description": "Outline and definitions. Replace range with nameRange and declarationRange when available."},
       "row": {"type": "integer", "minimum": 0, "maximum": 8388608},
       "column": {"type": "integer", "minimum": 0, "maximum": 8388608, "description": "Zero-based UTF-8 byte column."},
       "maxAncestors": {"type": "integer", "minimum": 0, "maximum": 32},
@@ -62,7 +76,7 @@
         "x-maxUtf8Bytes": 2048,
         "description": "Displayed signature (up to 2048 bytes) or suffix beginning after a space, e.g. void seal()."
       },
-      "startByte": {"type": "integer", "minimum": 0, "maximum": 8388608, "description": "UTF-8 byte offset for node_at or call root selection."},
+      "startByte": {"type": "integer", "minimum": 0, "maximum": 8388608, "description": "UTF-8 byte position for node_at. Calls require the declaration start, never the name offset."},
       "depth": {"type": "integer", "minimum": 1, "maximum": 8, "description": "1 for direct calls, 2 for a two-hop chain, up to 8."},
       "maxFiles": {
         "type": "integer",
@@ -103,6 +117,17 @@
           "operation": {"type": "string", "enum": ["definitions", "outline", "callers", "callees", "node_at", "metrics"]},
           "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java"]},
           "file": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
+          "items": {
+            "type": "array", "minItems": 1, "maxItems": 16,
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["id", "file", "language"],
+              "properties": {
+                "id": {"type": "string", "minLength": 1, "maxLength": 128, "x-maxUtf8Bytes": 128},
+                "file": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
+                "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java"]}
+              }
+            }
+          },
           "scope": {
             "type": "array",
             "minItems": 1,
@@ -111,6 +136,8 @@
           },
           "name": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024},
           "details": {"type": "boolean"},
+          "totalsOnly": {"type": "boolean"},
+          "explicitRanges": {"type": "boolean"},
           "row": {"type": "integer", "minimum": 0, "maximum": 8388608},
           "column": {"type": "integer", "minimum": 0, "maximum": 8388608},
           "maxAncestors": {"type": "integer", "minimum": 0, "maximum": 32},
@@ -130,11 +157,12 @@
           "include": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512}},
           "exclude": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512}},
           "deadlineMs": {"type": "integer", "minimum": 1, "maximum": 300000, "default": 30000},
-          "fields": {"type": "string", "enum": ["names", "calls", "signatures", "syntax", "summary", "functions"]},
+          "fields": {"type": "string", "enum": ["names", "calls", "signatures", "syntax", "summary", "functions", "totals"]},
           "strategy": {"type": "string", "enum": ["file_skeleton", "file_metrics", "call_graph", "node_at", "structural_search", "batch_search"]},
           "kinds": {"type": "array", "items": {"type": "string", "enum": ["class", "function", "method", "type", "variable", "import"]}, "maxItems": 6}
         },
-        "required": ["operation", "language", "strategy", "fields", "deadlineMs"],
+        "required": ["operation", "strategy", "fields", "deadlineMs"],
+        "oneOf": [{"required": ["language"]}, {"required": ["items"]}],
         "additionalProperties": false
       },
       "scanned": {
@@ -218,12 +246,14 @@
                       "qualifiedName": {"type": "string", "maxLength": 1024},
                       "signature": {"type": "string", "maxLength": 2048},
                       "signatureTruncated": {"type": "boolean"},
+                      "nameRange": {"$ref": "#/$defs/range"},
                       "declarationRange": {"$ref": "#/$defs/range"},
                       "nameTruncated": {"type": "boolean"},
                       "path": {"type": "string"},
                       "range": {"$ref": "#/$defs/range"}
                     },
-                    "required": ["name", "path", "range"],
+                    "required": ["name", "path"],
+                    "oneOf": [{"required": ["range"]}, {"required": ["nameRange"]}],
                     "additionalProperties": false
                   },
                   "maxItems": 200
@@ -233,6 +263,23 @@
               "additionalProperties": false
             },
             "maxItems": 6
+          },
+          "results": {
+            "type": "array", "minItems": 1, "maxItems": 16,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["id", "status", "absenceSupported"],
+              "properties": {
+                "id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "status": {"type": "string", "enum": ["complete", "empty", "partial", "clipped", "failed", "skipped"]},
+                "entries": {"$ref": "#/properties/evidence/properties/entries"},
+                "message": {"type": "string"},
+                "clipped": {"type": "boolean"},
+                "hasSyntaxErrors": {"type": "boolean"},
+                "absenceSupported": {"type": "boolean"},
+                "limitsReached": {"type": "array", "items": {"type": "string"}, "maxItems": 10}
+              }
+            }
           },
           "entries": {
             "type": "array",
@@ -254,9 +301,12 @@
                 },
                 "signature": {"type": "string", "maxLength": 2048},
                 "signatureTruncated": {"type": "boolean"},
+                "nameRange": {"$ref": "#/$defs/range"},
+                "declarationRange": {"$ref": "#/$defs/range"},
                 "range": {"$ref": "#/$defs/range"}
               },
-              "required": ["kind", "name", "qualifiedName", "parent", "signature", "signatureTruncated", "range"],
+              "required": ["kind", "name", "qualifiedName", "parent", "signature", "signatureTruncated"],
+              "oneOf": [{"required": ["range"]}, {"required": ["declarationRange"]}],
               "additionalProperties": false
             }
           },

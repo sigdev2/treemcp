@@ -455,11 +455,11 @@ results and local model tasks. These are the minimum language-specific cases.
   Bound text by bytes, preserve UTF-8 boundaries and original line endings,
   and identify the returned range and clipping. Keep bodies out of ordinary
   definitions and outlines. Keep `node_at` for syntax at a position.
-- [ ] Add an ordered `items` form to `outline` and `source` for independent
-  requests. Give each item a unique ID, file, optional grammar and any
-  required selector. Exclude conflicting single-item arguments. Support
-  the same structure via CLI JSON. Keep `batch_search` for independent
-  Tree-sitter patterns over shared paths.
+- [ ] Extend the [ordered outline form](../user/tools.md#outline-several-files)
+  to `source`. Add a declaration selector to each independent item.
+  Preserve the existing ID, file and optional grammar rules, the exclusion
+  of conflicting single-item arguments and the CLI JSON form. Keep
+  `batch_search` for independent Tree-sitter patterns over shared paths.
 - [ ] Validate the envelope before reads. Isolate item failures, preserve
   input order and identify skipped or clipped items under shared limits.
   Read each unique file once and parse once per file and grammar. Test

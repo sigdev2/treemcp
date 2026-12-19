@@ -40,6 +40,7 @@ def check_deadlines(executable, root):
                               plan("definitions", file="big.py"),
                               plan("definitions", file="big.py", kinds=["method", "variable", "import"]),
                               plan("outline", file="big.py"),
+                              plan("outline", items=[dict(id="one", file="big.py")]),
                               plan("callees", file="big.py", scope=".", target="root")]:
             timed_request["arguments"]["deadlineMs"] = 5
             expired = request("tools/call", timed_request)["structuredContent"]

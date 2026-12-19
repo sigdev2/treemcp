@@ -11,7 +11,6 @@
 namespace treemcp::Definitions {
 
 inline constexpr int VERSION = 1;
-QJsonArray kinds(const QString& language);
 
 struct Item {
     QString kind;
@@ -42,6 +41,7 @@ private:
     const SearchStop& stop;
     const QString filter;
     const bool details;
+    const bool explicitRanges;
     const int maxMatches;
     std::vector<Item> items;
     QJsonArray reached;

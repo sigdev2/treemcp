@@ -161,7 +161,10 @@ def check_discovery(binary, root, request, entries):
     plan = catalog["symbol_search"]["outputSchema"]["properties"]["plan"]["properties"]
     description = catalog["languages"]["outputSchema"]["properties"]["languages"]["items"]["properties"]
     assert len(entries) == len({entry["id"] for entry in entries})
-    assert set(inputs["language"]["enum"]) == set(plan["language"]["enum"]) == {entry["id"] for entry in entries}
+    for fields in (inputs, plan):
+        item = fields["items"]["items"]["properties"]
+        assert set(fields["language"]["enum"]) == set(item["language"]["enum"]) == {entry["id"] for entry in entries}
+        assert {k: v for k, v in fields["file"].items() if k != "description"} == item["file"]
     for field, key in (("operation", "operations"), ("kinds", "definitionKinds")):
         advertised = {item for entry in entries for item in entry[key]}
         assert all(len(entry[key]) == len(set(entry[key])) for entry in entries)
@@ -229,6 +232,16 @@ def check_languages(root, call, entries):
                   (kind == "variable" and language not in ("c", "cpp"))):
                 assert hit == spelling, (language, hit)
         assert call(dict(args, details=False))["evidence"]["items"] == compact
+
+        explicit = call(dict(args, explicitRanges=True))["evidence"]["items"]
+        for before, after in zip(items, explicit, strict=True):
+            original, = before["matches"]
+            named, = after["matches"]
+            assert named == {**{k: v for k, v in original.items() if k != "range"}, "nameRange": original["range"]}
+        api = call(dict(operation="outline", file=file, language=language, explicitRanges=True))
+        selected, = [e for e in api["evidence"]["entries"] if e["qualifiedName"] == qualified]
+        assert selected["nameRange"] == span(source, "run") and selected["declarationRange"] == declaration
+        assert "range" not in selected
 
         # Name offsets select syntax nodes. Declaration offsets select graph roots.
         filtered = call(dict(args, name="run"))["evidence"]["items"]
@@ -482,7 +495,11 @@ def check_positions(root, call, flags):
                    dict(startByte=2, maxAncestors=33), dict(startByte=1, maxTextBytes=4097),
                    dict(startByte=1, scope="."), dict(startByte=1, kinds="function"), dict(startByte=1, name="x")):
         call(dict(lookup, **change), "invalid")
-    call(dict(operation="node_at", file=file, startByte=1), "invalid")
+    inferred = dict(operation="node_at", file=file, startByte=13, maxTextBytes=2)
+    assert call(inferred) == flags("node_at", "--file", file, "--start-byte", "13", "--max-text-bytes", "2")
+    assert call(inferred)["evidence"]["node"] == node
+    for extension in ("h", "unknown"):
+        call(dict(inferred, file="missing." + extension, dryRun=True), "invalid")
     call(dict(point, operation="outline"), "invalid")
     write(root, file, "(" * 520 + "x" + ")" * 520)
     deep = call(dict(lookup, startByte=520), "partial")

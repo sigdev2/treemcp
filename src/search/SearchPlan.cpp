@@ -1,18 +1,25 @@
 #include "SearchPlan.hpp"
 
 #include "CallGraph.hpp"
+#include "DeclarationSelector.hpp"
 #include "Definitions.hpp"
+#include "FileGroup.hpp"
 #include "FileMetrics.hpp"
 #include "FileSkeleton.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
 #include "NodeAt.hpp"
+#include "SearchCatalog.hpp"
+#include "SearchResult.hpp"
 #include "SingleFile.hpp"
 #include "Workspace.hpp"
 #include "WorkspaceFilter.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
+
+#include <utility>
 
 namespace treemcp::SearchPlan {
 namespace {
@@ -24,22 +31,6 @@ QStringList strings(const QJsonValue& value)
         result.append(entry.toString());
     }
     return result;
-}
-
-QJsonObject result(const QString& status, const QString& next)
-{
-    return { { "status", status }, { "next", next }, { "absenceSupported", status == "empty" } };
-}
-
-QString statusFor(bool partial, bool clipped, bool empty)
-{
-    if (partial) {
-        return "partial";
-    }
-    if (clipped) {
-        return "clipped";
-    }
-    return empty ? "empty" : "complete";
 }
 
 FileScope searchScope(const QJsonObject& plan, const LanguageDefinition& grammar)
@@ -182,7 +173,7 @@ QJsonObject definitions(
         limits.append(key);
     }
     for (const auto& item : search.results()) {
-        auto status = statusFor(partial || item.partial, item.clipped, item.names.isEmpty());
+        auto status = SearchResult::statusFor(partial || item.partial, item.clipped, item.names.isEmpty());
         QJsonObject entry { { "kind", item.kind }, { "matches", item.names } };
         if (!item.error.isEmpty()) {
             status = "failed";
@@ -203,61 +194,15 @@ QJsonObject definitions(
     return data;
 }
 
-} // namespace
-
-QStringList operations()
+// The same file selection rules apply to single requests and each grouped item.
+QJsonObject selectLanguage(QJsonObject& args, const SearchCatalog::Spec& spec)
 {
-    return { "outline", "callers", "callees", "definitions", "node_at", "metrics" };
-}
-
-QJsonObject failure(const QString& status, const QString& message)
-{
-    auto data = result(status, status == "failed" ? "inspectError" : "reviseRequest");
-    data.insert("message", message);
-    return data;
-}
-
-QJsonObject prepare(QJsonObject& args, int batchLimit)
-{
-    const auto op = args.value("operation").toString();
     auto language = args.value("language").toString();
-    const bool lookup = op == "node_at";
-    const bool outline = op == "outline";
-    const bool graph = op == "callers" || op == "callees";
-    const bool names = op == "definitions";
-    const bool metrics = op == "metrics";
-    const bool file = args.contains("file");
-    const bool scope = args.contains("scope");
-    const auto invalid = [](const QString& message) { return failure("invalid", message); };
-    if ((graph && (!file || !scope || !args.contains("target"))) || ((outline || lookup) && (!file || scope)) ||
-        ((names || metrics) && file == scope))
-    {
-        return invalid(
-            "Calls require file, scope and target. Outline and node_at require file only. Definitions and metrics take either file or scope.");
-    }
-    if (lookup) {
-        const bool point = args.contains("row") && args.contains("column");
-        if (language.isEmpty() || (args.contains("row") != args.contains("column")) ||
-            point == args.contains("startByte"))
-        {
-            return invalid("node_at requires language and either startByte or both row and column");
-        }
-    }
-    for (const auto* key : { "row", "column", "maxAncestors", "maxChildren", "maxTextBytes" }) {
-        if (!lookup && args.contains(key)) {
-            return invalid(QStringLiteral("%1 requires node_at").arg(key));
-        }
-    }
-    if (file && (args.value("file") == "." || !validSelector(args.value("file").toString()))) {
-        return invalid("Expected a project-relative file");
-    }
-    for (const auto& path : strings(args.value("scope"))) {
-        if (!validSelector(path)) {
-            return invalid("Expected a relative workspace path");
-        }
-    }
-    if (file) {
+    if (args.contains("file")) {
         const auto path = args.value("file").toString();
+        if (path == "." || !validSelector(path)) {
+            return failure("invalid", "Expected a project-relative file");
+        }
         const auto suffix = path.mid(path.lastIndexOf('.'));
         QStringList choices;
         for (const auto& candidate : LanguageRegistry::getLanguages()) {
@@ -265,83 +210,140 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
                 choices.append(candidate.id);
             }
         }
-        // Of the two grammars registered for .h, only C++ has qualified names.
-        if (graph && suffix == ".h" && args.value("target").toString().contains("::")) {
+        if (suffix == ".h" && args.value("target").toString().contains("::")) {
             choices.removeAll("c");
         }
         if (language.isEmpty() && choices.size() == 1) {
             language = choices.first();
             args.insert("language", language);
         } else if (!language.isEmpty() && !choices.isEmpty() && !choices.contains(language)) {
-            return invalid("Language conflicts with file extension. Expected " + choices.join(" or "));
+            return failure("invalid", "Language conflicts with file extension. Expected " + choices.join(" or "));
         }
     }
     if (language.isEmpty()) {
-        return invalid("Specify language for a search scope or an ambiguous or unknown file extension");
+        return failure("invalid", "Specify language for a search scope or an ambiguous or unknown file extension");
     }
-    if (!names && (args.contains("kinds") || args.contains("name") || (!metrics && args.contains("details")))) {
-        return invalid("Only definitions accept kinds or name. Details require definitions or metrics");
+    const auto* grammar = LanguageRegistry::getLanguage(language);
+    if (!grammar || !grammar->operations.testFlag(spec.operation)) {
+        return failure("unsupported", "Unsupported operation for " + language);
     }
-    if (!lookup && !graph && args.contains("startByte")) {
-        return invalid("startByte requires node_at, callers or callees");
-    }
-    for (const auto* key : { "target", "signature", "depth", "maxEdges", "maxNodes" }) {
-        if (!graph && args.contains(key)) {
-            return invalid(QStringLiteral("%1 requires callers or callees").arg(key));
+    return {};
+}
+
+QJsonObject selectInputs(QJsonObject& args, const SearchCatalog::Spec& spec)
+{
+    using SearchCatalog::Input;
+    const bool file = args.contains("file");
+    const bool scope = args.contains("scope");
+    switch (spec.input) {
+    case Input::CallRoot:
+        if (!file || !scope || !args.contains("target")) {
+            return failure("invalid", "Calls require file, scope and target");
         }
-    }
-    if ((!scope && (args.contains("include") || args.contains("exclude") || args.contains("maxFiles"))) ||
-        (!names && args.contains("maxMatches")) ||
-        (!outline && !(metrics && args.value("details").toBool()) && args.contains("maxEntries")) ||
-        (!outline && !(names && args.value("details").toBool()) && args.contains("maxSignatureBytes")))
-    {
-        return invalid("Filter or limit does not apply to this operation and scope");
-    }
-    const auto setDefault = [&](const QString& key, int value) {
-        if (!args.contains(key)) {
-            args.insert(key, value);
+        if (const auto error = DeclarationSelector::normalize(args); !error.isEmpty()) {
+            return failure("invalid", error);
         }
-    };
-    if (scope) {
-        setDefault("maxFiles", 256);
-    }
-    if (graph) {
-        for (const auto* key : { "target", "signature" }) {
-            if (args.contains(key)) {
-                const auto text = args.value(key).toString().trimmed();
-                if (text.isEmpty()) {
-                    return invalid("Expected nonblank target and signature");
-                }
-                args.insert(key, text);
+        break;
+    case Input::FileOrScope:
+        if (file == scope) {
+            return failure("invalid", "Specify either file or scope");
+        }
+        break;
+    case Input::File:
+        if (!file) {
+            return failure("invalid", "Missing argument: file");
+        }
+        break;
+    case Input::FileOrItems:
+        if (args.contains("items")) {
+            if (file || args.contains("language")) {
+                return failure("invalid", "Set file and language on individual items only");
             }
+            QSet<QString> ids;
+            QJsonArray items;
+            for (const auto value : args.value("items").toArray()) {
+                auto item = value.toObject();
+                const auto id = item.value("id").toString();
+                if (id.trimmed().isEmpty() || ids.contains(id)) {
+                    return failure("invalid", "Expected unique nonblank item IDs");
+                }
+                ids.insert(id);
+                auto error = selectLanguage(item, spec);
+                if (!error.isEmpty()) {
+                    error.insert("message", id + ": " + error.value("message").toString());
+                    return error;
+                }
+                items.append(item);
+            }
+            args.insert("items", items);
+            return {};
         }
-        if (args.contains("signature") && args.contains("startByte")) {
-            return invalid("Select by signature or startByte, not both");
+        if (!file) {
+            return failure("invalid", "Specify file or items");
         }
-        setDefault("depth", 1);
-        setDefault("maxEdges", 256);
-        setDefault("maxNodes", 128);
-        args.insert("strategy", "call_graph");
-        args.insert("fields", "calls");
-    } else if (lookup) {
-        setDefault("maxAncestors", 8);
-        setDefault("maxChildren", 0);
-        setDefault("maxTextBytes", 0);
-        args.insert("strategy", "node_at");
-        args.insert("fields", "syntax");
-    } else if (metrics) {
-        args.insert("strategy", "file_metrics");
-        args.insert("fields", args.value("details").toBool() ? "functions" : "summary");
-        if (args.value("details").toBool()) {
-            setDefault("maxEntries", 256);
+        break;
+    }
+    for (const auto& path : strings(args.value("scope"))) {
+        if (!validSelector(path)) {
+            return failure("invalid", "Expected a relative workspace path");
         }
-    } else if (outline) {
-        setDefault("maxEntries", 256);
-        setDefault("maxSignatureBytes", 512);
-        args.insert("strategy", "file_skeleton");
-        args.insert("fields", "signatures");
-    } else if (names) {
-        const auto available = Definitions::kinds(language);
+    }
+    return selectLanguage(args, spec);
+}
+
+} // namespace
+
+QJsonObject failure(const QString& status, const QString& message)
+{
+    auto data = SearchResult::result(status, status == "failed" ? "inspectError" : "reviseRequest");
+    data.insert("message", message);
+    return data;
+}
+
+QJsonObject prepare(QJsonObject& args, int batchLimit)
+{
+    using Op = SearchCatalog::Operation;
+    const auto* spec = SearchCatalog::find(args.value("operation").toString());
+    if (!spec) {
+        return failure("unsupported", "Unsupported symbol_search operation");
+    }
+    const auto op = spec->operation;
+    const bool scope = args.contains("scope");
+    const bool details = args.value("details").toBool();
+    const auto invalid = [](const QString& message) { return failure("invalid", message); };
+    for (const auto& field : SearchCatalog::options()) {
+        const auto key = QString::fromLatin1(field.field);
+        const bool scoped = field.requirement == SearchCatalog::Requirement::Scope;
+        const bool detail = field.requirement == SearchCatalog::Requirement::DetailOrOutline && op != Op::Outline;
+        if (!field.operations.testFlag(op) || (scoped && !scope) || (detail && !details)) {
+            if (args.contains(key)) {
+                return invalid(key + " does not apply to this operation, scope or detail level");
+            }
+        } else if (field.defaultValue >= 0 && !args.contains(key)) {
+            args.insert(key, field.defaultValue);
+        }
+    }
+    if (const auto error = selectInputs(args, *spec); !error.isEmpty()) {
+        return error;
+    }
+    args.insert("strategy", QString::fromLatin1(spec->strategy));
+    args.insert("fields", QString::fromLatin1(spec->fields));
+    if (op == Op::NodeAt) {
+        if (args.contains("row") != args.contains("column") || args.contains("row") == args.contains("startByte")) {
+            return invalid("node_at requires either startByte or both row and column");
+        }
+    } else if (op == Op::Metrics) {
+        if (args.value("totalsOnly").toBool()) {
+            if (details) {
+                return invalid("totalsOnly and details cannot both be true");
+            }
+            args.insert("fields", "totals");
+        } else if (details) {
+            args.insert("fields", "functions");
+        }
+    } else if (op == Op::Definitions) {
+        const auto language = args.value("language").toString();
+        const auto available = QJsonArray::fromStringList(LanguageRegistry::getLanguage(language)->definitionKinds);
         QJsonArray kinds;
         const auto selected = args.value("kinds").toArray();
         for (const auto kind : available) {
@@ -364,17 +366,13 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
             return invalid("Selected kinds exceed max-batch-queries. Specify fewer kinds explicitly");
         }
         args.insert("kinds", kinds);
-        args.insert("strategy", kinds.size() == 1 ? "structural_search" : "batch_search");
-        args.insert("templateVersion", Definitions::VERSION);
-        if (args.value("details").toBool()) {
-            args.insert("fields", "signatures");
-            setDefault("maxSignatureBytes", 512);
-        } else {
-            args.insert("fields", "names");
+        if (kinds.size() > 1) {
+            args.insert("strategy", "batch_search");
         }
-        setDefault("maxMatches", 100);
-    } else {
-        return failure("unsupported", "Unsupported symbol_search operation");
+        args.insert("templateVersion", Definitions::VERSION);
+        if (details) {
+            args.insert("fields", "signatures");
+        }
     }
     auto plan = args;
     const bool dry = plan.take("dryRun").toBool();
@@ -392,13 +390,16 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, co
 {
     auto plan = arguments;
     plan.remove("projectRoot");
-    const auto strategy = plan.value("strategy").toString();
-    const bool graph = strategy == "call_graph";
-    const bool lookup = strategy == "node_at";
-    const bool outline = strategy == "file_skeleton";
-    const bool metrics = strategy == "file_metrics";
+    using Op = SearchCatalog::Operation;
+    const auto* spec = SearchCatalog::find(plan.value("operation").toString());
+    if (!spec) {
+        return failure("unsupported", "Unsupported search operation");
+    }
+    const bool graph = spec->input == SearchCatalog::Input::CallRoot;
+    const bool lookup = spec->operation == Op::NodeAt;
+    const bool outline = spec->operation == Op::Outline;
+    const bool metrics = spec->operation == Op::Metrics;
     QJsonObject data;
-    const auto* grammar = LanguageRegistry::getLanguage(plan.value("language").toString());
     // Both modes compile filters on a worker. A preview never opens a project.
     PreparedGlobs globs;
     const auto globError =
@@ -407,14 +408,18 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, co
         return failure("invalid", globError);
     }
     if (plan.take("dryRun").toBool()) {
-        auto reply = result("planned", "execute");
+        auto reply = SearchResult::result("planned", "execute");
         reply.insert("plan", plan);
         return reply;
     }
     if (!workspace) {
         return failure("failed", "Missing workspace");
     }
-    if (graph) {
+    const bool grouped = plan.contains("items");
+    const auto* grammar = LanguageRegistry::getLanguage(plan.value("language").toString());
+    if (grouped) {
+        data = FileGroup::execute(plan, *workspace, stop);
+    } else if (graph) {
         const auto scope = searchScope(plan, *grammar);
         auto raw = callGraph(plan, *workspace, scope, globs, *grammar, stop);
         if (const auto* error = std::get_if<QString>(&raw)) {
@@ -443,71 +448,12 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, co
         if (!data.contains("status")) {
             search.finish(data);
         }
-    } else if (strategy == "structural_search" || strategy == "batch_search") {
+    } else if (spec->operation == Op::Definitions) {
         data = definitions(plan, *workspace, *grammar, globs, stop);
     } else {
         return failure("unsupported", "Unsupported search strategy");
     }
-    if (data.contains("status")) {
-        data.insert("plan", plan);
-        return data;
-    }
-    QJsonObject evidence;
-    const auto limits = data.value("limitsReached").toArray();
-    bool empty = data.value("empty").toBool();
-    bool unresolved = false;
-    if (graph) {
-        for (const auto* key : { "nodes", "edges", "ambiguous", "unresolved" }) {
-            evidence.insert(key, data.value(key));
-        }
-        unresolved = !data.value("unresolved").toArray().isEmpty() || !data.value("ambiguous").toArray().isEmpty();
-        empty = data.value("edges").toArray().isEmpty() && !unresolved;
-    } else if (outline || lookup) {
-        data.insert(
-            "scope",
-            QJsonObject { { "files", QJsonArray { plan.value("file") } },
-                          { "filesRead", 1 },
-                          { "treeBuilds", 1 },
-                          { "filesTruncated", false } });
-        if (lookup) {
-            evidence = data.value("evidence").toObject();
-        } else {
-            if (data.contains("issue")) {
-                data.insert(
-                    "diagnostics",
-                    QJsonArray { QJsonObject { { "path", plan.value("file") }, { "message", data.value("issue") } } });
-            }
-            evidence.insert("entries", data.value("entries"));
-            empty = data.value("entries").toArray().isEmpty();
-        }
-    } else if (metrics) {
-        evidence = data.value("evidence").toObject();
-    } else {
-        evidence.insert("items", data.value("items"));
-    }
-    const bool partial = data.value("incomplete").toBool() || data.value("hasSyntaxErrors").toBool();
-    const bool clipped = data.value("truncated").toBool();
-    const auto status = statusFor(partial, clipped, empty);
-    QString next = "cite";
-    if (partial) {
-        next = "reportPartial";
-    } else if (clipped) {
-        next = "reportClipping";
-    } else if (unresolved) {
-        next = "separateUnresolved";
-    }
-    auto reply = result(status, next);
-    reply.insert("plan", plan);
-    reply.insert("scanned", data.value("scope"));
-    reply.insert("evidence", evidence);
-    reply.insert("limitsReached", limits);
-    reply.insert("unresolvedDispatch", unresolved);
-    reply.insert("clipped", clipped);
-    reply.insert("hasSyntaxErrors", data.value("hasSyntaxErrors").toBool());
-    if (!data.value("diagnostics").toArray().isEmpty()) {
-        reply.insert("diagnostics", data.value("diagnostics"));
-    }
-    return reply;
+    return SearchResult::finish(plan, std::move(data), spec->operation);
 }
 
 } // namespace treemcp::SearchPlan

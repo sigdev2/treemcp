@@ -1,0 +1,75 @@
+#ifndef TREEMCP_SEARCHCATALOG_HPP
+#define TREEMCP_SEARCHCATALOG_HPP
+
+#include <QFlags>
+#include <QStringList>
+
+class QJsonObject;
+
+namespace treemcp::SearchCatalog {
+
+enum class Operation {
+    Outline = 1,
+    Callers = 2,
+    Callees = 4,
+    Definitions = 8,
+    NodeAt = 16,
+    Metrics = 32
+};
+using Operations = QFlags<Operation>;
+
+enum class Input {
+    File,
+    FileOrScope,
+    FileOrItems,
+    CallRoot
+};
+
+struct Spec {
+    Operation operation;
+    const char* name;
+    Input input;
+    const char* strategy;
+    const char* fields;
+};
+
+enum class Value {
+    Text,
+    List,
+    Number,
+    Flag,
+    Item
+};
+enum class Requirement {
+    None,
+    Scope,
+    DetailOrOutline
+};
+
+struct SearchOption {
+    const char* flag;
+    const char* field;
+    const char* description;
+    Operations operations;
+    Value value = Value::Text;
+    int defaultValue = -1;
+    Requirement requirement = Requirement::None;
+};
+
+const Spec* find(const QString& name);
+QStringList names(Operations supported);
+QStringList names();
+const QList<SearchOption>& options();
+// Cross-check the embedded MCP fields against the native CLI and planner.
+bool matchesSchema(const QJsonObject& properties);
+
+// Called only after validation and default expansion.
+struct Work {
+    bool graph;
+    bool files;
+    int cost;
+};
+Work work(const QJsonObject& plan);
+
+} // namespace treemcp::SearchCatalog
+#endif // TREEMCP_SEARCHCATALOG_HPP

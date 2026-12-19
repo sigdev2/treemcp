@@ -1,6 +1,7 @@
 #include "Session.hpp"
 #include "SearchProfile.hpp"
 
+#include "SearchCatalog.hpp"
 #include "Tools.hpp"
 
 #include <algorithm>
@@ -371,8 +372,8 @@ std::optional<QJsonObject> Session::schedule(
         return Tools::dataReply(id, { { "released", true } });
     }
     const bool batch = name == "batch_search";
-    const bool preview = args.value("dryRun").toBool();
-    const bool graph = !preview && args.value("strategy") == "call_graph";
+    const auto planned = name == "symbol_search" ? SearchCatalog::work(args) : SearchCatalog::Work {};
+    const bool graph = planned.graph;
     if (graph && std::any_of(active.cbegin(), active.cend(), [](const auto& work) { return work->graph; })) {
         return JsonRpc::error(id, -32001, QStringLiteral("Call graph already at capacity"));
     }
@@ -387,18 +388,15 @@ std::optional<QJsonObject> Session::schedule(
         return name == "symbol_search" ? Tools::planDeadline(id) : Tools::deadlineReply(id);
     }
     // Charge normalized work before retaining arguments. Workers, not queue entries, own parse buffers.
-    const bool scoped = args.contains("paths") || args.contains("scope");
-    const bool sourceFile = !preview && (scoped || args.contains("path") || args.contains("file"));
+    const bool scoped = args.contains("paths");
+    const bool sourceFile = planned.files || scoped || args.contains("path");
     const int extraBlocks = sourceFile ? static_cast<int>((workspace.maxFileBytes - 1) / MAX_FILE_BYTES) : 0;
-    const int items = batch ? static_cast<int>(args.value("queries").toArray().size())
-                            : static_cast<int>(args.value("kinds").toArray().size());
-    const int weight = preview                  ? 1
-        : graph                                 ? 12
-        : batch                                 ? 6
+    const int weight = planned.cost             ? planned.cost
+        : batch                                 ? 6 + static_cast<int>(args.value("queries").toArray().size())
         : scoped                                ? 4
         : sourceFile || args.contains("source") ? 2
                                                 : 1;
-    const int cost = weight + items + extraBlocks + static_cast<int>(frameBytes / 65536);
+    const int cost = weight + extraBlocks + static_cast<int>(frameBytes / 65536);
     const qsizetype outputBytes = batch ? args.value("maxResponseBytes").toInt()
         : checking                      ? 64 * 1024
                                         : Tools::MAX_RESPONSE_BYTES;

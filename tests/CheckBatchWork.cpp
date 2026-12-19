@@ -22,8 +22,9 @@ std::atomic_int reads = 0;
 std::atomic_int builds = 0;
 std::atomic_int liveTrees = 0;
 std::atomic_bool ownershipError = false;
-// Each text file in this fixture is parsed exactly once before its worker takes another job.
-thread_local bool hasSource = false;
+// A shared header may be parsed once per requested grammar from one live buffer.
+thread_local int parsesOnNextRead = 1;
+thread_local int pendingParses = 0;
 thread_local const TSTree* ownedTree = nullptr;
 using Clock = std::chrono::steady_clock;
 constexpr auto SEARCH_DEADLINE = Clock::time_point {} + std::chrono::seconds(1);
@@ -78,10 +79,11 @@ extern "C" ssize_t __wrap_read(int fd, void* buffer, size_t size)
 {
     const bool start = lseek(fd, 0, SEEK_CUR) == 0;
     if (start) {
-        if (hasSource || ownedTree) {
+        if (pendingParses || ownedTree) {
             ownershipError = true;
         }
-        hasSource = true;
+        pendingParses = parsesOnNextRead;
+        parsesOnNextRead = 1;
         ++reads;
     }
     const auto bytes = __real_read(fd, buffer, size);
@@ -94,10 +96,10 @@ extern "C" ssize_t __wrap_read(int fd, void* buffer, size_t size)
 extern "C" TSTree*
     __wrap_ts_parser_parse_with_options(TSParser* parser, const TSTree* previous, TSInput input, TSParseOptions options)
 {
-    if (!hasSource || ownedTree) {
+    if (pendingParses <= 0 || ownedTree) {
         ownershipError = true;
     }
-    hasSource = false;
+    --pendingParses;
     ++builds;
     if (injectFailure != Failure::None && firstByte == 'a') {
         firstParked.release();
@@ -350,6 +352,35 @@ int main()
     if (metrics.value("status") != "complete" || reads != 4 || builds != 4 || liveTrees != 0 || ownershipError) {
         return 1;
     }
+    QJsonArray group {
+        QJsonObject { { "id", "a" }, { "file", "api.h" }, { "language", "c" } },
+        QJsonObject { { "id", "b" }, { "file", "a.py" } },
+        QJsonObject { { "id", "c" }, { "file", "api.h" }, { "language", "cpp" } },
+        QJsonObject { { "id", "d" }, { "file", "a.py" } }
+    };
+    reads = builds = 0;
+    args = { { "operation", "outline" }, { "projectRoot", directory.path() }, { "items", group }, { "dryRun", true } };
+    if (search().value("status") != "planned" || reads || builds) {
+        return 1;
+    }
+    args.remove("dryRun");
+    group.append(group.first());
+    args.insert("items", group);
+    if (search().value("status") != "invalid" || reads || builds) {
+        return 1;
+    }
+    group.removeLast();
+    parsesOnNextRead = 2;
+    args.insert("items", group);
+    if (search().value("status") != "complete" || reads != 2 || builds != 3 || pendingParses || liveTrees || ownershipError) {
+        return 1;
+    }
+    cancelOnTreeRelease = &cancelled;
+    if (!call("symbol_search").isEmpty() || !cancelled || reads != 3 || builds != 4 || liveTrees || ownershipError) {
+        return 1;
+    }
+    cancelled = false;
+    cancelOnTreeRelease = nullptr;
     // The root also occurs in both selectors. No tree can survive a request.
     args = { { "operation", "callers" }, { "file", "a.py" }, { "scope", scope },
              { "target", "leaf" }, { "projectRoot", directory.path() } };

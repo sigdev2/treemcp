@@ -43,11 +43,15 @@ add_library(treemcp_core STATIC
     src/mcp/StdioServer.cpp
     src/mcp/Tools.cpp
     src/search/BatchSearch.cpp
+    src/search/SearchCatalog.cpp
     src/search/SearchPlan.cpp
+    src/search/SearchResult.cpp
     src/search/NodeAt.cpp
     src/search/FileMetrics.cpp
     src/search/QueryExplanation.cpp
     src/search/Definitions.cpp
+    src/search/DeclarationSelector.cpp
+    src/search/FileGroup.cpp
     src/search/CallGraph.cpp
     src/search/GraphIndex.cpp
     src/search/FileSkeleton.cpp

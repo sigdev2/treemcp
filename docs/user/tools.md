@@ -45,13 +45,13 @@ call is needed. A CLI example using JSON follows.
 | Operation | Inputs | Evidence |
 | --- | --- | --- |
 | `definitions` | One `file` or a `scope`, optional `kinds`, `name` and `details`. | [Per-kind status and matches](#find-definitions-by-name) in `evidence.items`. |
-| `node_at` | One `file`, explicit `language` and a byte position. | [Named node, parents and optional children or text](#inspect-a-syntax-node). |
-| `metrics` | One `file` or a `scope`, optional `details`. | [Line counts, declarations and complexity](#measure-source-code) in `evidence.totals`, with file and function breakdowns. |
-| `outline` | One `file` | [Signatures and lexical parents](#outline-a-file) in `evidence.entries`. |
+| `node_at` | One `file` and a byte position. | [Named node, parents and optional children or text](#inspect-a-syntax-node). |
+| `metrics` | One `file` or a `scope`, optional `details` or scoped `totalsOnly`. | [Line counts, declarations and complexity](#measure-source-code) in `evidence.totals`, with file and function breakdowns. |
+| `outline` | One `file` or a list of `items` | [Signatures and lexical parents](#outline-a-file) in `evidence.entries` or grouped `evidence.results`. |
 | `callers`, `callees` | Definition `file`, search `scope` and `target` | [Calls](#trace-callers-and-callees) in `evidence.nodes` and `evidence.edges`, plus ambiguous and unresolved sites. |
 
-Specify `language` for `node_at`, any `scope` without a `file`, and unknown extensions.
-Other operations infer the grammar from the `file` extension when possible.
+Specify `language` for any `scope` without a `file` and unknown extensions.
+All six operations infer the grammar from an unambiguous file extension.
 C++ headers with `.hpp`, `.hh` and `.hxx` extensions need no language flag,
 even with a simple target name. For example, use
 `treemcp search callers --file lib/cache.hpp --scope lib --target clear`.
@@ -116,6 +116,7 @@ runtime callers.
 
 ```sh
 treemcp search metrics --file src/worker.py --details
+treemcp search metrics --scope src --language python --totals-only
 treemcp search metrics --language python --scope src --exclude 'src/generated/**' --max-files 50
 ```
 
@@ -125,9 +126,15 @@ For MCP use `symbol_search` with the project root. For CLI JSON omit `projectRoo
 {"projectRoot":"/work/app","operation":"metrics","language":"python","scope":"src","details":true,"maxEntries":100}
 ```
 
-Read `evidence.totals` for the whole selection. A scope also returns
-`evidence.files` in scan order. Overlapping paths count once. For a review
-request `details` to list functions with path, qualified name, declaration
+Read `evidence.totals` for the whole selection. By default a scope also
+returns `evidence.files` in scan order. Use `totalsOnly: true` or
+`--totals-only` for combined counts. This option requires a scope and
+excludes function details. It skips the per-file result list and its
+`fileBytes` limit. The same files contribute to totals and `scanned`.
+File limits and parser diagnostics can still make totals partial.
+Overlapping paths count once.
+
+For a review request `details` to list functions with path, qualified name, declaration
 range, physical `lines`, `complexity` and `maxNesting`. Start with functions
 that combine deep nesting and many decisions. Use the ranges to inspect
 them before recommending changes.
@@ -246,15 +253,26 @@ After every kind has overflowed its result budget, the scan stops.
 `maxMatches` entries leaves the group open until the next match or the end
 of the scan. Metrics continue to count files even when details are clipped.
 
+### Use the same coordinates across searches
+
+Request `explicitRanges: true` or `--explicit-ranges` on `definitions`
+or `outline` to replace `range` with the available named ranges.
+Use `nameRange.startByte` with `node_at`. Use `declarationRange.startByte`
+with the target name for `callers` or `callees`. A decorator or template
+can start before the name. For declarations this option enables the
+outline extractor even when signatures are omitted. Spelling-only
+matches such as imports have only `nameRange`. Anonymous outline entries
+have only `declarationRange`. Without the option, `range` still denotes
+the spelling in definitions and the declaration in outlines.
+
 ## Inspect a syntax node
 
 ```sh
 treemcp search node_at --language python --file src/worker.py --row 1 --column 8 --max-text-bytes 32
 ```
 
-For MCP add the absolute `projectRoot` to the following JSON. Use an explicit
-grammar. Pass either a previous result's `startByte` or a zero-based row
-and UTF-8 byte column. LF starts the next row after its byte. CR counts as
+For MCP add the absolute `projectRoot` to the following JSON. Pass either
+a previous result's `startByte` or a zero-based row and UTF-8 byte column. LF starts the next row after its byte. CR counts as
 a byte. A column past the LF, a position past EOF or a UTF-8 continuation
 byte returns `invalid`. A dry run checks argument shape and startup limits.
 Only a live lookup can check the file's byte boundaries.
@@ -529,6 +547,38 @@ It does not evaluate macros, resolve types or decide visibility.
 The bundled C++ grammar can report recovery on a valid braced default such
 as `Config options = {}`. The signature retains the braces and following
 parameters. Treat the flag as a parser diagnostic.
+
+### Outline several files
+
+For independent overviews use one request with 1 to 16 items and unique
+nonblank IDs of up to 128 UTF-8 bytes. For example, from the checkout run
+
+```sh
+treemcp --workspace-root "$PWD/tests/fixtures/opencode" search outline --item src/worker.py --item src/task.py
+```
+
+Each `--item` supplies a file. The CLI assigns string IDs starting at
+`"1"`. For custom IDs or ambiguous extensions use JSON. Add `projectRoot`
+for MCP. Supply `file` and any `language` inside each item.
+
+```json
+{"operation":"outline","items":[{"id":"worker","file":"src/worker.py"},{"id":"task","file":"src/task.py"}],"explicitRanges":true}
+```
+
+Match `evidence.results` to `plan.items` by ID. Results follow input
+order. Each `parent` index refers to that item's own entries. A malformed
+item invalidates the request before reads. A read or parse failure returns
+`failed` for the affected items and `partial` overall. An item with syntax
+recovery can return provisional entries. Check each item's status.
+
+Identical file paths share a read and each file and grammar pair shares
+one parse. The common `maxEntries` applies to each item and
+`maxSignatureBytes` to each signature. A shared 192 KiB entry budget
+is spent by first occurrence of each file, then grammar, then matching
+items. The last list can be clipped. Remaining items report `skipped`.
+The whole call shares one deadline and a 16 KiB normalized plan limit.
+The item limit is independent of `--max-batch-queries`. For several
+custom patterns over shared paths use [batch search](#batch-search).
 
 ## Trace callers and callees
 

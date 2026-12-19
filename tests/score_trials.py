@@ -25,7 +25,13 @@ def expected_results(server, root, fixtures):
     results = {}
     for name, task in TASKS.items():
         results[name] = []
-        for args in task.requests:
+        alternatives = list(task.requests)
+        if name == "partial":
+            # Older baseline packages support only the per-file form.
+            help_text = subprocess.run([server, "--help"], capture_output=True, check=True, timeout=10).stderr
+            if b"--totals-only" in help_text:
+                alternatives.append(dict(task.requests[0], totalsOnly=True))
+        for args in alternatives:
             output = subprocess.check_output([server, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
                                              input=json.dumps(args).encode(), timeout=10)
             data = json.loads(output)
@@ -61,7 +67,7 @@ def arguments(call, record, cli):
             key = "kinds"
         if key in args:
             raise ValueError("Repeated argument")
-        if key == "details" and not sep:
+        if key in ("details", "totalsOnly") and not sep:
             args[key] = True
         else:
             raw = value if sep else options.pop(0)

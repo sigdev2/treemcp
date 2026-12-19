@@ -207,3 +207,118 @@ read control also opened a stream that closed without final usage.
 The totals exclude those streams. Wall time includes client startup and
 varied with concurrent tests. No latency threshold depends on these
 model timings.
+
+## Shared API follow-up
+
+We compared the Windows Release package from `00b119f` with an updated
+build that accepts grouped outlines, explicit ranges and aggregate
+metrics. On the nine language fixtures in `tests/check_symbols.py`, both
+versions returned identical `languages` results, 54 identical previews
+and 54 identical search results for the existing inputs. Of these,
+45 were complete and 9 were empty. The Linux counters measured two
+reads and three parses for four outline items. A repeated Python path shared one parse. A shared
+header used separate C and C++ trees. Neither duplicate IDs nor a
+preview opened a file.
+
+### Size of aggregate results
+
+Compare the compact CLI JSON in UTF-8, excluding the trailing newline.
+The Python directory contained `many/module000.py` through
+`many/module099.py`. Each contained one line such as
+`def f007(): return 7` with an LF ending. The second case used the
+C++ sources under `src` in the updated checkout. After removing
+`evidence.files` and the two mode differences in the plan, the results
+matched, including scan counts, diagnostics and limits.
+
+| Input | Status | Default bytes | With `--totals-only` | Reduction |
+| --- | --- | ---: | ---: | ---: |
+| 100 Python files | Complete | 23,695 | 2,602 | 89.0% |
+| 68 C++ files | Partial, 9 parser diagnostics | 17,256 | 3,236 | 81.2% |
+
+The smaller reply still includes paths in `scanned.files`. Both forms
+analyze the same sources. The test in `tests/check_analysis.py` also covers a
+410-file scan that hits the per-file display limit only in the default mode.
+
+On the two API fixtures below, the two separate structured outline results
+took 1,564 bytes combined. One grouped result took 1,465 bytes with the
+same entries. Including the text copies, MCP result objects shrank from
+3,474 to 3,210 bytes. The sum of the eight compact MCP input schemas in
+single-project mode grew from 8,950 to 9,782 bytes. Clients that load
+all schemas pay for the additional options even on unrelated tasks.
+
+### Paired tasks
+
+We used two phrasings per task on direct MCP and standalone CLI in
+fresh OpenCode sessions. The second phrasing ran from a subdirectory.
+We kept the project root, fixtures, model settings and paired seeds
+fixed. In addition to the [sample project](../../tests/fixtures/opencode)
+and [trial fixtures](../../tests/trial_cases.py), `lib` contained 24
+Python files, each with one comment line, a two-line function and a
+blank line. Two additional phrasings for the counts used the same
+sources and a separate baseline.
+
+| Task | Expected evidence and shortest route |
+| --- | --- |
+| Counts | One scoped Python `metrics` search in `lib`. Give 96 total lines, 48 code, 24 comment-only and 24 blank. |
+| Two APIs | Give `Worker` at row 0 and `refresh(self)` at row 1 in `src/worker.py` and `dispatch()` at row 0 in `src/task.py`. Two individual outlines on the baseline, one grouped outline on the updated build. |
+| Syntax | One `node_at` at row 1, byte column 8 in `src/worker.py`. Return `identifier`, `refresh` and its parent `function_definition`. |
+| Names | One Python function search under `src`. Include `refresh` and `dispatch` once each, with the locations above. |
+| Ambiguity | One C++ caller search under `flow` for `seal` in `flow/vault.h`. Show `Gauge::seal` at row 1 and `Vault::seal` at row 5 and ask which to trace. |
+
+The first revision reduced 24 calls to 20 on the original 20 sessions,
+but client-reported tokens grew from 314,309 to 324,478. Only two of
+four counts used aggregate mode. One answer added the categories to the
+total again. We shortened the skill and clarified how to report counts.
+
+The shorter skill reduced the cost of those 20 sessions to 291,468
+tokens. The comparison below includes the four additional counts.
+Client input includes cached tokens, instructions, schemas and tool
+results. Output includes reasoning. Times include client startup and
+overlap with other tests. There were no full-file reads.
+
+| Transport | Build | Sessions | Calls | Input | Output | Seconds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| MCP | Baseline | 12 | 15 | 224,862 | 10,376 | 267.24 |
+| MCP | Shorter skill | 12 | 13 | 213,995 | 8,872 | 257.75 |
+| CLI | Baseline | 12 | 14 | 146,782 | 9,641 | 202.44 |
+| CLI | Shorter skill | 12 | 13 | 130,732 | 10,173 | 220.14 |
+
+All four two-file requests returned the expected signatures, using
+eight calls before grouping and four afterwards. Their combined token
+cost fell from 60,771 to 57,357. Syntax, names and ambiguity each had
+four one-call answers with the requested facts on both builds. Extra
+syntax commentary was less reliable. Two baseline replies described a
+multi-line parent using columns on one row. One revised reply dropped
+`self` when volunteering a signature.
+
+For the eight counts the baseline returned all requested values eight
+times, with one extra search. One answer also claimed declaration details
+without evidence. All eight sessions with the shorter skill selected
+`totalsOnly`. Seven gave all four numbers. One CLI answer gave only
+the total. Both transports made an extra call on the last phrasing.
+The general instruction to cite individual declarations also appeared
+on aggregate questions. We clarified when to include declarations and
+asked for every requested category.
+
+We reran just the eight counts after that clarification. The client
+reported 120,253 input and 13,659 output tokens in 205.52 seconds,
+compared with 137,719 input and 11,129 output in 232.62 seconds on
+the baseline. All eight replies gave the four requested numbers.
+All four MCP sessions and three CLI sessions stopped at the first
+aggregate. The last CLI run repeated the scan for per-file counts
+and volunteered an incorrect function row. Neither metrics reply
+contained that location. The row was 1, after a comment.
+
+The final skill explicitly says that counts cannot establish declaration
+rows. We retested that last phrasing on both transports. Both answers gave
+the correct counts and used `definitions` for the correct row. MCP took
+two calls and CLI took three, including a redundant per-file scan. These
+two runs used 59,064 tokens in 86.89 seconds. On a new nested CLI phrasing
+the baseline used three calls, including a rejected flag, and the revised
+skill used one. Both gave the right counts. Usage fell from 33,856 to
+11,184 tokens and elapsed time from 31.94 to 13.73 seconds.
+
+The final change received targeted checks only. The aggregate question
+with an additional request for citation formatting remains sensitive to
+wording. Avoid asking for declaration locations when only counts matter.
+These small trials do not establish a general speed improvement.

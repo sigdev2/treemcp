@@ -59,7 +59,8 @@ bool decision(std::string_view type)
 FileMetrics::FileMetrics(const QJsonObject& options, const SearchStop& observer) :
         plan(options),
         stop(observer),
-        maxEntries(options.value("maxEntries").toInt())
+        maxEntries(options.value("maxEntries").toInt()),
+        perFile(options.contains("scope") && !options.value("totalsOnly").toBool())
 {
 }
 
@@ -178,7 +179,7 @@ QString FileMetrics::collect(TSNode root, const QByteArray& source, const QStrin
         return !stop.requested();
     });
     totals.merge(counts);
-    if (!filesFull && plan.contains("scope")) {
+    if (!filesFull && perFile) {
         auto file = counts.json();
         file.insert("path", path);
         filesFull = !SingleFile::appendEntry(files, file, fileBytes);
@@ -189,7 +190,7 @@ QString FileMetrics::collect(TSNode root, const QByteArray& source, const QStrin
 void FileMetrics::finish(QJsonObject& data) const
 {
     QJsonObject evidence { { "totals", totals.json() } };
-    if (plan.contains("scope")) {
+    if (perFile) {
         evidence.insert("files", files);
     }
     if (maxEntries) {

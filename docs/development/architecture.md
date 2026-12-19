@@ -147,9 +147,17 @@ The CLI maps `search` options to the same fields as `call symbol_search`.
 Both use the MCP descriptor with the transport-only `projectRoot` removed.
 The MCP worker resolves the root per call without modifying the workspace
 registry used by custom queries.
+`SearchCatalog` describes operations, input shapes, applicable flags,
+numeric defaults and scheduling cost. The catalog checks the embedded
+input fields at startup. The CLI uses the same flag descriptors.
+`LanguageRegistry` lists supported operations and kinds explicitly for
+each grammar. Discovery and validation use that same selection.
 `SearchPlan::prepare` checks cross-field constraints, normalizes defaults
-and assigns a strategy. Both modes use scheduler admission for MCP and
-exclude the absolute root from visible output. A dry run checks the syntax
+and assigns a strategy. Execution dispatches by operation. The strategy
+names in a definitions plan describe one or several built-in searches.
+The collector shares one parse across all kinds. `SearchResult` assembles
+the status, next action and evidence after execution. MCP schedules
+previews and searches. Both omit the absolute root from visible output. A dry run checks the syntax
 of the MCP root and skips workspace resolution and graph reservation.
 The worker compiles filters once, checking cancellation and the deadline
 between patterns. It returns the plan for a dry run or passes the compiled
@@ -187,10 +195,19 @@ display lists. Detail clipping never stops aggregation. Query explanations
 inspect the same validated `TSQuery` before it leaves the worker. They
 create no match cursor and open no source.
 
-Outlines reuse the skeleton extractor. Call traces share the graph admission
-slot. A unique definition needs no outline. For signature selection and
-ambiguous names the graph compares streamed declarations with indexed
-offsets on the same root tree. Only the displayed candidate list has an
+Outlines reuse the skeleton extractor. `FileGroup` groups ordered items
+first by path and then by grammar. It releases the current tree before
+another parse and the source before another read. Repeated items share
+the extracted outline. The group charges each returned list against
+192 KiB and reuses the extractor's byte count for lists that fit.
+A preview opens no files. `totalsOnly` skips the per-file metrics list
+while keeping the same analysis, diagnostics and scan accounting.
+
+Call traces share the graph admission slot. `DeclarationSelector` matches
+qualified names and declaration offsets from eligible candidates before
+rendering any signatures needed to disambiguate them. A unique definition
+needs no outline. For signature selection and ambiguous names the graph
+compares streamed declarations with indexed offsets on the same root tree. Only the displayed candidate list has an
 eight-entry limit. An incomplete candidate set cannot select an overload.
 The selected definition ID roots traversal over the requested paths.
 
@@ -241,7 +258,7 @@ actual arguments and declared bounds, not just its tool name.
 | Catalog/control | `languages` (retain existing control handling) |
 | Query-only | `query_validate` with or without explanation |
 | Single input | `syntax_tree`, `node_at`, outlines, single-file metrics and searches |
-| Scoped scan | Scoped `structural_search`, `symbol_search` including metrics |
+| Scoped scan | Scoped `structural_search`, `symbol_search` including metrics, grouped outlines with one additional unit per item |
 | Heavy aggregation | `batch_search`, call traces |
 
 Each file job occupies one of W worker slots, including an inline loan to

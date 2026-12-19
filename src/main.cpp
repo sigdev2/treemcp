@@ -3,6 +3,7 @@
 #include "JsonRpc.hpp"
 #include "Matches.hpp"
 #include "Scheduler.hpp"
+#include "SearchCatalog.hpp"
 #include "SearchPlan.hpp"
 #include "SelfCheck.hpp"
 #include "StdioServer.hpp"
@@ -80,52 +81,11 @@ QString restoreTextArguments(QStringList& args, const QStringList& options, [[ma
     return {};
 }
 
-enum class Value {
-    Text,
-    List,
-    Number,
-    Flag
-};
-struct SearchOption {
-    const char* flag;
-    const char* field;
-    const char* description;
-    Value value = Value::Text;
-};
-
-constexpr SearchOption SEARCH_OPTIONS[] = {
-    { "file", "file", "One project-relative file. For calls, the definition file." },
-    { "scope", "scope", "File or directory to search. Repeat to combine scopes.", Value::List },
-    { "language",
-      "language",
-      "Grammar ID. Required for node_at, scopes without --file, and unknown or ambiguous extensions." },
-    { "kind", "kinds", "Definition kind. Repeat to combine. See languages for supported kinds.", Value::List },
-    { "name", "name", "Exact local definition name." },
-    { "details", "details", "Include definition signatures or per-function metrics.", Value::Flag },
-    { "row", "row", "Zero-based source row for node_at.", Value::Number },
-    { "column", "column", "Zero-based UTF-8 byte column for node_at.", Value::Number },
-    { "max-ancestors", "maxAncestors", "Named parents for node_at.", Value::Number },
-    { "max-children", "maxChildren", "Named children for node_at.", Value::Number },
-    { "max-text-bytes", "maxTextBytes", "Include up to this many bytes of node text.", Value::Number },
-    { "target", "target", "Name of the caller or callee to start from." },
-    { "signature", "signature", "Select an overload by signature." },
-    { "start-byte", "startByte", "UTF-8 byte offset for node_at or overload selection.", Value::Number },
-    { "depth", "depth", "Call depth (default: 1).", Value::Number },
-    { "include", "include", "Include matching files. Repeat for more patterns.", Value::List },
-    { "exclude", "exclude", "Exclude matching paths. Repeat for more patterns.", Value::List },
-    { "max-files", "maxFiles", "File budget including the definition file.", Value::Number },
-    { "max-matches", "maxMatches", "Match limit per definition kind.", Value::Number },
-    { "max-entries", "maxEntries", "Maximum outline entries or detailed functions.", Value::Number },
-    { "max-signature-bytes", "maxSignatureBytes", "UTF-8 byte limit per signature.", Value::Number },
-    { "max-nodes", "maxNodes", "Maximum graph nodes.", Value::Number },
-    { "max-edges", "maxEdges", "Maximum graph edges and unresolved sites.", Value::Number },
-    { "deadline-ms", "deadlineMs", "Search deadline in milliseconds.", Value::Number },
-    { "dry-run", "dryRun", "Show the normalized plan without reading source files.", Value::Flag }
-};
+using treemcp::SearchCatalog::Value;
 
 bool searchOptions(const QCommandLineParser& parser, QJsonObject& request, QTextStream& diagnostics)
 {
-    for (const auto& option : SEARCH_OPTIONS) {
+    for (const auto& option : treemcp::SearchCatalog::options()) {
         const auto flag = QString::fromLatin1(option.flag);
         if (!parser.isSet(flag)) {
             continue;
@@ -136,7 +96,13 @@ bool searchOptions(const QCommandLineParser& parser, QJsonObject& request, QText
         }
         const auto values = parser.values(flag);
         const auto key = QString::fromLatin1(option.field);
-        if (option.value == Value::List) {
+        if (option.value == Value::Item) {
+            QJsonArray items;
+            for (const auto& file : values) {
+                items.append(QJsonObject { { "id", QString::number(items.size() + 1) }, { "file", file } });
+            }
+            request.insert(key, items);
+        } else if (option.value == Value::List) {
             request.insert(key, QJsonArray::fromStringList(values));
         } else if (option.value == Value::Flag) {
             request.insert(key, true);
@@ -283,10 +249,10 @@ int main(int argc, char* argv[])
     arguments.addPositionalArgument(
         QStringLiteral("search"),
         QStringLiteral("Find definitions or syntax nodes, measure or outline code, or trace calls."),
-        QStringLiteral("[search %1]").arg(treemcp::SearchPlan::operations().join('|')));
+        QStringLiteral("[search %1]").arg(treemcp::SearchCatalog::names().join('|')));
     QStringList textFlags { "--workspace-root" };
-    for (const auto& option : SEARCH_OPTIONS) {
-        if (option.value == Value::Text || option.value == Value::List) {
+    for (const auto& option : treemcp::SearchCatalog::options()) {
+        if (option.value == Value::Text || option.value == Value::List || option.value == Value::Item) {
             textFlags.append("--" + QString::fromLatin1(option.flag));
         }
         arguments.addOption(QCommandLineOption(

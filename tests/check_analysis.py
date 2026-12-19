@@ -168,6 +168,10 @@ def check(binary, root, request):
     assert metrics("empty", **scope, include=["*.rs"])["evidence"]["totals"] == zero
     partial = metrics("partial", **scope, maxFiles=1)
     assert partial["limitsReached"] == ["maxFiles"] and partial["evidence"]["totals"] == evidence["totals"]
+    limited = metrics("partial", **scope, totalsOnly=True, maxFiles=1)
+    assert limited["scanned"] == partial["scanned"] and limited["diagnostics"] == partial["diagnostics"]
+    assert limited["evidence"] == {"totals": partial["evidence"]["totals"]}
+    assert metrics("empty", **scope, totalsOnly=True, include=["*.rs"])["evidence"] == {"totals": zero}
     write(root, "mixed.c", '/* note\r\n\nend */ int x; // tail\r\n\t\nchar *s = "/*";\n// last')
     assert metrics(file="mixed.c")["evidence"]["totals"] == dict(zero, totalLines=6, commentLines=3, codeLines=2,
                                                                  blankLines=1, declarations=2)
@@ -188,6 +192,16 @@ def check(binary, root, request):
     many = metrics("clipped", scope="many", language="python", maxFiles=500)
     assert many["limitsReached"] == ["fileBytes"] and many["scanned"]["treeBuilds"] == 410
     assert len(many["evidence"]["files"]) < 410 and many["evidence"]["totals"] == dict(zero, codeLines=410, totalLines=410)
+    compact = dict(scope="many", language="python", maxFiles=500, totalsOnly=True)
+    totals = metrics(**compact)
+    assert totals["plan"] == metrics("planned", **compact, dryRun=True)["plan"]
+    assert totals["plan"]["fields"] == "totals" and not totals["limitsReached"]
+    assert totals["scanned"] == many["scanned"] and totals["evidence"] == {"totals": many["evidence"]["totals"]}
+    assert json.loads(subprocess.check_output([binary, "--workspace-root", root, "search", "metrics",
+                      "--scope", "many", "--language", "python", "--max-files", "500", "--totals-only"])) == totals
+    for invalid in (dict(file=file, totalsOnly=True), dict(compact, details=True), dict(compact, maxEntries=2)):
+        metrics("invalid", **invalid)
+        metrics("invalid", **invalid, dryRun=True)
     path.unlink()
     metrics("failed", **args)
     for bad in ({}, dict(file=file, scope="src"), dict(file="file.h"), dict(file="../outside.py"),

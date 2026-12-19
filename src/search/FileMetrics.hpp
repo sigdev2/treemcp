@@ -40,6 +40,7 @@ private:
     const QJsonObject plan;
     const SearchStop& stop;
     const int maxEntries;
+    const bool perFile;
     Counts totals;
     QJsonArray files;
     QJsonArray functions;
