@@ -1,5 +1,6 @@
 #include "FileGroup.hpp"
 
+#include "DeclarationSource.hpp"
 #include "FileSkeleton.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
@@ -8,6 +9,7 @@
 #include "Workspace.hpp"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 
 #include <algorithm>
 #include <utility>
@@ -67,6 +69,29 @@ public:
         partial = true;
         for (auto pos : parse.positions) {
             rows[pos] = { { "status", "failed" }, { "message", message }, { "absenceSupported", false } };
+        }
+    }
+
+    void source(const Parse& parse, const QList<QJsonObject>& values)
+    {
+        for (qsizetype i = 0; i < values.size(); ++i) {
+            const auto& row = values.at(i);
+            const auto bytes = QJsonDocument(row).toJson(QJsonDocument::Compact).size();
+            if (bytes > remaining) {
+                remaining = 0;
+                break;
+            }
+            remaining -= bytes;
+            const auto status = row.value("status");
+            partial |= status != "complete" && status != "clipped";
+            hasSyntaxErrors |= row.value("hasSyntaxErrors").toBool();
+            clipped |= row.value("clipped").toBool();
+            for (const auto limit : row.value("limitsReached").toArray()) {
+                if (!reached.contains(limit)) {
+                    reached.append(limit);
+                }
+            }
+            rows[parse.positions.at(i)] = row;
         }
     }
 
@@ -194,6 +219,21 @@ QJsonObject execute(const QJsonObject& plan, const Workspace& workspace, const S
             if (!recorded) {
                 scanned.append(file.path);
                 recorded = true;
+            }
+            if (plan.value("operation") == "source") {
+                QList<QJsonObject> selectors;
+                for (auto pos : parse.positions) {
+                    selectors.append(items.at(pos).toObject());
+                }
+                results.source(
+                    parse,
+                    declarationSources(
+                        ts_tree_root_node(tree.get()),
+                        *bytes,
+                        selectors,
+                        plan.value("maxTextBytes").toInt(),
+                        stop));
+                continue;
             }
             auto options = plan;
             options.insert("language", parse.language);

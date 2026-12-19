@@ -23,6 +23,19 @@ QString DeclarationSelector::normalize(QJsonObject& args)
     return {};
 }
 
+bool DeclarationSelector::matchesSignature(const QString& text, const QString& signature)
+{
+    return signature.isEmpty() || text == signature || text.endsWith(" " + signature);
+}
+
+QJsonObject DeclarationSelector::candidate(const QString& qualified, const QString& signature, const TSRange& range)
+{
+    return { { "qualifiedName", qualified },
+             { "signature", signature },
+             { "startRow", qint64 { range.start_point.row } },
+             { "startByte", qint64 { range.start_byte } } };
+}
+
 DeclarationSelector::DeclarationSelector(const QJsonObject& options, const QString& delimiter) :
         args(options),
         separator(delimiter),
@@ -97,16 +110,13 @@ QJsonObject DeclarationSelector::finish(
             }
             offsets.remove(offset);
             const auto text = QString::fromUtf8(decl.signature);
-            if (!signature.isEmpty() && text != signature && !text.endsWith(" " + signature)) {
+            if (!matchesSignature(text, signature)) {
                 return !offsets.isEmpty();
             }
             ++selected;
             rootId = id;
             if (candidates.size() < 8) {
-                candidates.append(QJsonObject { { "qualifiedName", decl.qualified },
-                                                { "signature", text },
-                                                { "startRow", qint64 { decl.range.start_point.row } },
-                                                { "startByte", qint64 { offset } } });
+                candidates.append(DeclarationSelector::candidate(decl.qualified, text, decl.range));
             } else {
                 clipped = true;
             }

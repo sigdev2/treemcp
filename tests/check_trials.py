@@ -10,7 +10,7 @@ import tempfile
 from check_workspace import wire_session
 from paired_trials import grammar_scenarios, scenarios
 from score_trials import (accepted, compare, expected_results, grammar_results, impact_results, include_original,
-                          overview_costs, score)
+                          overview_costs, score, source_results)
 from trial_cases import SOURCES, TASKS, trials
 from grammar_trials import LANGUAGES, cases
 
@@ -19,6 +19,15 @@ def check(binary, root):
     expected = expected_results(binary, root, Path(__file__).parent / "fixtures/opencode")
     grammars = grammar_results(binary, root, cases())
     impact = impact_results(binary, root)
+    source = source_results(binary, root)
+    net = "def net(n):\n    return rebate(n) + 7"
+    assert source["known"][0][1]["evidence"]["source"]["text"] == net
+    for _, data in source["together"]:
+        rows = data["evidence"]["results"]
+        assert [row["source"]["text"] for row in rows] == [net, "def tax(n):\n    return 3 * n"]
+        assert [row["source"]["declarationRange"]["startRow"] for row in rows] == [0, 0]
+    helper = source["dependent"][1][0][1]["evidence"]["source"]
+    assert helper["text"] == "def rebate(n):\n    return n // 4" and helper["declarationRange"]["startRow"] == 3
     direct = impact["direct"][0][1]["evidence"]
     assert "impact" not in direct
     related = impact["related"][0][1]["evidence"]
@@ -32,7 +41,8 @@ def check(binary, root):
         assert change["evidence"]["affectedFiles"] == ["billing/api.py", "billing/bridge.py"]
         assert [i["edgePath"] for i in change["evidence"]["impact"]] == [[], [0]]
     with wire_session(binary, root, cwd=root / "modules") as (_, _, request):
-        for alternatives in (*expected.values(), *impact.values()):
+        for alternatives in (*expected.values(), *impact.values(), *source["dependent"], source["together"],
+                             source["separate"][1]):
             for args, result in alternatives:
                 call = dict(name="symbol_search", arguments=dict(args, projectRoot=str(root)))
                 assert request("tools/call", call)["structuredContent"] == result
@@ -93,6 +103,36 @@ def check(binary, root):
 
     tokens = dict(input=10, output=4, reasoning=5, cache=dict(read=6, write=7))
     state = dict(status="completed", metadata={"metadata": {"truncated": False}})
+    for name in ("dependent", "separate", "together"):
+        calls = []
+        record = dict(workspace=str(root), server=str(binary))
+        steps = source[name] if name != "together" else (source[name],)
+        for index, alternatives in enumerate(steps):
+            args, data = alternatives[0]
+            calls.append(dict(tool="treemcp_symbol_search", messageID=index, state=dict(
+                state, input=dict(args, projectRoot=str(root)), output=json.dumps(data))))
+        assert accepted(name, "mcp", record, calls, source[name])
+        assert not accepted(name, "mcp", record, calls + calls, source[name])
+        if name == "dependent":
+            calls[1]["messageID"] = 0
+            assert not accepted(name, "mcp", record, calls, source[name])
+        if name == "separate":
+            calls[1]["messageID"] = 0
+            calls[0]["state"]["time"] = dict(start=1, end=5)
+            calls[1]["state"]["time"] = dict(start=2, end=4)
+            assert accepted(name, "mcp", record, calls[::-1], source[name])
+            calls[1]["state"]["time"]["start"] = 0
+            assert not accepted(name, "mcp", record, calls, source[name])
+        if name == "together":
+            cli = shlex.join([binary.as_posix(), "--workspace-root", root.as_posix(), "search", "source",
+                              "--item", json.dumps(args["items"][0]), "--item", json.dumps(args["items"][1])])
+            step = dict(tool="shell", state=dict(state, input=dict(command=cli), output=json.dumps(data),
+                        metadata={"metadata": {"exit": 0, "truncated": False}}))
+            assert accepted(name, "cli", record, [step], source[name])
+            wrong = deepcopy(data)
+            wrong["evidence"]["results"].reverse()
+            step["state"]["output"] = json.dumps(wrong)
+            assert not accepted(name, "cli", record, [step], source[name])
     command = shlex.join([binary.as_posix(), "--workspace-root", root.as_posix(), "search", "metrics",
                           "--language", "python", "--scope", "review", "--max-files", "1"])
     shell = dict(tool="shell", messageID=2, state=dict(state, input=dict(command=command), output=json.dumps(partial),

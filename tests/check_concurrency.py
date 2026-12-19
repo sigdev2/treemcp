@@ -41,6 +41,8 @@ def check_deadlines(executable, root):
                               plan("definitions", file="big.py", kinds=["method", "variable", "import"]),
                               plan("outline", file="big.py"),
                               plan("outline", items=[dict(id="one", file="big.py")]),
+                              plan("source", file="big.py", target="root"),
+                              plan("source", items=[dict(id="one", file="big.py", target="root")]),
                               plan("tests", file="big.py", scope=".", target="root"),
                               plan("callers", impact=True, scope=".", changes=[dict(file="big.py", startByte=0)]),
                               plan("callees", file="big.py", scope=".", target="root")]:
@@ -48,6 +50,7 @@ def check_deadlines(executable, root):
             expired = request("tools/call", timed_request)["structuredContent"]
             assert expired["status"] == "failed" and expired["limitsReached"] == ["deadlineMs"]
         for spec in (plan("metrics", scope=".", language="python"),
+                     plan("source", items=[dict(id=str(i), file="big.py", target="root") for i in range(16)]),
                      plan("node_at", language="python", file="big.py", startByte=0),
                      plan("definitions", file="big.py"),
                      plan("definitions", file="big.py", details=True, kinds=["function", "variable"])):

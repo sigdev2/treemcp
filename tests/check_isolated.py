@@ -97,6 +97,11 @@ def check(package, tmp):
                 projectRoot="/work", operation="outline", file=f"api.{ext}")))["structuredContent"]
             assert result["status"] == "complete", result
             assert [e["signature"] for e in result["evidence"]["entries"] if e["kind"] == "function"] == [leaf, run]
+        selected = [dict(id=str(i), file="api.py", target="target") for i in range(2)]
+        sources = call(30, "tools/call", dict(name="symbol_search", arguments=dict(
+            projectRoot="/work", operation="source", items=selected)))["structuredContent"]
+        assert sources["scanned"]["treeBuilds"] == sources["scanned"]["filesRead"] == 1
+        assert [row["source"]["text"] for row in sources["evidence"]["results"]] == ["def target(): pass"] * 2
         for ident, args in [(6, dict(operation="node_at", language="python", startByte=4, maxTextBytes=6)),
                             (8, dict(operation="metrics", details=True)),
                             (7, dict(operation="definitions", kinds=["function", "variable"], details=True))]:

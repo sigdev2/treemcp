@@ -22,6 +22,22 @@ QString statusFor(bool partial, bool clipped, bool empty)
 
 QJsonObject finish(const QJsonObject& plan, QJsonObject data, SearchCatalog::Operation operation)
 {
+    using Op = SearchCatalog::Operation;
+    const auto singleFile = [&] {
+        return QJsonObject { { "files", QJsonArray { plan.value("file") } },
+                             { "filesRead", 1 },
+                             { "treeBuilds", 1 },
+                             { "filesTruncated", false } };
+    };
+    if (operation == Op::Source && !plan.contains("items") && data.contains("hasSyntaxErrors")) {
+        data.insert("scanned", singleFile());
+        if (data.contains("source")) {
+            const auto selected = data.take("source");
+            data.insert("evidence", QJsonObject { { "source", selected } });
+            data.insert("next", data.value("clipped").toBool() ? "reportClipping" : "cite");
+            data.insert("unresolvedDispatch", false);
+        }
+    }
     if (data.contains("status")) {
         data.insert("plan", plan);
         return data;
@@ -30,7 +46,6 @@ QJsonObject finish(const QJsonObject& plan, QJsonObject data, SearchCatalog::Ope
     const auto limits = data.value("limitsReached").toArray();
     bool empty = data.value("empty").toBool();
     bool unresolved = false;
-    using Op = SearchCatalog::Operation;
     if (plan.contains("items") || operation == Op::Metrics) {
         evidence = data.value("evidence").toObject();
     } else if (operation == Op::Callers || operation == Op::Callees || operation == Op::Tests) {
@@ -44,12 +59,7 @@ QJsonObject finish(const QJsonObject& plan, QJsonObject data, SearchCatalog::Ope
             (operation == Op::Tests ? data.value("tests").toArray().isEmpty() && data.value("hints").toArray().isEmpty()
                                     : data.value("edges").toArray().isEmpty());
     } else if (operation == Op::Outline || operation == Op::NodeAt) {
-        data.insert(
-            "scope",
-            QJsonObject { { "files", QJsonArray { plan.value("file") } },
-                          { "filesRead", 1 },
-                          { "treeBuilds", 1 },
-                          { "filesTruncated", false } });
+        data.insert("scope", singleFile());
         if (operation == Op::NodeAt) {
             evidence = data.value("evidence").toObject();
         } else {

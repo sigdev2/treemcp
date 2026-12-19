@@ -13,6 +13,8 @@ struct SearchStop;
 class DeclarationSelector {
 public:
     static QString normalize(QJsonObject& args);
+    static bool matchesSignature(const QString& text, const QString& signature);
+    static QJsonObject candidate(const QString& qualified, const QString& signature, const TSRange& range);
     DeclarationSelector(const QJsonObject& options, const QString& separator);
     void consider(qsizetype id, const QString& qualified, const TSRange& declaration);
     QJsonObject finish(

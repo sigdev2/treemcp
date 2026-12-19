@@ -35,7 +35,9 @@ echo '{"language":"python","query":"(identifier) @name","paths":["docs"]}' | tre
 For [names, signatures and calls](tools.md#plan-a-search), use a direct command.
 For example, `treemcp search definitions --language python --scope src`
 finds classes and functions. Run `treemcp search outline --file src/api.py`
-for one file's API. Supply `--workspace-root DIR` before `search` to
+for one file's API. For the implementation of a known function use
+`treemcp search source --file src/api.py --target answer`.
+Supply `--workspace-root DIR` before `search` to
 select a different project. The CLI runs independently of any MCP server.
 
 For JSON use `treemcp [--workspace-root DIR] call TOOL [--args JSON|-]`. The current

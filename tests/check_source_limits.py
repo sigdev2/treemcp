@@ -105,6 +105,13 @@ def check(program, root):
         outline = request("tools/call", plan())["structuredContent"]
         offset = outline["evidence"]["entries"][0]["range"]["startByte"]
         assert offset == len(prefix)
+        one = plan("source", target="target", startByte=offset)
+        selected = request("tools/call", one)["structuredContent"]
+        assert selected["evidence"]["source"]["text"] == "def target(): pass"
+        items = [dict(id="late", file="large.py", target="target", startByte=offset)]
+        many = dict(operation="source", projectRoot=str(root), items=items)
+        group = request("tools/call", dict(name="symbol_search", arguments=many))["structuredContent"]
+        assert group["evidence"]["results"][0]["source"] == selected["evidence"]["source"]
         position = plan("node_at", language="python", startByte=offset+4, maxTextBytes=6)
         node = request("tools/call", position)["structuredContent"]
         assert node["status"] == "complete" and node["evidence"]["node"]["text"] == "target"

@@ -106,6 +106,19 @@ def check_examples(root, binary, project):
                 raise ValueError(data)
             if data["plan"].get("totalsOnly") and set(evidence) != {"totals"}:
                 raise ValueError(data)
+        elif operation == "source":
+            grouped = "items" in data["plan"]
+            rows = evidence["results"] if grouped else [evidence]
+            names = ["Worker.refresh", "dispatch"] if grouped else ["Worker.refresh"]
+            if [r["source"]["qualifiedName"] for r in rows] != names:
+                raise ValueError(data)
+            for row in rows:
+                selected = row["source"]
+                bounds = selected["textRange"]
+                raw = (project / selected["path"]).read_bytes()
+                if (bounds != selected["declarationRange"] or selected["textTruncated"]
+                        or selected["text"].encode() != raw[bounds["startByte"]:bounds["endByte"]]):
+                    raise ValueError(data)
         elif operation == "outline" and "items" in data["plan"]:
             rows = evidence["results"]
             if ([row["id"] for row in rows] != [item["id"] for item in data["plan"]["items"]]
@@ -158,7 +171,7 @@ def check_examples(root, binary, project):
 
     user = root / "docs/user"
     cli = root / "integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md"
-    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (21, 8)), (cli, (12, 0))]:
+    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (23, 10)), (cli, (14, 0))]:
         text = page.read_text(encoding="utf-8")
         commands = [line for block in re.findall(r"^```sh\n(.*?)^```$", text, re.M | re.S)
                     for line in block.splitlines() if line.startswith(("treemcp ", "echo "))]

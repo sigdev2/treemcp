@@ -8,9 +8,14 @@
 
 #include <vector>
 
-namespace treemcp::Definitions {
+namespace treemcp {
+struct Declaration;
+namespace Definitions {
 
 inline constexpr int VERSION = 1;
+
+QString pattern(const QString& language, const QString& kind, bool details);
+bool accepts(const QString& kind, const Declaration& decl);
 
 struct Item {
     QString kind;
@@ -51,5 +56,6 @@ private:
     void add(Item& item, const QString& path, const TSRange& range, const QString& name, QJsonObject extra = {});
 };
 
-} // namespace treemcp::Definitions
+} // namespace Definitions
+} // namespace treemcp
 #endif // TREEMCP_DEFINITIONS_HPP

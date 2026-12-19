@@ -61,6 +61,7 @@ int main()
                               QStringLiteral("query_validate"),
                               QStringLiteral("node_at"),
                               QStringLiteral("outline"),
+                              QStringLiteral("source"),
                               QStringLiteral("tests"),
                               QStringLiteral("callers"),
                               QStringLiteral("callees") })
@@ -70,7 +71,7 @@ int main()
         for (const bool measure : { false, true }) {
             const QByteArray identifier = measure ? "expected" : "warmup";
             const QByteArray source =
-                (name == "outline" || graph || name == "definitions" || name == "metrics")
+                (name == "outline" || name == "source" || graph || name == "definitions" || name == "metrics")
                 ? "def " + identifier + "(): " + identifier + "()\ndef test_run(): " + identifier + "()"
                 : identifier;
             if (!file.open(QIODevice::WriteOnly) || file.write(source) != source.size()) {
@@ -87,10 +88,12 @@ int main()
                 args = query;
             }
             const bool planned = graph || name == "outline" || name == "definitions" || name == "node_at" ||
-                name == "metrics";
+                name == "metrics" || name == "source";
             if (planned) {
                 args = { { "operation", name }, { "file", "source.py" }, { "projectRoot", directory.path() } };
-                if (name == "metrics") {
+                if (name == "source") {
+                    args.insert("target", QString::fromLatin1(identifier));
+                } else if (name == "metrics") {
                     args.insert("details", true);
                 } else if (name == "node_at") {
                     args.insert("language", "python");
@@ -145,6 +148,8 @@ int main()
                 QJsonValue actual;
                 if (graph) {
                     actual = data.value("edges").toArray().at(0).toObject().value("spelling");
+                } else if (name == "source") {
+                    actual = data.value("source").toObject().value("qualifiedName");
                 } else if (name == "definitions") {
                     const auto items = data.value("items").toArray();
                     actual = items.at(1).toObject().value("matches").toArray().at(0).toObject().value("name");

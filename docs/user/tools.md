@@ -8,7 +8,7 @@ workspace mode's requirements and the active batch limit.
 
 | I want to…                                      | Tool                                                      | Arguments                                                                                           |
 | ----------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Find definitions, syntax nodes, file APIs, metrics, calls, related tests or affected files | [symbol_search](../../schemas/symbol_search.json) | `operation`, `file` or `scope`, and `target` or `changes` for graphs. [Examples](#plan-a-search) |
+| Find declarations, implementations, syntax nodes, file APIs, metrics, calls, related tests or affected files | [symbol_search](../../schemas/symbol_search.json) | `operation` with a file, scope or list of selections. [Examples](#plan-a-search) |
 | See which languages and extensions I can search | [languages](../../schemas/languages.json)                 | None                                                                                                |
 | [Check or explain a query](#explain-a-query)                  | [query_validate](../../schemas/query_validate.json)       | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset.                          |
 | Learn the node types in a snippet or file       | [syntax_tree](../../schemas/syntax_tree.json)             | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
@@ -48,22 +48,23 @@ call is needed. A CLI example using JSON follows.
 | `node_at` | One `file` and a byte position. | [Named node, parents and optional children or text](#inspect-a-syntax-node). |
 | `metrics` | One `file` or a `scope`, optional `details` or scoped `totalsOnly`. | [Line counts, declarations and complexity](#measure-source-code) in `evidence.totals`, with file and function breakdowns. |
 | `outline` | One `file` or a list of `items` | [Signatures and lexical parents](#outline-a-file) in `evidence.entries` or grouped `evidence.results`. |
+| `source` | One `file` and `target`, or a list of `items` | [Declaration text and ranges](#read-a-declaration) in `evidence.source` or grouped `evidence.results`. |
 | `callers`, `callees` | Definition `file`, search `scope` and `target` | [Calls](#trace-callers-and-callees) in `evidence.nodes` and `evidence.edges`, plus ambiguous and unresolved sites. |
 | `tests` | Same root and scope as `callers` | [Related tests](#find-related-tests), call paths and separate hints. |
 | `callers` with `impact` | A single root or ordered `changes`, plus `scope` | [Minimum hops, example paths and affected files](#review-change-impact). |
 
 Specify `language` for scopes without a root file and for unknown extensions.
-All seven operations infer the grammar from an unambiguous file extension.
+All eight operations infer the grammar from an unambiguous file extension.
 C++ headers with `.hpp`, `.hh` and `.hxx` extensions need no language flag,
 even with a simple target name. For example, use
 `treemcp search callers --file lib/cache.hpp --scope lib --target clear`.
-A `.h` header requires `c` or `cpp` unless a qualified call target such
+A `.h` header requires `c` or `cpp` unless a qualified target such
 as `Cache::clear` uniquely identifies C++. An explicit grammar must agree
 with the registered extension and any such qualification. The
 `languages` tool lists supported operations per grammar.
 
 `scope` accepts a project-relative path or a list of up to 64 paths. Repeat
-`--scope` or `--kind` for multiple values. For `include` and `exclude`, use
+`--scope` or the definitions option `--kind` for multiple values. For `include` and `exclude`, use
 JSON arrays or repeat the corresponding option. Other JSON fields map to
 hyphenated options, e.g. `startByte` to `--start-byte`. A dry run
 (`--dry-run`) returns `status: planned` and the effective operation,
@@ -283,6 +284,90 @@ outline extractor even when signatures are omitted. Spelling-only
 matches such as imports have only `nameRange`. Anonymous outline entries
 have only `declarationRange`. Without the option, `range` still denotes
 the spelling in definitions and the declaration in outlines.
+
+## Read a declaration
+
+For a known implementation, request it directly. Use [outline](#outline-a-file)
+for signatures and [node_at](#inspect-a-syntax-node) for syntax at a position.
+
+```sh
+treemcp search source --file src/worker.py --target Worker.refresh --kind method
+```
+
+For MCP add the absolute `projectRoot`. For CLI JSON pass the object to
+`treemcp call symbol_search --args -` on standard input.
+
+```json
+{"operation":"source","file":"src/worker.py","target":"Worker.refresh","maxTextBytes":4096}
+```
+
+Use a local or qualified `target` and optionally one `kind` from the
+grammar's [definition kinds](#find-definitions-by-name). Matching is
+case-sensitive. A function includes methods. The returned kind identifies
+methods explicitly. A script arrow bound to a variable counts once and
+can also be selected as a variable. Use the import spelling including any
+quotes. For a binding with no displayed header, the spelling serves as
+its signature. Prototypes without an implementation remain in the outline.
+
+For overloads use the displayed `signature` or a suffix beginning after
+a space, or pass the declaration's `startByte`. Supply just one of these
+two selectors. Both the outline start and the start of the complete
+source declaration work when a wrapper extends the range. The name
+and offset check the current parse. They cannot detect a replacement
+with the same name at the same offset.
+
+An `ambiguous` result supplies at most eight `candidates` with signatures
+and declaration starts. Choose a candidate before retrying. A missing
+target or an outdated selector returns `stale`. A syntax error, incomplete
+extraction or a signature comparison requiring more than 2,048 UTF-8
+bytes returns `partial`. These statuses withhold the body. None establishes
+absence. The spelling queries retain up to 4,096 matching bindings per
+file and grammar. A selector with omitted bindings is also partial.
+
+Read `evidence.source.path`, `qualifiedName`, `kind` and `text`. The full
+`declarationRange` and returned `textRange` use zero-based UTF-8 byte
+coordinates with exclusive ends. Text begins at the first token and
+preserves whitespace and line endings within the slice. It includes
+attached decorators, attributes, templates, export wrappers and the
+body. A shared declaration such as `int a, b;` can include other
+bindings in the same statement. Consecutive Haskell equations share
+one range. Only syntax attached to the declaration is included.
+
+`maxTextBytes` or `--max-text-bytes` sets a per-selection limit from
+1 to 32,768 bytes, default 4,096. A prefix ends before a split UTF-8
+character or CRLF pair. Check `textTruncated`, `clipped` and
+`limitsReached` before quoting an implementation as complete.
+
+### Read independent declarations together
+
+```sh
+treemcp search source --item '{"id":"one","file":"src/worker.py","target":"Worker.refresh"}' --item '{"id":"two","file":"src/task.py","target":"dispatch"}'
+```
+
+```json
+{"operation":"source","items":[{"id":"one","file":"src/worker.py","target":"Worker.refresh"},{"id":"two","file":"src/task.py","target":"dispatch"}]}
+```
+
+Use the same 1–16 unique IDs and [file and grammar rules](#outline-several-files)
+as a grouped outline. Each item requires `id`, `file` and `target`. Set
+`language`, `kind`, `signature` or `startByte` inside that item. Omit all
+single-selection fields at the top level. Only `maxTextBytes`, `deadlineMs`,
+`dryRun` and the MCP project root apply to the whole group.
+Every item uses the editor project root. Keep each path unchanged when
+calling from a subdirectory.
+
+The server checks all selectors before reading anything. Read each
+`evidence.results` row in input order by ID. A successful row contains
+`source`. Check its own status, candidates and clipping. A stale,
+ambiguous, failed or partial row makes the group partial and leaves
+other rows usable. Each file is read once and each grammar parses it
+once. The shared 192 KiB budget charges serialized rows in the same
+file and grammar order as grouped outlines. The first row that cannot
+fit and all remaining work report `skipped` with `outputBytes`.
+
+If a second selection depends on the first implementation, wait for the
+first answer before requesting it. Use [batch search](#batch-search)
+for independent Tree-sitter patterns over shared paths.
 
 ## Inspect a syntax node
 
@@ -547,7 +632,7 @@ query such as `(test_declaration (string) @label)` with `zig`.
 
 ## Outline a file
 
-Use `outline` to locate a declaration before inspecting its implementation.
+Use `outline` for signatures. For a known implementation go directly to [source](#read-a-declaration).
 For example, run this command from the checkout in a POSIX shell.
 
 ```sh

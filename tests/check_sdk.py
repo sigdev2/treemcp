@@ -47,6 +47,10 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                                   {"operation": "metrics", "file": "example.py", "details": True},
                                   {"operation": "metrics", "scope": ".", "language": "python", "details": True},
                                   {"operation": "outline", "file": "example.py"},
+                                  {"operation": "source", "file": "example.py", "target": "answer", "kind": "function"},
+                                  {"operation": "source", "items": [{"id": "a", "file": "example.py", "target": "answer"},
+                                                                      {"id": "b", "file": "example.py", "target": "answer",
+                                                                       "startByte": 0}]},
                                   {"operation": "outline", "items": [{"id": "a", "file": "example.py"},
                                                                        {"id": "b", "file": "example.h", "language": "cpp"}],
                                    "explicitRanges": True},
@@ -148,6 +152,15 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                         assert not outputs.is_valid({"matches": False, "workspaceId": identifier})
                         assert not outputs.is_valid({"matches": True})
                 if tool.name == "symbol_search":
+                    args = dict(operation="source", projectRoot=str(workspace), maxTextBytes=4, items=[
+                        dict(id="ok", file="example.py", target="answer"),
+                        dict(id="stale", file="example.py", target="answer", startByte=4),
+                        dict(id="missing", file="missing.py", target="answer")])
+                    inputs.validate(args)
+                    data = (await client.call_tool(tool.name, args)).structuredContent
+                    outputs.validate(data)
+                    assert data["status"] == "partial" and data["clipped"]
+                    assert [r["status"] for r in data["evidence"]["results"]] == ["clipped", "stale", "failed"]
                     args = dict(operation="tests", file="spec.js", target="answer", scope="spec.js",
                                 projectRoot=str(workspace))
                     inputs.validate(args)

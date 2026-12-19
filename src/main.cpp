@@ -85,6 +85,7 @@ using treemcp::SearchCatalog::Value;
 
 bool searchOptions(const QCommandLineParser& parser, QJsonObject& request, QTextStream& diagnostics)
 {
+    const bool source = request.value("operation") == "source";
     for (const auto& option : treemcp::SearchCatalog::options()) {
         const auto flag = QString::fromLatin1(option.flag);
         if (!parser.isSet(flag)) {
@@ -96,17 +97,20 @@ bool searchOptions(const QCommandLineParser& parser, QJsonObject& request, QText
         }
         const auto values = parser.values(flag);
         const auto key = QString::fromLatin1(option.field);
-        if (option.value == Value::Change) {
-            QJsonArray changes;
+        if (flag == "kind" && source != (key == "kind")) {
+            continue;
+        }
+        if (option.value == Value::Change || (source && option.value == Value::Item)) {
+            QJsonArray objects;
             for (const auto& input : values) {
-                const auto change = QJsonDocument::fromJson(input.toUtf8());
-                if (!change.isObject()) {
-                    diagnostics << "Expected a JSON object for --change.\n";
+                const auto object = QJsonDocument::fromJson(input.toUtf8());
+                if (!object.isObject()) {
+                    diagnostics << "Expected a JSON object for --" << flag << ".\n";
                     return false;
                 }
-                changes.append(change.object());
+                objects.append(object.object());
             }
-            request.insert(key, changes);
+            request.insert(key, objects);
         } else if (option.value == Value::Item) {
             QJsonArray items;
             for (const auto& file : values) {
@@ -260,10 +264,14 @@ int main(int argc, char* argv[])
     arguments.addPositionalArgument(
         QStringLiteral("search"),
         QStringLiteral(
-            "Find definitions or syntax nodes, measure or outline code, trace calls, find tests or review impact."),
+            "Find definitions or syntax nodes, read source, measure or outline code, trace calls, find tests or review impact."),
         QStringLiteral("[search %1]").arg(treemcp::SearchCatalog::names().join('|')));
     QStringList textFlags { "--workspace-root" };
     for (const auto& option : treemcp::SearchCatalog::options()) {
+        // --kind is singular for source and repeatable for definitions.
+        if (textFlags.contains("--" + QString::fromLatin1(option.flag))) {
+            continue;
+        }
         if (option.value == Value::Text || option.value == Value::List || option.value == Value::Item ||
             option.value == Value::Change)
         {

@@ -25,6 +25,7 @@ struct Declaration {
     TSNode function;                      // Inner callable, without decorators or a variable binding.
     TSNode parameters;                    // Parameter list of the native function declarator.
     std::span<const TSNode> equations {}; // Consecutive Haskell equations, including the first.
+    TSNode node {};                       // Syntax node for the reported range, including any wrapper.
 };
 using DeclarationVisitor = std::function<bool(const Declaration&)>;
 // An optional filter runs before rendering the signature and never prunes children.

@@ -1,9 +1,11 @@
 ---
 name: structural-search
-description: Measure code, explain queries and find syntax nodes, imports, definitions, signatures and calls with TreeMCP via direct MCP or standalone CLI.
+description: Read implementations, measure code, explain queries and find syntax nodes, imports, definitions, signatures and calls with TreeMCP via direct MCP or standalone CLI.
 ---
 
 # TreeMCP source lookup
+
+**Check CLI-only requests first.** If the user requires the CLI, the only permitted tool is `shell`. Check its presence in the current tool list. A configured executable or a named shell such as Bash does not grant shell access.
 
 If multiple editor projects fit and none is selected, ask which one and wait without calling tools.
 
@@ -15,7 +17,7 @@ This skill is already loaded. Start directly with the search. It checks the proj
 
 For a known file omit language when its extension is unique. For a directory alone or an unknown extension supply the grammar ID. Use ruby (.rb), kotlin (.kt and .kts), swift (.swift), php (.php), haskell (.hs), zig (.zig) or csharp (.cs). Discover with `languages` only when the ID, kind or capability is uncertain.
 
-**Independent questions** need one targeted call each. On CLI use separate shell calls, each starting with the configured executable and `--workspace-root`. Skip `ls`, `pwd`, chained commands and skill loading. For calls within one file supply its path twice, as both file and scope. A definition from an independent question belongs to a different search.
+Group independent implementations in one `source` call and independent file APIs in one `outline`. For different questions use one targeted call each. On CLI start every shell call with the configured executable and `--workspace-root`. Skip `ls`, `pwd`, chained commands and skill loading. For calls within one file supply its path twice, as both file and scope.
 
 In every grammar `function` already includes methods. To find a function by name including methods, use `function` alone with `name`. A second method search duplicates the work. Use `method` only for a methods-only request in a grammar that advertises it.
 
@@ -60,7 +62,8 @@ Report both groups separately from `evidence.items` with paths and zero-based ro
 
 | Question | First action | Follow-up |
 | --- | --- | --- |
-| API of a file | One `outline` | Inspect a selected range only for implementation details. |
+| API of a file | One `outline` | Stop after signatures. |
+| Exact code or implementation | One `source` with file and target, or items | Wait for the result before selecting any helper discovered in the body. |
 | One custom pattern | `structural_search` with a narrow capture | For uncertain syntax, inspect a shallow `syntax_tree` and use `query_validate` first. |
 | Independent custom patterns in the same files | One `batch_search` | Check each ID and retry only failed items. |
 | Callers or callees | One `callers` or `callees` at depth one | Ask for a choice on an ambiguous root. |
@@ -93,6 +96,22 @@ Report every requested category alongside the total, even for combined counts. C
 A complete outline covers supported declarations through EOF, even with one entry. Give only typed signatures, paths and zero-based `range.startRow`. Omit bodies and return statements. Python public module functions have `parent: null` and no leading `_`. Check `__all__` only for explicit export questions.
 
 If explicitly asked to read the whole file use one read with the absolute path (`<editor root>/<supplied filename>`). Skip directory checks. For signatures, even after a full read, give one line per public function in the form `path:row signature` and stop. Omit file lengths, bodies, return statements and notes.
+
+Quote only the requested declarations. When a file reader numbers its first line 1, subtract one from each displayed line number for zero-based citations. TreeMCP rows already start at zero.
+
+## Read implementations
+
+**Known file and target** need one `source` search for the code, header and body. Skip definition lookup, outline and file reads. Quote `evidence.source.text` exactly and cite `path` with zero-based `declarationRange.startRow`.
+
+`{"projectRoot":"<root>","operation":"source","file":"lib/api.py","target":"save"}`
+`"<exe>" --workspace-root "<root>" search source --file lib/api.py --target save`
+
+**Several known targets** need one ordered `source` request unless separate searches were explicitly requested. Copy each supplied file path exactly into its item. Never prefix the shell's subdirectory. Repeat `--item` with a JSON object per target in the same CLI command. Check each `evidence.results` status and quote its `source.text`.
+
+`{"projectRoot":"<root>","operation":"source","items":[{"id":"1","file":"lib/api.py","target":"save"},{"id":"2","file":"lib/ui.py","target":"show"}]}`
+`"<exe>" --workspace-root "<root>" search source --item '{"id":"1","file":"lib/api.py","target":"save"}' --item '{"id":"2","file":"lib/ui.py","target":"show"}'`
+
+**Dependent choices** require separate turns. Read the first implementation, wait for its text, then use the discovered name for the next requested implementation. Stop at the requested depth. On ambiguity ask which candidate to use. On stale input report the mismatch. Report clipped text as a prefix. For a supplied overload use `signature` or declaration `startByte`. Use singular `kind` to narrow the selection.
 
 ## Syntax at a position
 
@@ -190,6 +209,9 @@ For custom file searches outside the built-in kinds use `structural_search` with
 
 ## Before any call
 
-- A CLI-only request with no shell tool available ends immediately. Give the user a short explanation of the unavailable shell. Make zero calls. Even a read of the source, executable or configuration would be a fallback.
 - Use paths relative to the editor root, including from a subdirectory. For a requested full read, join the absolute editor root directly to the supplied path.
 - A complete outline answers a signature question. Finish after the outline. Skip verification searches, body details and reads.
+
+**“Use only the CLI” with no `shell` tool in the tool list** requires an immediate final answer. Make zero tool calls. Both `read` and all MCP tools are forbidden for that request. Reply in the user's language and stop.
+
+> I can't run the CLI because this session has no shell tool.

@@ -301,7 +301,7 @@ use fell 12.0% overall, with most savings on scoped line counts.
 
 The checkboxes here track the [shared checks](testing.md#shared-checks-for-stages-1115)
 and their [initial results](shared-trials.md) on the current API. Stages
-13–15 remain planned. Repeat these checks and the
+14–15 remain planned. Repeat these checks and the
 [post-MVP checks](testing.md#post-mvp-acceptance) for each stage with its
 own fixtures before marking it complete. The [user guide](../user/tools.md)
 and runtime discovery describe the shipped API.
@@ -462,28 +462,35 @@ covers all sixteen grammars. Both the answer and the route passed for all
 
 ## 13. Read selected declarations and group file requests
 
-- [ ] Add `source` to `symbol_search`. Select a named declaration by
+The [search reference](../user/tools.md#read-a-declaration) covers single
+and grouped selections. [Stage 13 verification](source-trials.md) covers
+all sixteen grammars, the shared work and output limits, and the local
+model trials. The final candidate answered all 20 new questions correctly
+and followed 19 accepted routes. The nested control asking for separate
+searches took three extra calls. All 30 shared controls passed both checks.
+
+- [x] Add `source` to `symbol_search`. Select a named declaration by
   `file` and `target`, with optional kind, signature or declaration
   `startByte`. Reuse the selection rules of the graph where applicable.
   Support classes, types and other advertised declarations as well as
   functions. Return bounded candidates on ambiguity and report stale
   selections after edits. Never choose the first overload by default.
-- [ ] Return the path, qualified name, full declaration range and source
+- [x] Return the path, qualified name, full declaration range and source
   slice, including applicable decorators, attributes and template headers.
   Bound text by bytes, preserve UTF-8 boundaries and original line endings,
   and identify the returned range and clipping. Keep bodies out of ordinary
   definitions and outlines. Keep `node_at` for syntax at a position.
-- [ ] Extend the [ordered outline form](../user/tools.md#outline-several-files)
+- [x] Extend the [ordered outline form](../user/tools.md#outline-several-files)
   to `source`. Add a declaration selector to each independent item.
   Preserve the existing ID, file and optional grammar rules, the exclusion
   of conflicting single-item arguments and the CLI JSON form. Keep
   `batch_search` for independent Tree-sitter patterns over shared paths.
-- [ ] Validate the envelope before reads. Isolate item failures, preserve
+- [x] Validate the envelope before reads. Isolate item failures, preserve
   input order and identify skipped or clipped items under shared limits.
   Read each unique file once and parse once per file and grammar. Test
   duplicates, shared headers, invalid and denied paths, stale overloads,
   Unicode clipping, large bodies, cancellation and partial success.
-- [ ] Teach the skill to choose `outline` for signatures, `source` for a
+- [x] Teach the skill to choose `outline` for signatures, `source` for a
   requested implementation and the ordered form for independent selections.
   Verify that a known target needs one search and that dependent choices
   wait for the previous answer. Compare calls and tokens with full-file

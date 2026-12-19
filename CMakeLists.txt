@@ -55,6 +55,7 @@ add_library(treemcp_core STATIC
     src/search/QueryExplanation.cpp
     src/search/Definitions.cpp
     src/search/DeclarationSelector.cpp
+    src/search/DeclarationSource.cpp
     src/search/FileGroup.cpp
     src/search/CallGraph.cpp
     src/search/GraphIndex.cpp
@@ -113,7 +114,7 @@ install(FILES docs/README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
 install(DIRECTORY docs/user docs/development DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
 install(DIRECTORY tests/fixtures/opencode DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")
 install(FILES tests/check_opencode.py tests/paired_trials.py tests/score_trials.py tests/trial_cases.py
-              tests/grammar_trials.py tests/impact_trials.py
+              tests/grammar_trials.py tests/impact_trials.py tests/source_trials.py
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests")
 install(FILES tests/fixtures/workspace-ignore.json tests/fixtures/trial-variants.json
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")

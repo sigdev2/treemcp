@@ -318,7 +318,7 @@ int main()
     reads = builds = 0;
     const QJsonArray scope { ".", "a.py" };
     QFile header(directory.filePath("api.h"));
-    if (!header.open(QIODevice::WriteOnly) || header.write("void run(void);") != 15) {
+    if (!header.open(QIODevice::WriteOnly) || header.write("void run(void){}") != 16) {
         return 1;
     }
     header.close();
@@ -372,6 +372,35 @@ int main()
     group.removeLast();
     parsesOnNextRead = 2;
     args.insert("items", group);
+    if (search().value("status") != "complete" || reads != 2 || builds != 3 || pendingParses || liveTrees || ownershipError) {
+        return 1;
+    }
+    cancelOnTreeRelease = &cancelled;
+    if (!call("symbol_search").isEmpty() || !cancelled || reads != 3 || builds != 4 || liveTrees || ownershipError) {
+        return 1;
+    }
+    cancelled = false;
+    cancelOnTreeRelease = nullptr;
+    reads = builds = 0;
+    args.insert("operation", "source");
+    for (qsizetype i = 0; i < group.size(); ++i) {
+        auto item = group.at(i).toObject();
+        item.insert("target", item.value("file") == "api.h" ? "run" : "leaf");
+        group[i] = item;
+    }
+    auto invalid = group;
+    invalid.append(QJsonObject { { "id", "late" }, { "file", "b.py" } });
+    args.insert("items", invalid);
+    if (search().value("status") != "invalid" || reads || builds) {
+        return 1;
+    }
+    args.insert("items", group);
+    args.insert("dryRun", true);
+    if (search().value("status") != "planned" || reads || builds) {
+        return 1;
+    }
+    args.remove("dryRun");
+    parsesOnNextRead = 2;
     if (search().value("status") != "complete" || reads != 2 || builds != 3 || pendingParses || liveTrees || ownershipError) {
         return 1;
     }

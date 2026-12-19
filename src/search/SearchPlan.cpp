@@ -2,6 +2,7 @@
 
 #include "CallGraph.hpp"
 #include "DeclarationSelector.hpp"
+#include "DeclarationSource.hpp"
 #include "Definitions.hpp"
 #include "FileGroup.hpp"
 #include "FileMetrics.hpp"
@@ -266,6 +267,38 @@ QJsonObject selectChanges(QJsonObject& args, const SearchCatalog::Spec& spec)
     return {};
 }
 
+bool hasSelector(const QJsonObject& args)
+{
+    return args.contains("target") || args.contains("kind") || args.contains("signature") || args.contains("startByte");
+}
+
+QJsonObject selectItem(QJsonObject& item, const SearchCatalog::Spec& spec)
+{
+    const bool source = spec.operation == SearchCatalog::Operation::Source;
+    if (source) {
+        if (!item.contains("target")) {
+            return failure("invalid", "Source requires a target");
+        }
+        if (const auto error = DeclarationSelector::normalize(item); !error.isEmpty()) {
+            return failure("invalid", error);
+        }
+    } else if (hasSelector(item)) {
+        return failure("invalid", "Outline does not take declaration selectors");
+    }
+    if (const auto error = selectLanguage(item, spec); !error.isEmpty()) {
+        return error;
+    }
+    const auto language = item.value("language").toString();
+    if (item.contains("kind") &&
+        !LanguageRegistry::getLanguage(language)->definitionKinds.contains(item.value("kind").toString()))
+    {
+        return failure(
+            "unsupported",
+            "Unsupported declaration kind for " + language + ". Check languages for definitionKinds.");
+    }
+    return {};
+}
+
 QJsonObject selectInputs(QJsonObject& args, const SearchCatalog::Spec& spec)
 {
     using SearchCatalog::Input;
@@ -298,8 +331,8 @@ QJsonObject selectInputs(QJsonObject& args, const SearchCatalog::Spec& spec)
         break;
     case Input::FileOrItems:
         if (args.contains("items")) {
-            if (file || args.contains("language")) {
-                return failure("invalid", "Set file and language on individual items only");
+            if (file || args.contains("language") || hasSelector(args)) {
+                return failure("invalid", "Set file, language and selectors on individual items only");
             }
             QSet<QString> ids;
             QJsonArray items;
@@ -310,7 +343,7 @@ QJsonObject selectInputs(QJsonObject& args, const SearchCatalog::Spec& spec)
                     return failure("invalid", "Expected unique nonblank item IDs");
                 }
                 ids.insert(id);
-                auto error = selectLanguage(item, spec);
+                auto error = selectItem(item, spec);
                 if (!error.isEmpty()) {
                     error.insert("message", id + ": " + error.value("message").toString());
                     return error;
@@ -323,7 +356,7 @@ QJsonObject selectInputs(QJsonObject& args, const SearchCatalog::Spec& spec)
         if (!file) {
             return failure("invalid", "Specify file or items");
         }
-        break;
+        return selectItem(args, spec);
     }
     for (const auto& path : strings(args.value("scope"))) {
         if (!validSelector(path)) {
@@ -355,6 +388,9 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
     if (op == Op::Tests && !args.contains("depth")) {
         args.insert("depth", 3);
     }
+    if (op == Op::Source && !args.contains("maxTextBytes")) {
+        args.insert("maxTextBytes", 4096);
+    }
     const auto invalid = [](const QString& message) { return failure("invalid", message); };
     for (const auto& field : SearchCatalog::options()) {
         const auto key = QString::fromLatin1(field.field);
@@ -377,8 +413,15 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
         args.insert("fields", "impact");
     }
     if (op == Op::NodeAt) {
+        if (args.value("maxTextBytes").toInt() > 4096) {
+            return invalid("node_at accepts at most 4096 text bytes");
+        }
         if (args.contains("row") != args.contains("column") || args.contains("row") == args.contains("startByte")) {
             return invalid("node_at requires either startByte or both row and column");
+        }
+    } else if (op == Op::Source) {
+        if (args.value("maxTextBytes").toInt() == 0) {
+            return invalid("Source requires a positive maxTextBytes");
         }
     } else if (op == Op::Metrics) {
         if (args.value("totalsOnly").toBool()) {
@@ -475,7 +518,7 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, co
         } else {
             data = std::get<QJsonObject>(std::move(raw));
         }
-    } else if (outline || lookup) {
+    } else if (outline || lookup || spec->operation == Op::Source) {
         const auto source =
             readWorkspaceFile(*workspace, plan.value("file").toString(), [&] { return stop.requested(); });
         if (const auto* bytes = std::get_if<QByteArray>(&source)) {
@@ -483,8 +526,19 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, co
                 data = nodeAt(*bytes, grammar->language, plan, stop);
             } else {
                 const auto [tree, parseError] = parseTree(*bytes, grammar->language, stop);
-                data = tree ? fileSkeleton(ts_tree_root_node(tree.get()), *bytes, plan, stop)
-                            : failure("failed", parseError);
+                if (!tree) {
+                    data = failure("failed", parseError);
+                } else if (outline) {
+                    data = fileSkeleton(ts_tree_root_node(tree.get()), *bytes, plan, stop);
+                } else {
+                    data = declarationSources(
+                               ts_tree_root_node(tree.get()),
+                               *bytes,
+                               { plan },
+                               plan.value("maxTextBytes").toInt(),
+                               stop)
+                               .first();
+                }
             }
         } else {
             const auto* error = std::get_if<QString>(&source);

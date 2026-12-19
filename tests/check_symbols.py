@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 from check_workspace import span, wire_session, write
+from source_cases import check_source
 
 
 SCRIPT = 'import thing from "pkg";\nconst value = 2;\nclass Box { run() { hidden(); } }\n'
@@ -214,6 +215,7 @@ def check(binary, root, request):
     entries = request("tools/call", {"name": "languages"})["structuredContent"]["languages"]
     check_discovery(binary, root, request, entries)
     check_languages(root, call, entries)
+    check_source(root, call, flags)
     declaration_forms(root, call)
     check_imports(root, call)
     check_recovery(root, call)
@@ -243,6 +245,8 @@ def check_discovery(binary, root, request, entries):
         if field == "kinds":
             single, multiple = inputs[field]["anyOf"]
             variants.extend([single, multiple["items"], plan[field]["items"]])
+            for fields in (inputs, plan):
+                variants.extend([fields["kind"], fields["items"]["items"]["properties"]["kind"]])
         else:
             variants.extend([inputs[field], plan[field]])
         assert all(set(schema["enum"]) == advertised for schema in variants), (field, advertised)
@@ -256,6 +260,8 @@ def check_discovery(binary, root, request, entries):
             args = dict(file=missing, language=language, operation=operation, projectRoot=str(root), dryRun=True)
             if operation in ("callers", "callees", "tests"):
                 args.update(scope=missing, target=qualified)
+            elif operation == "source":
+                args.update(target=qualified)
             elif operation == "node_at":
                 args.update(startByte=0)
             preview = request("tools/call", dict(name="symbol_search", arguments=args))["structuredContent"]
@@ -274,12 +280,13 @@ def check_languages(root, call, entries):
         file = "source." + ext
         write(root, file, source)
         assert entry["templateVersion"] == 1
-        assert set(entry["operations"]) == {"definitions", "outline", "node_at", "callers", "callees", "tests", "metrics"}
+        assert set(entry["operations"]) == {"definitions", "outline", "source", "node_at", "callers", "callees", "tests", "metrics"}
         assert set(entry["definitionKinds"]) == set(expected)
         for kind in {"class", "function", "method", "type", "variable", "import"} - set(expected):
             invalid = dict(operation="definitions", language=language, file="absent." + ext, kinds=kind)
             failure = call(invalid, "unsupported")
             assert failure == call(dict(invalid, dryRun=True), "unsupported") and "scanned" not in failure
+            call(dict(operation="source", file=invalid["file"], kind=kind, target="run"), "unsupported")
         args = dict(operation="definitions", file=file, kinds=entry["definitionKinds"][::-1], details=True)
         data = call(args)
         assert data["plan"]["templateVersion"] == 1 and data["plan"]["kinds"] == entry["definitionKinds"]
@@ -289,6 +296,21 @@ def check_languages(root, call, entries):
         assert [item["kind"] for item in items] == entry["definitionKinds"]
         end = {"python": "hidden()", "ruby": "end", "haskell": "hidden()"}.get(language, "}")
         declaration = span(source, signature, last=end)
+        requests = [dict(id=k, file=file, target=v, kind=k) for k, v in expected.items()]
+        selected = call(dict(operation="source", items=requests))
+        assert selected["scanned"]["filesRead"] == selected["scanned"]["treeBuilds"] == 1
+        for row in selected["evidence"]["results"]:
+            result = row["source"]
+            assert row["status"] == "complete" and not row["absenceSupported"] and not row["clipped"]
+            assert result["path"] == file and result["qualifiedName"].endswith(expected[row["id"]])
+            assert result["textRange"] == result["declarationRange"] == span(source, result["text"])
+            assert not result["textTruncated"] and expected[row["id"]] in result["text"]
+            if row["id"] in ("function", "method"):
+                assert result["qualifiedName"] == qualified and result["declarationRange"] == declaration
+            elif row["id"] in ("variable", "import"):
+                assert result["text"] != expected[row["id"]], (language, row)
+            elif row["id"] == "class":
+                assert "hidden()" in result["text"]
         compact = []
         for item in items:
             kind = item["kind"]

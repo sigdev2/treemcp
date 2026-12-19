@@ -102,6 +102,11 @@ def exercise(program, prefix=()):
                 assert metrics["evidence"]["functions"][0]["qualifiedName"] == "expected"
                 outline = call("symbol_search", operation="outline", **selected_file)
                 assert outline["evidence"]["entries"][0]["name"] == "expected" and outline["status"] == "complete"
+                selected = call("symbol_search", operation="source", target="expected", kind="function", **selected_file)
+                assert selected["evidence"]["source"]["text"] == "def expected(): pass"
+                items = [dict(id=str(i), file=source.name, target="expected", startByte=0) for i in range(2)]
+                pair = call("symbol_search", operation="source", projectRoot=str(root), items=items, maxTextBytes=3)
+                assert [r["source"]["text"] for r in pair["evidence"]["results"]] == ["def", "def"]
                 planned = call("symbol_search", operation="definitions", **selected_file)
                 assert planned["status"] == "complete" and planned["scanned"]["treeBuilds"] == 1
                 for operation in ("callers", "callees", "tests"):

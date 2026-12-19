@@ -8,7 +8,6 @@
 #include <algorithm>
 
 namespace treemcp::Definitions {
-namespace {
 
 // Each query captures one spelling. Other kinds share the streaming
 // declaration extractor so scopes and headers agree with outline and calls.
@@ -85,8 +84,6 @@ bool accepts(const QString& kind, const Declaration& decl)
     }
     return kind == decl.kind;
 }
-
-} // namespace
 
 Search::Search(const QJsonObject& plan, const TSLanguage* grammar, const SearchStop& observer) :
         options(plan),

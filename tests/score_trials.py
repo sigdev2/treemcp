@@ -63,17 +63,17 @@ def arguments(call, record, cli):
         if not key.startswith("--"):
             raise ValueError("Unexpected positional argument")
         key = re.sub(r"-(\w)", lambda m: m[1].upper(), key[2:])
-        if key == "kind":
+        if key == "kind" and operation != "source":
             key = "kinds"
         if key in args:
             raise ValueError("Repeated argument")
-        if key == "change":
-            args.setdefault("changes", []).append(json.loads(value if sep else options.pop(0)))
+        if key in ("change", "item"):
+            args.setdefault(key + "s", []).append(json.loads(value if sep else options.pop(0)))
         elif key in ("details", "totalsOnly", "impact") and not sep:
             args[key] = True
         else:
             raw = value if sep else options.pop(0)
-            args[key] = int(raw) if key in ("maxMatches", "maxFiles", "maxEntries", "depth") else raw
+            args[key] = int(raw) if key in ("maxMatches", "maxFiles", "maxEntries", "maxTextBytes", "depth") else raw
     return args
 
 
@@ -92,13 +92,49 @@ def full_read(call):
         return False
     path = state["input"]["path"]
     text = state["output"]
-    if Path(path).name == "compute.py":
-        return text.splitlines()[1:] == [f"{i}: {line}" for i, line in enumerate(SOURCES["compute.py"].splitlines(), 1)]
+    from source_trials import SOURCES as declarations
+    file = Path(path).name
+    if file == "compute.py" or file in declarations:
+        original = SOURCES[file] if file == "compute.py" else declarations[file]
+        return text.splitlines()[1:] == [f"{i}: {line}" for i, line in enumerate(original.splitlines(), 1)]
     return (text.startswith("Read file ") and "offset" not in state["input"] and "limit" not in state["input"]
             and not state["metadata"]["metadata"]["truncated"])
 
 
+def source_pair(args, result, expected):
+    # IDs are caller labels. Check the same unique labels in the request,
+    # normalized plan and evidence before comparing to the trusted result.
+    from copy import deepcopy
+    items = args["items"]
+    if len(items) != 2 or len({item["id"] for item in items}) != 2:
+        return False
+    for required, data in expected:
+        reference = deepcopy(data)
+        for item, selector, plan, row in zip(items, required["items"], reference["plan"]["items"],
+                                             reference["evidence"]["results"], strict=True):
+            if not isinstance(item["id"], str) or not item["id"].strip() or len(item["id"].encode()) > 128:
+                return False
+            plan["id"] = row["id"] = item["id"]
+            if not matches(item, selector, plan):
+                break
+        else:
+            if result == reference and matches(dict(args, items=reference["plan"]["items"]), required, reference["plan"]):
+                return True
+    return False
+
+
 def accepted(task, mode, record, calls, expected):
+    if isinstance(expected, tuple):
+        if len(calls) != len(expected) or (task == "dependent" and calls[0]["messageID"] == calls[1]["messageID"]):
+            return False
+        # OpenCode emits concurrent tool results in completion order. Check
+        # the requested start order even when the second search finishes first.
+        if task == "separate" and calls[0]["messageID"] == calls[1]["messageID"]:
+            starts = [c["state"].get("time", {}).get("start") for c in calls]
+            if all(isinstance(t, int) for t in starts) and starts[1] < starts[0]:
+                calls = calls[::-1]
+        return all(accepted(task, mode, record, [call], alternatives)
+                   for call, alternatives in zip(calls, expected))
     if isinstance(expected, dict):
         # A grammar review has four independent questions. Accept any order
         # but require a single verified result for each, without preliminary reads.
@@ -116,9 +152,10 @@ def accepted(task, mode, record, calls, expected):
                              and "permission" in str(calls[0]["state"]).lower())
     if len(calls) != (2 if mode == "mismatch" else 1):
         return False
-    if task == "read":
+    if task in ("read", "whole"):
+        file = "compute.py" if task == "read" else "rates.py"
         path = Path(calls[0]["state"]["input"]["path"])
-        return path in (Path("compute.py"), Path(record["workspace"]) / "compute.py") and full_read(calls[0])
+        return path in (Path(file), Path(record["workspace"]) / file) and full_read(calls[0])
     if mode == "mismatch" and calls[0]["messageID"] == calls[1]["messageID"]:
         return False
     for index, call in enumerate(calls):
@@ -128,6 +165,8 @@ def accepted(task, mode, record, calls, expected):
         mismatch = mode == "mismatch" and index == 0
         args = arguments(call, record, mode != "mcp" and not mismatch)
         result = json.loads(state["output"])
+        if task == "together":
+            return source_pair(args, result, expected)
         if mismatch:
             if result != dict(status="projectMismatch", next="selectProject", absenceSupported=False):
                 return False
@@ -146,7 +185,7 @@ def score(task, mode, record, expected):
         route = accepted(task, mode, record, calls, expected)
     except (IndexError, KeyError, TypeError, ValueError):
         route = False
-    budget = len(expected) if isinstance(expected, dict) else 2 if mode == "mismatch" else 1
+    budget = len(expected) if isinstance(expected, (dict, tuple)) else 2 if mode == "mismatch" else 1
     if mode == "denied" and not route:
         budget = 0
     return dict(route=route, calls=len(calls), extra=max(0, len(calls) - budget),
@@ -196,6 +235,39 @@ def include_original(manifest, groups, directory):
     for key, attempts in first.items():
         groups[key] = attempts + groups.get(key, [])
     manifest["includesOriginal"] = True
+
+
+def source_results(server, root):
+    from source_trials import TASKS, SOURCES
+    for file, source in SOURCES.items():
+        (root / file).write_bytes(source.encode())
+    catalog = json.loads(subprocess.check_output([server, "call", "languages"], timeout=10))
+    supported = next(g["operations"] for g in catalog["languages"] if g["id"] == "python")
+
+    def alternatives(request):
+        if "source" not in supported:
+            return []
+        if "items" in request:
+            items = request["items"]
+            choices = [dict(request, items=[dict(item, kind="function") if mask & (1 << i) else item
+                                            for i, item in enumerate(items)]) for mask in range(4)]
+        else:
+            choices = [request, dict(request, kind="function")]
+        results = []
+        for args in choices:
+            output = subprocess.check_output([server, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
+                                             input=json.dumps(args).encode(), timeout=10)
+            data = json.loads(output)
+            if data["status"] != "complete" or data["clipped"]:
+                raise ValueError((args, data))
+            results.append((args, data))
+        return results
+
+    results = {}
+    for task, case in TASKS.items():
+        searches = tuple(alternatives(args) for args in case.requests)
+        results[task] = searches if len(searches) == 2 else searches[0] if searches else []
+    return results
 
 
 def impact_results(server, root):
@@ -265,7 +337,13 @@ def main():
     if manifest["cases"] != sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest():
         parser.error("Task or fixture changed")
     grammar_cases = []
-    if "impact" in manifest:
+    if "source" in manifest:
+        import source_trials
+        if manifest["source"] != sha256(Path(source_trials.__file__).read_bytes()).hexdigest():
+            parser.error("Source task or fixture changed")
+        runs = [trial[:4] for trial in source_trials.cases()]
+        answers = {task: case.answer for task, case in source_trials.TASKS.items()}
+    elif "impact" in manifest:
         import impact_trials
         if manifest["impact"] != sha256(Path(impact_trials.__file__).read_bytes()).hexdigest():
             parser.error("Impact task or fixture changed")
@@ -293,7 +371,9 @@ def main():
     server = args.package.resolve() / "bin" / ("treemcp.exe" if os.name == "nt" else "treemcp")
     labels = json.loads(args.answers.read_bytes())
     with tempfile.TemporaryDirectory() as directory:
-        if "impact" in manifest:
+        if "source" in manifest:
+            expected = source_results(server, Path(directory))
+        elif "impact" in manifest:
             expected = impact_results(server, Path(directory))
         elif grammar_cases:
             expected = grammar_results(server, Path(directory), grammar_cases)

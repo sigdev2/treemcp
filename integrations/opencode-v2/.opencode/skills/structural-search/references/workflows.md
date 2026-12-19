@@ -258,6 +258,28 @@ Match changes in input order and flag any that could not be mapped.
 {"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"callers","impact":true,"scope":"navigation","changes":[{"file":"navigation/cache.h","target":"Cache::clear","startByte":79}],"depth":2}}
 ```
 
+## Read one or several implementations
+
+For a known method go straight to the implementation.
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"source","file":"src/worker.py","target":"Worker.refresh","kind":"method"}}
+```
+
+Read `evidence.source.text` and cite the path and declaration start.
+Wait for this reply before choosing a helper mentioned in the body.
+When both names are already known, request them together instead.
+Copy each project-relative path exactly as supplied. Even from a
+subdirectory, `src/task.py` stays `src/task.py` in its item.
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"source","items":[{"id":"1","file":"src/worker.py","target":"Worker.refresh"},{"id":"2","file":"src/task.py","target":"dispatch"}]}}
+```
+
+Check each ID and status in `evidence.results`. A shortened prefix has
+`textTruncated: true` and its own `textRange`. For overloads select a
+candidate by signature or declaration start only after resolving ambiguity.
+
 ## More calls in a POSIX shell
 
 Set `project_root` to the absolute editor root in each shell session as in
@@ -397,5 +419,16 @@ JSON
 JSON
 "${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
 {"operation":"callers","impact":true,"scope":"navigation","changes":[{"file":"navigation/cache.h","target":"Cache::clear","startByte":79}],"depth":2}
+JSON
+```
+
+### Read selected declarations
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"source","file":"src/worker.py","target":"Worker.refresh","kind":"method"}
+JSON
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"source","items":[{"id":"1","file":"src/worker.py","target":"Worker.refresh"},{"id":"2","file":"src/task.py","target":"dispatch"}]}
 JSON
 ```

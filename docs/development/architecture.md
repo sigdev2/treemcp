@@ -103,7 +103,7 @@ supplies the range start. No symbol table survives the call.
 
 `GrammarRules` maps Ruby, Kotlin, Swift, PHP, Haskell, Zig and C# syntax
 to names, receivers, bodies and header boundaries. The same declaration
-stream supplies graph roots, definition ranges, outlines and metrics.
+stream supplies graph roots, definition ranges, selected source, outlines and metrics.
 For Haskell, a cursor groups consecutive equations under their common
 parent. Consumers borrow the equation nodes for one callback and keep
 only the combined range and any request-local graph records afterwards.
@@ -217,11 +217,14 @@ display lists. Detail clipping never stops aggregation. Query explanations
 inspect the same validated `TSQuery` before it leaves the worker. They
 create no match cursor and open no source.
 
-Outlines reuse the skeleton extractor. `FileGroup` groups ordered items
+Outlines and source selections reuse the skeleton extractor. `FileGroup` groups ordered items
 first by path and then by grammar. It releases the current tree before
 another parse and the source before another read. Repeated items share
 the extracted outline. The group charges each returned list against
 192 KiB and reuses the extractor's byte count for lists that fit.
+For source it charges each serialized result including escaped text and
+candidate headers. An entire row must fit. The remaining rows are marked
+skipped in their original positions.
 A preview opens no files. `totalsOnly` skips the per-file metrics list
 while keeping the same analysis, diagnostics and scan accounting.
 
@@ -232,6 +235,18 @@ needs no outline. For signature selection and ambiguous names the graph
 compares streamed declarations with indexed offsets on the same root tree. Only the displayed candidate list has an
 eight-entry limit. An incomplete candidate set cannot select an overload.
 The selected definition ID roots traversal over the requested paths.
+
+`DeclarationSource` uses the same selector validation, signature comparison
+and candidate format. It streams all requested selectors over one tree,
+using the definition kind rules and the same spelling queries as definitions.
+For query-based bindings, a sorted map holds up to 4,096 matching name
+offsets. As the extractor enters nested declarations, it updates the owner
+of each enclosed binding. Each selector retains one possible range and at
+most eight candidate headers. The traversal continues past the display
+limit to verify uniqueness. An incomplete selection withholds the body.
+After selection, extend the syntax range to attached wrappers, retain
+the original start as an accepted selector and copy a bounded UTF-8
+prefix directly from the input. The text end uses LF rows and byte columns.
 
 Clients can start the executable as a direct stdio MCP server or run a
 one-shot CLI search with its own project root. Neither interface depends
@@ -280,7 +295,7 @@ actual arguments and declared bounds, not just its tool name.
 | Catalog/control | `languages` (retain existing control handling) |
 | Query-only | `query_validate` with or without explanation |
 | Single input | `syntax_tree`, `node_at`, outlines, single-file metrics and searches |
-| Scoped scan | Scoped `structural_search`, `symbol_search` including metrics, grouped outlines with one additional unit per item |
+| Scoped scan | Scoped `structural_search`, `symbol_search` including metrics, grouped outlines and source with one additional unit per item |
 | Heavy aggregation | `batch_search`, call traces |
 
 Each file job occupies one of W worker slots, including an inline loan to

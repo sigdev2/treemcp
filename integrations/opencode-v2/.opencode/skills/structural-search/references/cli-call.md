@@ -67,6 +67,8 @@ treemcp --workspace-root "$project_root" search definitions --language python --
 treemcp --workspace-root "$project_root" search node_at --file src/worker.py --row 1 --column 8 --max-text-bytes 32
 treemcp --workspace-root "$project_root" search outline --file src/worker.py
 treemcp --workspace-root "$project_root" search outline --item src/worker.py --item src/task.py --explicit-ranges
+treemcp --workspace-root "$project_root" search source --file src/worker.py --target Worker.refresh --kind method
+treemcp --workspace-root "$project_root" search source --item '{"id":"1","file":"src/worker.py","target":"Worker.refresh"}' --item '{"id":"2","file":"src/task.py","target":"dispatch"}'
 treemcp --workspace-root "$project_root" search callers --language cpp --file navigation/cache.h --scope navigation --target Cache::clear
 treemcp --workspace-root "$project_root" search callees --file navigation/start.cpp --scope navigation --target main --depth 2
 treemcp --workspace-root "$project_root" search tests --file checks/api.py --scope checks --target refresh --depth 2
@@ -87,6 +89,12 @@ The grouped outline returns IDs `"1"` and `"2"` in `evidence.results`.
 With `--explicit-ranges` select a call target by `declarationRange.startByte`
 and a syntax node by `nameRange.startByte`. For custom IDs or shared headers
 pass an `items` array to `call symbol_search --args -`.
+
+Read a known implementation directly with `source`. Quote the returned
+`text` and cite `declarationRange.startRow`. Each `--item` for source takes
+one complete JSON selector. Group only independent selections. If the
+next target depends on the first body, wait for that result. Use
+`--max-text-bytes` for a smaller prefix and report any clipping.
 
 Keep the project-relative directory as `--scope` from any working directory.
 Use `--max-files` to limit scanning and `--max-matches` to limit matches

@@ -314,6 +314,21 @@ in `search.graph` exercise all sixteen grammars.
 Add `--impact` to the candidate runtime matrix for repeated changes and
 test searches under graph pressure.
 
+For stage 13 repeat both collections with `--source` and fresh directories.
+The [source questions](../../tests/source_trials.py) cover known targets,
+independent targets and a helper discovered in the first body. Compare
+those sessions with the explicit full read and separate searches. Check
+headers, bodies and zero-based declaration starts in the final answers.
+The scorer replays only the hand-authored requests and compares grouped
+IDs in order. For two separate searches issued in one turn it checks
+start timestamps when available, since the second call may finish first.
+A helper selection must occur in a later model turn. Keep
+the ordinary shared controls for signature-only questions. Add `--source`
+to the runtime matrix for a single selection and 16 selections of eight
+distinct functions in one file. `search.symbols` includes the exact slice
+checks in `tests/source_cases.py` and the matrix of all advertised definition
+kinds.
+
 ## Sanitizers and fuzzing
 
 - **ASan/UBSan:** use the `linux-asan` configure, build and test presets. The vendored parsers are instrumented.

@@ -67,6 +67,8 @@ def check(root, image):
     cases = {
         "definitions": (dict(file=worker, kinds="function"), ["--file", worker, "--kind", "function"]),
         "outline": (dict(file=worker), ["--file", worker]),
+        "source": (dict(file=worker, target="Worker.refresh", kind="method"),
+                   ["--file", worker, "--target", "Worker.refresh", "--kind", "method"]),
         "node_at": (dict(file=worker, language="python", row=1, column=8, maxTextBytes=32),
                     ["--file", worker, "--language", "python", "--row", "1", "--column", "8", "--max-text-bytes", "32"]),
         "metrics": (dict(file=worker, details=True), ["--file", worker, "--details"]),
@@ -144,6 +146,11 @@ def check(root, image):
             if [item["edgePath"] for item in affected["evidence"]["impact"]] != [[], [0], [1, 0]]:
                 raise ValueError("Incorrect impact paths")
             grouped = call(50, "symbol_search", dict(group, projectRoot=str(workspace)))
+            selections = dict(operation="source", items=[dict(id="a", file=worker, target="refresh"),
+                                                         dict(id="b", file=worker, target="Worker", kind="class")])
+            bodies = call(53, "symbol_search", dict(selections, projectRoot=str(workspace)))
+            if bodies["scanned"]["treeBuilds"] != 1 or bodies["scanned"]["filesRead"] != 1:
+                raise ValueError("Packaged source selections did not share work")
             summary = call(51, "symbol_search", dict(totals, projectRoot=str(workspace)))
             explain_args = dict(language="python", query="(_) @item", explain=True)
             explained = call(12, "query_validate", explain_args)
@@ -181,6 +188,8 @@ def check(root, image):
     for request, flags, expected in (
         (impact, ["callers", "--scope", "navigation", "--impact", "--change", json.dumps(change), "--depth", "2"], affected),
         (group, ["outline", "--item", worker, "--item", "src/task.py", "--explicit-ranges"], grouped),
+        (selections, ["source", "--item", json.dumps(selections["items"][0]),
+                      "--item", json.dumps(selections["items"][1])], bodies),
         (totals, ["metrics", "--language", "python", "--scope", "src", "--totals-only"], summary),
     ):
         if (json.loads(run(*base, "search", *flags)) != expected or expected["status"] != "complete"
@@ -202,6 +211,9 @@ def check(root, image):
         raise ValueError("Unexpected packaged graph")
     if json.loads(run(*base, "call", "query_validate", "--args", "-", data=json.dumps(explain_args))) != explained:
         raise ValueError("Packaged query explanations differ")
+    body = results["source"]["evidence"]["source"]
+    if body["text"].splitlines() != ["def refresh(self):", "        pass"] or body["textTruncated"]:
+        raise ValueError("Unexpected packaged declaration source")
     node, metrics = results["node_at"], results["metrics"]
     hit = node["evidence"]["node"]
     if node["status"] != "complete" or (hit["type"], hit["field"], hit["text"]) != ("identifier", "name", "refresh"):

@@ -124,7 +124,7 @@ public:
             testCallbacks(
                 (language == "javascript" || language == "typescript" || language == "tsx") &&
                 (options.value("operation") == "tests" || options.value("impact").toBool())),
-            bindings(options.contains("kinds")),
+            bindings(options.contains("kinds") || options.value("operation") == "source"),
             separator(native || language == "rust" ? "::" : "."),
             explicitRanges(options.value("explicitRanges").toBool()),
             emitDeclaration(declarations),
@@ -325,8 +325,8 @@ private:
         Text signature;
         if (emitDeclaration) {
             const bool member = parent.member || (native && typeOf(nameNode) == "qualified_identifier");
-            Declaration decl { kind,  name,   qualified, identifier, extent,     {},
-                               false, member, body,      function,   parameters, equations };
+            Declaration decl { kind,   name, qualified, identifier, extent,    {},   false,
+                               member, body, function,  parameters, equations, range };
             // A skipped parent still qualifies its children. Render only requested headers.
             if (!ts_node_is_null(local) && (!wanted || (*wanted)(decl))) {
                 if (maxSignature) {
