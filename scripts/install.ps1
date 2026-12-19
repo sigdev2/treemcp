@@ -1,4 +1,4 @@
-# Install the latest GitHub release for the current user (Windows PowerShell 5.1+).
+# Install the matching GitHub release for the current user (Windows PowerShell 5.1+).
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -205,6 +205,45 @@ function Invoke-TreeMcpFileOperation([scriptblock]$Operation) {
     }
 }
 
+function Confirm-TreeMcpManifest([string]$Manifest, [string]$Signature) {
+    # Pin the public key in the installer. Never import it into a trust store.
+    $pem = @'
+-----BEGIN CERTIFICATE-----
+MIID/zCCAmegAwIBAgIQQcSKp5wdSIFHfG1k0iNvTTANBgkqhkiG9w0BAQsFADAiMSAwHgYDVQQD
+DBdUcmVlTUNQIFJlbGVhc2UgU2lnbmluZzAeFw0yNjEyMTkxODEzMDBaFw0zNjEyMTkxODIzMDBa
+MCIxIDAeBgNVBAMMF1RyZWVNQ1AgUmVsZWFzZSBTaWduaW5nMIIBojANBgkqhkiG9w0BAQEFAAOC
+AY8AMIIBigKCAYEAo7ToZzSZIY3NwXIJEzGx5Y4pY1YrpBtj9L3WXw7CroK3sgNi/BhJCqdWTuCs
+5RrivDHTIGHbTTjafdhOgjEQnxavqZutnEgFLBeaLZPljtEhRxG6dCukx0mv2duCYrYvfqYe70F4
+lvHEiwLzxMpuK3YYJQ2lw7al33hDbaok/+mq3IwErFDS98WC+3MQabPBvN1jYWwYd35CDzqg5a6R
+VvEST3PtTEUDf6f0etHpS7fJ3VTCFd1XzNMHuixFUEolwAiNne8iPd5Hfi24ucJiyQImAtuiOIov
+KhosTQoiby8eOj8JJbC+LWPMifoJMeNyU12O4WPpvdPgv+nymYegTH6UwYztZsDnpSeHVIxk5dWx
+/MC6vBZT8jpHmUl70fXkkfWXgtJTnhCG2d1yHuP3Z+Sbp+0XlOCcuSxjJzlmYPzcqxIDEJxfYxCY
+TrOPvxa0aPeMTpF+c8bvDupWwSNbVb1DD1YQPYRdAu9iVDN0JQXhO4pgY2QGlbZxbYexCITdAgMB
+AAGjMTAvMA4GA1UdDwEB/wQEAwIHgDAdBgNVHQ4EFgQU0Pb1Wuf1q/WHpQYpVegGHOE0poQwDQYJ
+KoZIhvcNAQELBQADggGBAAi/lZDZjFZ1cJLfvAqkE1gZyCxrdXUTNmmD+7KPUYcsDI2QTwhbWt5U
+SWNkSHjY8Krbc1QuGpP1K+lNuQzdO89qruxNcGCPiGnrMJZkcQL72CjtfZEef6031d69bVOElO9/
+65cpW9kclXP7dHSd2yaqSHOjIAG9Hp6iHkfsxn9EOvPa+Q7lgDowKF7TmN9C4OGg7e9U5Pwgvwei
+sPWBYiUjcGH3EVTn74UEKizpy/3p41B+WJjOs0MeVLtOke2mDknINl4ic7HaJC4uhbD4N9PodV/c
+3OT9hEPDUWf6xjQXfYlNefGY5XASdlWpPEMBu6nK7TlIp7VGsRT4xUTgsNvxwdUeTqPVMAWJj5xI
+fP4givaHDdFi6HcGvY3LFD2KNX8DS8tFeUG4M+9uZg/o4606M/MPhNY6/kPkgxDaZoZYU6LWewh7
+fkh0Ruj61oRLtu8pXhJ1Ps5TTZhrWLOWrNIYNMG0ODyoJmNd13xVcRcyk8KiGVZH4FEGBgfJ4CsP
+Jw==
+-----END CERTIFICATE-----
+'@
+    $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Text.Encoding]::ASCII.GetBytes($pem))
+    $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($certificate)
+    try {
+        if ([IO.FileInfo]::new($Signature).Length -ne ($rsa.KeySize / 8) -or
+            -not $rsa.VerifyData([IO.File]::ReadAllBytes($Manifest), [IO.File]::ReadAllBytes($Signature),
+                [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
+            throw 'TreeMCP manifest signature verification failed.'
+        }
+    } finally {
+        $rsa.Dispose()
+        $certificate.Dispose()
+    }
+}
+
 function Install-TreeMcp {
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if ($arch -ne 'AMD64' -or $env:OS -ne 'Windows_NT') { throw 'The TreeMCP Windows release requires x64 Windows.' }
@@ -214,7 +253,8 @@ function Install-TreeMcp {
     $previous = Join-Path $root '.previous'
     $stage = Join-Path $root ('.install-' + [Guid]::NewGuid())
     $next = Join-Path $stage 'next'
-    $releases = 'https://github.com/sigdev2/treemcp/releases'
+    $tag = 'v1.1.0'
+    $assets = "https://github.com/sigdev2/treemcp/releases/download/$tag"
     $installed = $false
     $lock = [IO.File]::Open((Join-Path $root '.install.lock'), 'OpenOrCreate', 'Write', 'None')
     try {
@@ -230,17 +270,21 @@ function Install-TreeMcp {
 
         [void][IO.Directory]::CreateDirectory($stage)
         $manifest = Join-Path $stage 'SHA256SUMS'
-        Invoke-WebRequest -UseBasicParsing "$releases/latest/download/SHA256SUMS" -OutFile $manifest
+        $signature = Join-Path $stage 'SHA256SUMS.sig'
+        Invoke-WebRequest -UseBasicParsing "$assets/SHA256SUMS" -OutFile $manifest
+        Invoke-WebRequest -UseBasicParsing "$assets/SHA256SUMS.sig" -OutFile $signature
+        Confirm-TreeMcpManifest $manifest $signature
         $pattern = '^([0-9a-f]{64})  (treemcp-([0-9]+\.[0-9]+\.[0-9]+)-win64)\.zip$'
-        $entries = @(Select-String -LiteralPath $manifest -Pattern $pattern)
+        $entries = @(Select-String -LiteralPath $manifest -Pattern $pattern -CaseSensitive)
         if ($entries.Count -ne 1) { throw 'Expected one Windows archive in the release manifest.' }
         $groups = $entries[0].Matches[0].Groups
         $digest = $groups[1].Value
         $package = $groups[2].Value
         $version = $groups[3].Value
+        if ("v$version" -cne $tag) { throw 'Windows archive does not match the release tag.' }
         $target = Join-Path $root $package
         $archive = Join-Path $stage "$package.zip"
-        Invoke-WebRequest -UseBasicParsing "$releases/download/v$version/$package.zip" -OutFile $archive
+        Invoke-WebRequest -UseBasicParsing "$assets/$package.zip" -OutFile $archive
         if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $digest) {
             throw 'TreeMCP download failed SHA-256 verification.'
         }

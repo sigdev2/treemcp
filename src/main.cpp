@@ -11,6 +11,7 @@
 #include "WorkerCount.hpp"
 #include "Workspace.hpp"
 
+#include <QByteArray>
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -250,6 +251,12 @@ int runCall(
 
 int main(int argc, char* argv[])
 {
+    // Qt caches this setting on the first regex compilation. Keep glob matching
+    // in the interpreter even if the parent process explicitly enabled the JIT.
+    if (!qputenv("QT_ENABLE_REGEXP_JIT", QByteArrayLiteral("0"))) {
+        std::fputs("Cannot disable the Qt regular expression JIT.\n", stderr);
+        return 1;
+    }
     treemcp::installParseBudget();
     QCoreApplication application(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("treemcp"));

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the latest GitHub release for the current user.
+# Install the matching GitHub release for the current user.
 set -euo pipefail
 
 publish_opencode_skill() (
@@ -117,16 +117,101 @@ install_opencode_skill() (
     done
 )
 
+ensure_openssl() {
+    if command -v openssl >/dev/null; then return 0; fi
+
+    local answer
+    local -a install
+    if command -v apt-get >/dev/null; then
+        install=(apt-get install openssl)
+    elif command -v dnf >/dev/null; then
+        install=(dnf install openssl)
+    elif command -v yum >/dev/null; then
+        install=(yum install openssl)
+    elif command -v zypper >/dev/null; then
+        install=(zypper install openssl)
+    elif command -v pacman >/dev/null; then
+        install=(pacman -S --needed openssl)
+    else
+        echo 'Install OpenSSL with your system package manager, then rerun the installer.' >&2
+        return 1
+    fi
+    if (( EUID != 0 )); then
+        if ! command -v sudo >/dev/null; then
+            echo 'Please ask an administrator to install OpenSSL, then rerun the installer.' >&2
+            return 1
+        fi
+        install=(sudo -- "${install[@]}")
+    fi
+
+    # When piped to bash, stdin contains the installer itself. Only a person at
+    # the controlling terminal can approve a system-wide package installation.
+    echo 'TreeMCP needs OpenSSL to verify the release signature.' >&2
+    echo "System package command: ${install[*]}" >&2
+    if [[ ! -t 2 ]] || ! ( : </dev/tty ) 2>/dev/null; then
+        echo 'No interactive terminal. Install OpenSSL first, then rerun the installer.' >&2
+        return 1
+    fi
+    if ! IFS= read -r -p 'Install OpenSSL now? [y/N] ' answer </dev/tty ||
+        [[ $answer != [yY] && $answer != [yY][eE][sS] ]]; then
+        echo 'OpenSSL installation declined. TreeMCP was not installed.' >&2
+        return 1
+    fi
+    "${install[@]}" </dev/tty || return 1
+    if ! command -v openssl >/dev/null; then
+        echo 'OpenSSL is still unavailable. TreeMCP was not installed.' >&2
+        return 1
+    fi
+}
+
+verify_manifest() {
+    local dir=$1
+    # The certificate pins the public key. It is never fetched from the release.
+    openssl x509 -pubkey -noout > "$dir/release.pub" <<'CERT' || return 1
+-----BEGIN CERTIFICATE-----
+MIID/zCCAmegAwIBAgIQQcSKp5wdSIFHfG1k0iNvTTANBgkqhkiG9w0BAQsFADAiMSAwHgYDVQQD
+DBdUcmVlTUNQIFJlbGVhc2UgU2lnbmluZzAeFw0yNjEyMTkxODEzMDBaFw0zNjEyMTkxODIzMDBa
+MCIxIDAeBgNVBAMMF1RyZWVNQ1AgUmVsZWFzZSBTaWduaW5nMIIBojANBgkqhkiG9w0BAQEFAAOC
+AY8AMIIBigKCAYEAo7ToZzSZIY3NwXIJEzGx5Y4pY1YrpBtj9L3WXw7CroK3sgNi/BhJCqdWTuCs
+5RrivDHTIGHbTTjafdhOgjEQnxavqZutnEgFLBeaLZPljtEhRxG6dCukx0mv2duCYrYvfqYe70F4
+lvHEiwLzxMpuK3YYJQ2lw7al33hDbaok/+mq3IwErFDS98WC+3MQabPBvN1jYWwYd35CDzqg5a6R
+VvEST3PtTEUDf6f0etHpS7fJ3VTCFd1XzNMHuixFUEolwAiNne8iPd5Hfi24ucJiyQImAtuiOIov
+KhosTQoiby8eOj8JJbC+LWPMifoJMeNyU12O4WPpvdPgv+nymYegTH6UwYztZsDnpSeHVIxk5dWx
+/MC6vBZT8jpHmUl70fXkkfWXgtJTnhCG2d1yHuP3Z+Sbp+0XlOCcuSxjJzlmYPzcqxIDEJxfYxCY
+TrOPvxa0aPeMTpF+c8bvDupWwSNbVb1DD1YQPYRdAu9iVDN0JQXhO4pgY2QGlbZxbYexCITdAgMB
+AAGjMTAvMA4GA1UdDwEB/wQEAwIHgDAdBgNVHQ4EFgQU0Pb1Wuf1q/WHpQYpVegGHOE0poQwDQYJ
+KoZIhvcNAQELBQADggGBAAi/lZDZjFZ1cJLfvAqkE1gZyCxrdXUTNmmD+7KPUYcsDI2QTwhbWt5U
+SWNkSHjY8Krbc1QuGpP1K+lNuQzdO89qruxNcGCPiGnrMJZkcQL72CjtfZEef6031d69bVOElO9/
+65cpW9kclXP7dHSd2yaqSHOjIAG9Hp6iHkfsxn9EOvPa+Q7lgDowKF7TmN9C4OGg7e9U5Pwgvwei
+sPWBYiUjcGH3EVTn74UEKizpy/3p41B+WJjOs0MeVLtOke2mDknINl4ic7HaJC4uhbD4N9PodV/c
+3OT9hEPDUWf6xjQXfYlNefGY5XASdlWpPEMBu6nK7TlIp7VGsRT4xUTgsNvxwdUeTqPVMAWJj5xI
+fP4givaHDdFi6HcGvY3LFD2KNX8DS8tFeUG4M+9uZg/o4606M/MPhNY6/kPkgxDaZoZYU6LWewh7
+fkh0Ruj61oRLtu8pXhJ1Ps5TTZhrWLOWrNIYNMG0ODyoJmNd13xVcRcyk8KiGVZH4FEGBgfJ4CsP
+Jw==
+-----END CERTIFICATE-----
+CERT
+    # Require the exact RSA-3072 signature size, including on OpenSSL releases
+    # which accept a valid signature followed by trailing bytes.
+    if [[ $(wc -c < "$dir/SHA256SUMS.sig") != 384 ]] ||
+        ! openssl dgst -sha256 -verify "$dir/release.pub" -signature "$dir/SHA256SUMS.sig" "$dir/SHA256SUMS"; then
+        echo 'TreeMCP manifest signature verification failed.' >&2
+        return 1
+    fi
+}
+
 install_treemcp() {
     if [[ $(uname -s) != Linux || $(uname -m) != x86_64 || ! -x /lib64/ld-linux-x86-64.so.2 ]]; then
         echo 'The TreeMCP Linux release requires x86-64 Linux with glibc.' >&2
         return 1
     fi
 
+    ensure_openssl
+
     local data_home=${XDG_DATA_HOME:-}
     [[ $data_home == /* ]] || data_home="$HOME/.local/share"
     local root="$data_home/treemcp"
-    local bin="$HOME/.local/bin" releases=https://github.com/sigdev2/treemcp/releases
+    local bin="$HOME/.local/bin" tag='v1.1.0'
+    local assets="https://github.com/sigdev2/treemcp/releases/download/$tag"
     local line pattern digest='' package version target
     mkdir -p -- "$root" "$bin"
     exec 9>"$root/.install.lock"
@@ -146,7 +231,9 @@ install_treemcp() {
 
     stage=$(mktemp -d -- "$root/.install.XXXXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
-    curl -fsSL --retry 3 "$releases/latest/download/SHA256SUMS" -o "$stage/SHA256SUMS"
+    curl -q -fsSL --proto '=https' --retry 3 "$assets/SHA256SUMS" -o "$stage/SHA256SUMS"
+    curl -q -fsSL --proto '=https' --retry 3 "$assets/SHA256SUMS.sig" -o "$stage/SHA256SUMS.sig"
+    verify_manifest "$stage"
     pattern='^([0-9a-f]{64})  (treemcp-([0-9]+\.[0-9]+\.[0-9]+)-Linux)\.tar\.gz$'
     while IFS= read -r line; do
         if [[ $line =~ $pattern ]]; then
@@ -155,9 +242,10 @@ install_treemcp() {
         fi
     done < "$stage/SHA256SUMS"
     if [[ -z $digest ]]; then echo 'Linux archive missing from release manifest.' >&2; return 1; fi
+    if [[ v$version != "$tag" ]]; then echo 'Linux archive does not match the release tag.' >&2; return 1; fi
 
     target="$root/$package"
-    curl -fsSL --retry 3 "$releases/download/v$version/$package.tar.gz" -o "$stage/archive"
+    curl -q -fsSL --proto '=https' --retry 3 "$assets/$package.tar.gz" -o "$stage/archive"
     if ! (cd "$stage" && printf '%s  archive\n' "$digest" | sha256sum --check --status); then
         echo 'TreeMCP download failed SHA-256 verification.' >&2
         return 1

@@ -84,8 +84,9 @@ Git with case-sensitive matching and empty external exclude sources.
 
 The process boundary includes Qt Core and its bundled dependencies. Windows
 Qt imports Winsock and network management system DLLs. On Linux, Qt depends
-on ICU and GLib. The v1.0.0 release traces exercised its five tools and recorded
-one process, read-only source access and no network operations. The file
+on ICU and GLib. Exercise all eight tools and all sixteen grammars under
+the [process trace](testing.md) on both platforms. Expect one process,
+read-only source access and no network operations. The file
 identity, replacement, cancellation, overload and repeated-request checks
 cover the workspace and request boundaries exercised by the packaged server.
 See the [acceptance evidence](release-evidence.md).
@@ -98,12 +99,15 @@ XML APIs covered by upstream advisories. The application has no XML input
 path. This assessment applies to the current tool catalog and must be
 revisited when adding input formats. [Qt XML advisory](https://www.qt.io/blog/cve-2026-16762)
 
-On 2026-11-30 an OSV commit lookup returned no entries for the ten revisions
-in the vendored lock. A separate lookup for Qt's embedded PCRE2 10.40 returned
+On 2026-12-19 an OSV commit lookup returned no entries for the seventeen
+revisions in the vendored lock. Coverage varies by project and excludes
+local changes. A separate lookup for Qt's embedded PCRE2 10.40 returned
 four advisories. The reference executables are x64 and use Qt's 16-bit match
 API. They omit the pcre2test tool (CVE-2022-41409) and the 32-bit build path
 in CVE-2026-89158. Qt allocates fresh match data and leaves subject copying
-disabled (CVE-2026-89161). Qt can use a growable JIT stack (CVE-2026-103111).
+disabled (CVE-2026-89161). The executable sets `QT_ENABLE_REGEXP_JIT=0`
+before Qt initialization, overriding inherited values for the lifetime of
+the process. This keeps glob matching off the JIT path (CVE-2026-103111).
 TreeMCP accepts globs of up to 512 UTF-16 code units, rejects backslashes,
 and converts each path component with Qt's wildcard converter. This grammar
 cannot express the recursive captures required by the reported JIT issue.
@@ -113,10 +117,12 @@ finding before accepting raw regular expressions or changing that conversion.
 and [PCRE2 JIT advisory](https://github.com/PCRE2Project/pcre2/security/advisories/GHSA-r9hj-j2rw-4q3m).
 
 The package audit checks native imports and matches shipped libraries and
-notices to their providers. The signed manifest binds both archives and both
-inventories to the reviewed workflow revision. Verification requires the
-expected repository, workflow, ref and commit. A modified archive, substituted
-inventory or signature from another ref fails that procedure.
+notices to their providers. The maintainer checks the GitHub attestation
+against the expected repository, workflow, tag and commit before signing
+the manifest locally. Each versioned installer pins the release public key
+and tag, checks the detached signature over the exact manifest bytes and
+verifies the selected archive digest before extraction. This requires a
+trusted installer. Replacing the script could also replace its public key.
 [Dependency audit](dependencies.md#reference-package-audit)
 and [verification procedure](../user/install.md#verify-downloaded-packages).
 

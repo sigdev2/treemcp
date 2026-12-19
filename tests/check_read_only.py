@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from check_workspace import captures, check_invalid_workspace, wire_session
-from grammar_trials import LANGUAGES
+from check_symbols import FIXTURES
 
 
 def drop_write_override():
@@ -80,8 +80,8 @@ def exercise(program, prefix=()):
                     assert hint is (tool["name"] in read_only_tools), tool["name"]
 
                 languages = call("languages")["languages"]
-                assert {"python", *LANGUAGES} <= {entry["id"] for entry in languages}
-                for language, (_, example, *_) in LANGUAGES.items():
+                assert set(FIXTURES) == {entry["id"] for entry in languages}
+                for language, (_, example, *_) in FIXTURES.items():
                     tree = call("syntax_tree", language=language, source=example, maxDepth=2)
                     assert tree["nodes"] and not tree["hasSyntaxErrors"], (language, tree)
                 query = dict(language="python", query="(identifier) @name")
@@ -132,8 +132,10 @@ def exercise(program, prefix=()):
                 tree = call("syntax_tree", language="python", path=source.name, **selection)
                 assert tree["nodes"][0]["type"] == "module" and not tree["hasSyntaxErrors"]
                 for _ in range(2):
-                    single = call("structural_search", paths=["."], **query, **selection)
-                    batch = call("batch_search", paths=["."], queries=[dict(query, id="names")], **selection)
+                    # Exercise Qt's regex engine under the process trace.
+                    single = call("structural_search", paths=["."], include=["*.py"], **query, **selection)
+                    batch = call("batch_search", paths=["."], include=["*.py"],
+                                 queries=[dict(query, id="names")], **selection)
                     item, = batch["items"]
                     assert not single["incomplete"] and not batch["incomplete"]
                     assert item["id"] == "names" and item["matches"] == single["matches"]

@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,39 @@ import zipfile
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 SKILL = Path("integrations/opencode-v2/.opencode/skills/structural-search")
 WINDOWS = os.name == "nt"
+
+
+def sign_fixtures(root):
+    """Exercise the platform verifier with a disposable key and a test-only installer copy."""
+    marker = re.compile(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.S)
+    scripts = [(SCRIPTS / ("install." + suffix)).read_text(encoding="utf-8") for suffix in ("ps1", "sh")]
+    win, linux = (marker.findall(script) for script in scripts)
+    assert len(win) == 1 and win == linux
+    cmake = (SCRIPTS.parent / "CMakeLists.txt").read_text()
+    tag = "'v" + re.search(r"project\(treemcp VERSION ([0-9.]+) ", cmake)[1] + "'"
+    assert all(script.count(tag) == 1 for script in scripts)
+    releases = (("release", "v1.2.3"), ("upgrade", "v1.2.4"))
+    if WINDOWS:
+        powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        for directory, version in releases:
+            shutil.copyfile(SCRIPTS / "sign-release.ps1", root / directory / "sign-release.ps1")
+            for script, name in zip(scripts, ("install.ps1", "install.sh")):
+                source = marker.sub("FIXTURE_CERTIFICATE", script).replace(tag, f"'{version}'")
+                (root / directory / name).write_bytes(source.encode("utf-8"))
+        subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                        "-File", Path(__file__).with_name("sign_installer_fixture.ps1").resolve()],
+                       cwd=root, check=True)
+        return root / "release/install.ps1"
+
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", "1",
+                    "-subj", "/CN=Installer fixture", "-keyout", "fixture.key", "-out", "fixture.crt"],
+                   cwd=root, check=True, stderr=subprocess.PIPE)
+    source = marker.sub((root / "fixture.crt").read_text().strip(), scripts[1])
+    for directory, version in releases:
+        subprocess.run(["openssl", "dgst", "-sha256", "-sign", "../fixture.key", "-out",
+                        "SHA256SUMS.sig", "SHA256SUMS"], cwd=root / directory, check=True)
+        (root / directory / "install.sh").write_bytes(source.replace(tag, f"'{version}'").encode("utf-8"))
+    return root / "release/install.sh"
 
 
 def make_release(root, executable, version="1.2.3", guide=None):
@@ -40,16 +74,21 @@ def make_release(root, executable, version="1.2.3", guide=None):
         archive = root / (name + ".tar.gz")
         with tarfile.open(archive, "w:gz") as output:
             output.add(package, arcname=name)
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    (root / "SHA256SUMS").write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
+    archives = [root / f"treemcp-{version}-{suffix}" for suffix in ("win64.zip", "Linux.tar.gz")]
+    files = archives + [path.with_name(path.name + ".cdx.json") for path in archives]
+    for path in files:
+        if path != archive:
+            path.write_bytes(b"fixture")
+    sums = "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in files)
+    (root / "SHA256SUMS").write_bytes(sums.encode("ascii"))
     return name
 
 
-def check(root, package, xdg):
+def check(root, package, xdg, installer, next_package):
     home = root / ("test home" if WINDOWS else "home")
     home.mkdir(parents=True)
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(home),
-               RELEASE=str(root.parent / "release"))
+               RELEASE=str(root.parent / "release"), INSTALLER=str(installer), RELEASE_TAG="v1.2.3")
     env.pop("XDG_CONFIG_HOME", None)
     project = home / "test project"
     cwd = project / "src"
@@ -62,14 +101,17 @@ def check(root, package, xdg):
         size = ctypes.windll.kernel32.GetShortPathNameW(str(home), short, len(short))
         assert 0 < size < len(short)
         env["USERPROFILE"] = short.value
-        # Resolve the installer's two external operations inside this process only.
+        # Resolve the installer's external operations inside this process only.
         # The alias takes precedence over its registry/PATH function.
-        env["INSTALLER"] = str(SCRIPTS / "install.ps1")
         powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         command = [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", """
             $ErrorActionPreference = 'Stop'
             [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
             function Invoke-WebRequest([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing) {
+                if (!$Uri.StartsWith("https://github.com/sigdev2/treemcp/releases/download/$env:RELEASE_TAG/")) {
+                    throw $Uri
+                }
+                Write-Host "Downloaded $($Uri.Split('/')[-1])"
                 Copy-Item -LiteralPath (Join-Path $env:RELEASE ($Uri.Split('/')[-1])) -Destination $OutFile
                 if ($env:TEST_STAGE_LOCK -and $OutFile.EndsWith('SHA256SUMS')) {
                     $global:held = [IO.File]::Open($OutFile, 'Open', 'Read', 'Read')
@@ -90,7 +132,14 @@ def check(root, package, xdg):
         stable = data / "bin/treemcp.exe"
     else:
         mock = root / "curl"
-        mock.write_text('#!/bin/bash\ncp -- "$RELEASE/${4##*/}" "$6"\n', encoding="ascii")
+        mock.write_text("""#!/bin/bash
+set -eu
+releases=https://github.com/sigdev2/treemcp/releases
+url=${@: -3:1}
+[[ $url == "$releases/download/$RELEASE_TAG/"* && ${@: -2:1} == -o ]]
+echo "Downloaded ${url##*/}"
+cp -- "$RELEASE/${url##*/}" "${!#}"
+""", encoding="ascii")
         mock.chmod(0o755)
         env["PATH"] = str(root) + os.pathsep + env["PATH"]
         env.pop("XDG_DATA_HOME", None)
@@ -98,11 +147,12 @@ def check(root, package, xdg):
             env["XDG_DATA_HOME"] = xdg
         data = (Path(xdg) if xdg and Path(xdg).is_absolute() else home / ".local/share") / "treemcp"
         stable = home / ".local/bin/treemcp"
-        env["INSTALLER"] = str(SCRIPTS / "install.sh")
-        command = ["bash", env["INSTALLER"]]
+        command = ["bash"]
 
-    def install(expect_success=True, answers=None):
+    def install(expect_success=True, answers=None, error=b"Unexpected contents"):
         args = command.copy()
+        if not WINDOWS:
+            args.append(env["INSTALLER"])
         if answers is not None:
             if WINDOWS:
                 args.remove("-NonInteractive")
@@ -114,8 +164,36 @@ def check(root, package, xdg):
         if expect_success:
             assert result.returncode == 0, result.stdout
         else:
-            assert result.returncode != 0 and b"Unexpected contents" in result.stdout, result.stdout
+            assert result.returncode != 0 and error in result.stdout, result.stdout
         return result.stdout
+
+    if xdg is None:
+        release = Path(env["RELEASE"])
+        manifest = release / "SHA256SUMS"
+        signature = release / "SHA256SUMS.sig"
+        archive = release / (package + (".zip" if WINDOWS else ".tar.gz"))
+        for path in (manifest, signature):
+            original = path.read_bytes()
+            path.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+            output = install(False, error=b"signature verification failed")
+            assert b"Downloaded treemcp-" not in output and not stable.exists()
+            path.write_bytes(original)
+        original = signature.read_bytes()
+        signature.write_bytes(original + b"\x00")
+        output = install(False, error=b"signature verification failed")
+        assert b"Downloaded treemcp-" not in output and not stable.exists()
+        signature.unlink()
+        output = install(False, error=b"SHA256SUMS.sig")
+        assert b"Downloaded treemcp-" not in output and not stable.exists()
+        signature.write_bytes(original)
+        env.update(RELEASE_TAG="v1.2.4", INSTALLER=str(root.parent / "upgrade" / installer.name))
+        assert b"Downloaded treemcp-" not in install(False, error=b"does not match the release tag")
+        env.update(RELEASE_TAG="v1.2.3", INSTALLER=str(installer))
+        original = archive.read_bytes()
+        archive.write_bytes(original + b"modified")
+        install(False, error=b"SHA-256 verification")
+        archive.write_bytes(original)
+        assert not stable.exists() and not (data / package).exists() and not list(data.glob(".install-*"))
 
     install()
     target = data / package
@@ -160,12 +238,59 @@ def check(root, package, xdg):
         link.symlink_to(".resource")
     install()
 
-    next_release = root / "upgrade"
-    next_package = make_release(next_release, root.parent / "release" / package / "bin" / stable.name,
-                                "1.2.4", b"updated guide")
-    env["RELEASE"] = str(next_release)
+    env["RELEASE"] = str(root.parent / "upgrade")
+    env.update(RELEASE_TAG="v1.2.4", INSTALLER=str(root.parent / "upgrade" / installer.name))
+    signature = Path(env["RELEASE"]) / "SHA256SUMS.sig"
+    original = signature.read_bytes()
+    signature.write_bytes((root.parent / "release/SHA256SUMS.sig").read_bytes())
+    assert b"Downloaded treemcp-" not in install(False, error=b"signature verification failed")
+    assert stable.samefile(program) and not (data / next_package).exists()
+    signature.write_bytes(original)
     check_skill_upgrade(install, home, project)
     assert stable.samefile(data / next_package / "bin" / stable.name)
+
+
+def check_openssl_prompt(root, installer):
+    # Hide all real package managers and privilege tools, even on a root runner.
+    tools = root / "tools"
+    tools.mkdir()
+    for name in ("uname", "mkdir", "flock", "mktemp", "rm"):
+        (tools / name).symlink_to(shutil.which(name))
+    env = dict(os.environ, HOME=str(root), XDG_DATA_HOME=str(root / "data"), PATH=str(tools),
+               SHELL="/bin/sh", INSTALLER=str(installer), OPENSSL=shutil.which("openssl"))
+
+    def mock(name, body):
+        path = tools / name
+        path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
+        path.chmod(0o755)
+
+    mock("sudo", '[[ $1 == -- ]] && shift\nexec "$@"')
+    mock("apt-get", '''[[ $* == 'install openssl' ]]
+echo installed >> "$HOME/manager"
+if [[ $RESULT == fail ]]; then exit 1; fi
+if [[ $RESULT == success ]]; then /bin/ln -s "$OPENSSL" "$PATH/openssl"; fi''')
+    mock("curl", 'echo "Reached download" >&2\nexit 1')
+
+    def run(answer, interactive=True, result="success"):
+        command = ([shutil.which("script"), "-qec", '/bin/cat "$INSTALLER" | /bin/bash', "/dev/null"]
+                   if interactive else ["/bin/bash", str(installer)])
+        outcome = subprocess.run(command, input=answer, env=dict(env, RESULT=result), cwd=root,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        assert outcome.returncode != 0, outcome.stdout  # Mock download always fails.
+        return outcome.stdout
+
+    manager = root / "manager"
+    assert b"No interactive terminal" in run(b"yes\n", interactive=False)
+    for answer in (b"\n", b"n\n", b"maybe\n"):
+        assert b"declined" in run(answer)
+    assert not manager.exists()
+    assert b"Reached download" not in run(b"y\n", result="fail")
+    assert b"still unavailable" in run(b"yes\n", result="missing")
+    accepted = run(b"YES\n")
+    assert b"apt-get install openssl" in accepted and b"Reached download" in accepted, accepted
+    assert manager.read_text().splitlines() == ["installed"] * 3
+    assert b"Reached download" in run(b"", interactive=False)
+    assert manager.read_text().splitlines() == ["installed"] * 3
 
 
 def check_skill(install, home, project, env):
@@ -257,5 +382,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         package = make_release(root / "release", Path(sys.argv[1]))
+        next_package = make_release(root / "upgrade", Path(sys.argv[1]), "1.2.4", b"updated guide")
+        installer = sign_fixtures(root)
+        if not WINDOWS:
+            check_openssl_prompt(root, installer)
         for i, xdg in enumerate([None] if WINDOWS else [None, "", "relative", str(root / "absolute data")]):
-            check(root / str(i), package, xdg)
+            check(root / str(i), package, xdg, installer, next_package)

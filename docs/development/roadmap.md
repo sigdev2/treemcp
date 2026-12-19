@@ -1,8 +1,6 @@
 # Roadmap
 
-Stages 0–7 shipped in v1.0.0. They covered stdio MCP, single and batch structural search, workspace access, scheduling, nine grammars, the CLI and OpenCode integration. The release record identifies the builds and checks. [Release evidence](release-evidence.md)
-
-## After the 1.0.0 release
+## Performance and stability checks
 
 - [x] Calibrate Windows and Linux (WSL2) separately on the local machine
   reserved for the runs. Verify each set of limits with a fresh same-binary
@@ -573,3 +571,34 @@ controls passed after clarifying the directory for line counts.
   model tasks for onboarding, dependency tracing and narrow lookups.
   Compare answer quality, unnecessary file reads and total tokens with
   the previous stage. Verify that partial maps cannot justify absence claims.
+
+## 16. Harden dependencies and release verification
+
+Keep the [runtime security model](security.md) and
+[package audit](dependencies.md#reference-package-audit) in scope on both
+platforms. Review security fixes independently of performance improvements.
+
+- [ ] Move both reference kits to a supported Qt release. Check the actual
+  PCRE2 revision and security backports in each binary, refresh the Linux
+  ICU libraries and review zlib and the compiler runtimes. Update CI,
+  package checks, notices and the supported platform matrix together.
+- [ ] Pin the Qt downloader, its transitive dependencies and downloaded
+  toolchain archives to independently reviewed hashes. Reproduce the
+  package from a clean runner and reject modified inputs before use.
+- [ ] Represent embedded libraries such as PCRE2 and bundled zlib explicitly
+  in CycloneDX. Record versions, package identifiers, provider links and
+  patches. Compare upstream security notices with the APIs exposed by the
+  shipped binaries. Check the vendored sources against their upstream commits
+  and allow only documented local changes.
+- [ ] Account for external scanner allocations in the parse budget. Check
+  allocator hooks and direct allocations across all sixteen grammars,
+  including cancellation, allocation failure and concurrent parses.
+  Document remaining exclusions and qualify process limits independently.
+- [ ] Protect the installer download itself with a separately authenticated
+  version and digest. Exercise signing key backup, recovery and rotation,
+  including revocation of a compromised key and upgrades from older releases.
+- [ ] Recheck process traces for MCP and CLI after each dependency change.
+  Cover all grammars, filename filters, child processes, network access,
+  persistent writes and executable memory. Document the effect of network
+  filesystems and client-side data handling. Measure filter performance
+  with the Qt regex interpreter on both platforms.

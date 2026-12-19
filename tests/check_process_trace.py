@@ -36,7 +36,8 @@ def linux_trace(directory, sizes):
                 assert "CLONE_THREAD" in line, line
             elif call in ("open", "openat", "openat2"):
                 assert not re.search(r"O_(WRONLY|RDWR|CREAT|TRUNC|TMPFILE|APPEND)\b", line), line
-            elif call == "mmap":
+            elif call in ("mmap", "mprotect"):
+                assert not ("PROT_WRITE" in line and "PROT_EXEC" in line), line
                 assert not ("PROT_WRITE" in line and "MAP_SHARED" in line and "MAP_ANONYMOUS" not in line), line
             elif call == "fcntl":
                 assert re.search(r", F_(GETFD|SETFD|GETFL|DUPFD_CLOEXEC)\b", line), line
@@ -66,7 +67,11 @@ def windows_trace(path, sizes):
     reads = 0
     for line in lines:
         call = line.partition("(")[0]
-        if call in ("NtOpenFile", "NtCreateFile"):
+        if call in ("NtAllocateVirtualMemory", "NtProtectVirtualMemory"):
+            # PAGE_EXECUTE_READWRITE, including combinations with modifier flags.
+            protection = re.search(r"(?:flProtect|NewProtect)=(\w+)", line)
+            assert protection and (int(protection[1], 0) & 0xff) != 0x40, line
+        elif call in ("NtOpenFile", "NtCreateFile"):
             name = re.search(r'ObjectAttributes=(?:\w+:)?"([^"]*)"', line)[1].lower()
             assert "project-probe-" not in name, line
             assert not re.search(r"\\(?:device\\(?:afd|tcp6?|udp6?|nsi|mup|lanmanredirector)|\?\?\\unc)(?:\\|$)", name), line
@@ -125,10 +130,11 @@ def main():
         path = directory / "native.log"
         prefix = [tracer, "-config", tracer.with_name("NtTrace.cfg"), "-hd", "-out", path]
     else:
-        prefix = ["strace", "-ff", "-yy", "-s", "256", "-e", "trace=%file,%desc,%network,%process,mmap",
+        prefix = ["strace", "-ff", "-yy", "-s", "256", "-e", "trace=%file,%desc,%network,%process,mmap,mprotect",
                   "-o", directory / "strace"]
     # A release binary must ignore the profiler even with a writable destination.
     os.environ["TREEMCP_SEARCH_PROFILE_DIR"] = str(directory)
+    os.environ["QT_ENABLE_REGEXP_JIT"] = "1"  # The binary must override its parent before the first glob.
     frames = exercise(args.program.resolve(), prefix)
     assert not list(directory.glob("*.jsonl")), "Release binary wrote a search profile"
     sizes = [min(WRITE_CHUNK, size - offset) for size in frames for offset in range(0, size, WRITE_CHUNK)]

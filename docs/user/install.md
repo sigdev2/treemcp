@@ -1,28 +1,43 @@
 # Install and update
 
-The commands below install the latest stable release for your user. Linux v1.0.0 requires x86-64 and glibc 2.35 or newer (tested on Ubuntu 22.04). WSL uses the Linux package.
+The **TreeMCP 1.1.0** installers target the `v1.1.0` release. They install
+for your account and need no GitHub CLI or GitHub login. Before the release
+assets are published, [build this checkout](../development/build.md).
 
-This guide describes **1.1.0**. If `treemcp --version` reports 1.0.0,
-follow the [1.0.0 guide](https://github.com/sigdev2/treemcp/blob/v1.0.0/docs/README.md)
-for its five tools and matching skill. The `search` command, `symbol_search`,
-workspace selection tools and query explanations require 1.1.0.
-To use them before a stable upgrade, [build and stage this checkout](../development/build.md).
-Run the staged executable under `bin` by its full path and use the skill from
-the same installation. This keeps the stable installation available.
+Use the script from a trusted checkout of the tag or download it below
+into an empty directory you control. Review the script before running it.
+It contains the public key used to verify the release. An untrusted copy
+of the script could replace that key.
 
 **Windows x64** · PowerShell
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -ErrorAction Stop https://raw.githubusercontent.com/sigdev2/treemcp/main/scripts/install.ps1)))
+Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/sigdev2/treemcp/v1.1.0/scripts/install.ps1 -OutFile install.ps1
 ```
+
+After review, run `.\install.ps1` in Windows PowerShell 5.1. It uses the
+built-in .NET signature verifier. If your execution policy blocks the
+script, use the [manual installation](#manual-installation) instructions.
 
 **Linux x86-64, including WSL** · Bash
 
+Use glibc 2.35 or newer, curl and the OpenSSL command-line tool. When
+OpenSSL is missing, the installer shows the system package command and
+asks for confirmation on the terminal. Only `y` or `yes` approves it.
+The package manager may ask for administrator credentials or confirmation.
+On unattended systems, install OpenSSL first. Without consent, a supported
+package manager or a working verifier, installation stops.
+
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/sigdev2/treemcp/main/scripts/install.sh | bash) && export PATH="$HOME/.local/bin:$PATH"
+curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/sigdev2/treemcp/v1.1.0/scripts/install.sh -o install.sh
 ```
 
-Run `treemcp --version` to check the installation. The installer checks the archive checksum and runs a self-check before switching versions.
+After review, run `bash ./install.sh && export PATH="$HOME/.local/bin:$PATH"`.
+
+Both installers verify `SHA256SUMS.sig` against `SHA256SUMS` before
+downloading the archive. They require a matching version, verify the archive
+SHA-256 before extraction and run a self-check before switching versions.
+Run `treemcp --version` and expect `treemcp 1.1.0`.
 
 Run under an account with read access to the required projects.
 See [Windows permissions and the optional Linux container](../development/security.md#runtime-isolation-policy)
@@ -30,8 +45,9 @@ for the deployment profiles available in builds from this checkout.
 
 ## Optional OpenCode skill
 
-Run the installer from your project to include project-specific locations in
-the menu. After installing TreeMCP, choose a directory by number to copy the
+To include project-specific locations in the menu, open a terminal in your
+project and run the reviewed installer by its absolute path. After installing
+TreeMCP, choose a directory by number to copy the
 bundled `structural-search` skill and its `references/` files. Press Enter or
 choose `0` to skip installation or updates.
 
@@ -85,8 +101,9 @@ PowerShell session. The Linux command adds `~/.local/bin` to the current shell's
 `PATH`. If that directory was missing, the installer also adds it to `~/.bashrc`
 and the active Bash login profile for future terminals.
 
-Run the same command to update, then restart any running TreeMCP clients to
-use the new version. Earlier release directories are kept for running processes.
+Run the installer from the target release tag to update, then restart
+running clients. Repeating the same script checks the same version.
+Release directories are kept for running processes.
 When reusing a release directory, the installer compares its files with a
 freshly downloaded, checksum-verified archive before running the installed
 self-check. If they differ, stop clients using that release and move the
@@ -100,25 +117,40 @@ different command already occupies that path, move it before installing.
 
 ## Manual installation
 
-Download and verify the release assets, then extract the archive for your platform. Keep its directories together and run `bin/treemcp --self-check` (`bin\treemcp.exe --self-check` on Windows). [Release downloads](https://github.com/sigdev2/treemcp/releases/latest)
+Download and verify the [1.1.0 release assets](https://github.com/sigdev2/treemcp/releases/tag/v1.1.0),
+then extract the archive for your platform. Keep its directories together
+and run `bin/treemcp --self-check` (`bin\treemcp.exe --self-check` on Windows).
 
 ## Verify downloaded packages
 
-Use a clean directory with the two archives, their two `.cdx.json` SBOMs,
-`SHA256SUMS` and `SHA256SUMS.sigstore.json`. Use GitHub CLI with attestation
-support and GNU sha256sum (Linux, WSL or Git Bash). Set `REF` to the expected
-full tag ref and `COMMIT` to the independently reviewed 40-character Git commit.
-For v1.0.0, REF is `refs/tags/v1.0.0` and COMMIT is `d26cefc2ef72d75e40310d3357a59a67aebdf069`.
+Put both archives, both `.cdx.json` software inventories, `SHA256SUMS`
+and `SHA256SUMS.sig` in a clean directory. Place a trusted copy of
+`install.sh` beside them. In Bash with OpenSSL and GNU sha256sum, extract
+the pinned public key, check the 384-byte RSA signature and verify all four
+hashes.
+
+```bash
+sed -n '/^-----BEGIN CERTIFICATE-----$/,/^-----END CERTIFICATE-----$/p' install.sh |
+  openssl x509 -pubkey -noout > release.pub &&
+  test "$(wc -c < SHA256SUMS.sig)" -eq 384 &&
+  openssl dgst -sha256 -verify release.pub -signature SHA256SUMS.sig SHA256SUMS &&
+  sha256sum --check --strict SHA256SUMS
+```
+
+Expect a verified signature and four lines ending in `OK`. Check that the
+filenames match version 1.1.0 before extracting the archive.
+
+For an independent check of the build workflow, also download
+`SHA256SUMS.sigstore.json`. This optional check uses GitHub CLI with
+attestation support. Set `COMMIT` to the independently reviewed
+40-character Git commit for the release.
 
 ```bash
 repo=sigdev2/treemcp
 gh attestation verify SHA256SUMS -R "$repo" --bundle SHA256SUMS.sigstore.json \
-  --signer-workflow "$repo/.github/workflows/ci.yml" --source-ref "${REF:?set expected ref}" \
-  --source-digest "${COMMIT:?set expected commit}" --deny-self-hosted-runners &&
-  sha256sum --check --strict SHA256SUMS
+  --signer-workflow "$repo/.github/workflows/ci.yml" --source-ref refs/tags/v1.1.0 \
+  --source-digest "${COMMIT:?set expected commit}" --deny-self-hosted-runners
 ```
 
-Expect a successful provenance verification and four lines ending in `OK`.
-Extract the archive for your platform after these checks pass. The matching
-SBOM identifies every packaged file, the target of each library symlink and
-the provider of each native library.
+The matching SBOM identifies every packaged file, the target of each
+library symlink and the provider of each native library.

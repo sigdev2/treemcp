@@ -84,6 +84,16 @@ The read-only trace checks the advertised hints and expects nineteen source
 reads. Fourteen exercise `symbol_search`, including all eleven operations,
 grouped source, filtered definitions and overlapping changes. The rest
 exercise the syntax tree and the single and batch query interfaces.
+The trace also parses examples in all sixteen grammars. It starts the
+process with `QT_ENABLE_REGEXP_JIT=1`, exercises filename globs and rejects
+memory allocations or protection changes that grant both write and execute.
+
+`installer.local-release` uses a disposable signing key and local downloads.
+It exercises installation and updates, rejects missing or invalid signatures,
+changed manifests and archives, and checks the tag against the signed filename.
+Linux tests use simulated package managers to cover interactive approval,
+refusal, missing terminals and failed OpenSSL installation.
+
 On a [profiling build](search-performance.md#profile-a-test-build),
 `benchmark.serialization` verifies that recording suppresses the hints
 and `package.reject-profile` checks the CPack refusal.
