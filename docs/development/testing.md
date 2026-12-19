@@ -16,8 +16,8 @@ ASan/UBSan, TSan and fuzz jobs. CI checks formatting with clang-format 15.
 | Wire protocol | Handshake and schemas match the pin. Correlate 1,000 interleaved IDs. Recover from malformed input, cancel queued and running work, suppress unpublished replies and shut down with work outstanding. | `protocol.decoder`, `protocol.stdio`, `scheduler.stdio`, `scheduler.publication`, `search.cli`, SDK 1.26.0 |
 | Filesystem boundary | Reject escaping paths and swapped links/junctions. Validate opened handles, retry one changed read, check ignore rules, hidden/binary files, overlapping paths and traversal bounds. | `workspace.stdio`, `workspace.entry-replacement`, `workspace.changed-read`, `workspace.ignore`, Git fixture comparison, Linux `workspace.traversal-limits` |
 | Batch results | Compare 16 queries over 1,000 files and two over 10,000 with independent singles and known captures. Verify one read per unique file and one parse per file/grammar, even with overlapping paths. Invalid request structures fail before reads and invalid items leave valid items usable. | `batch.corpus`, `batch.correctness`, Linux `batch.shared-work` |
-| File skeletons | Compare both transports to hand-labelled Python and C++ declarations, signatures and ranges. Verify nesting, overloads, body omission, freshness and independent output, extraction and syntax flags. | `search.skeleton`, [token measurements](#file-skeleton-token-cost) |
-| Syntax and definitions | Compare all advertised definition kinds and node positions across nine grammars. Check spelling and declaration ranges, literal filtering before limits, clipping, edits and recovery. | `search.symbols`, `search.plan`, `scheduler.stdio`, [stage 9 results](symbol-trials.md) |
+| File skeletons | Compare both transports to hand-labelled declarations, parent indices, signatures and UTF-8 ranges across all nine grammars. Verify nesting, overloads, body omission, freshness and independent output, extraction and syntax flags. | `search.skeleton`, [token measurements](#file-skeleton-token-cost) |
+| Syntax and definitions | Check every registered extension in single and batch scans. For each grammar, verify all advertised definition kinds, use spelling ranges for node lookups and declaration ranges for graph roots. Check exact name filtering, clipping, edits and recovery. | `workspace.stdio`, `search.queries`, `search.symbols`, `search.plan`, [stage 9 results](symbol-trials.md) |
 | Source metrics and explanations | Check hand-counted lines, declarations, nested decisions, syntax recovery, aggregate limits, shared compiler diagnostics and bounded warnings across all grammars. | `search.analysis`, `scheduler.stdio-gates`, [stage 10 results](analysis-trials.md) |
 | Call graphs | Check direct and multi-hop calls, identical names, recursion, diamonds, dynamic and ambiguous sites, cancellation, freshness and limits. Compare both transports on all nine grammars. | `search.graph`, `scheduler.stdio`, Linux `batch.shared-work`, [incoming search measurements](#incoming-call-graph) |
 | Budgets and scheduling | Require identical bounded selection at 1/2/4/8 workers. Check partial results, full wire bytes, deadlines, cancellation, cleanup, overload recovery and interactive progress. | `batch.correctness`, `scheduler.workers`, `scheduler.stdio`, Linux `search.parallel-order` |
@@ -71,8 +71,11 @@ without reads or parses for the explanation. [Stage 10 evidence](analysis-trials
 
 ## Position and definition searches
 
-`search.symbols` runs [independent fixtures](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/tests/check_symbols.py)
-over CLI and MCP. `search.queries` checks the shipped examples, including
+`search.symbols` runs the fixtures in `tests/check_symbols.py` over
+CLI and MCP. It checks the name node, field and ancestor chain by
+both byte offset and row/column. `search.plan` checks the 16 KiB normalized
+plan boundary, the 16-entry diagnostic limit and evidence from files beyond
+the displayed path list. `search.queries` checks the shipped examples, including
 the method-to-node sequence. `scheduler.stdio-gates` fills the admission
 budget with a node lookup, six definition kinds and competing work.
 The read-only trace expects ten source reads including the lookup and metrics.
@@ -200,6 +203,9 @@ skill text and results. Include reasoning in output counts.
 - **ASan/UBSan:** use the `linux-asan` configure, build and test presets. The vendored parsers are instrumented.
 - **TSan:** use `linux-tsan` with Qt Core 6.4.1 built under Clang 15 TSan so Qt synchronization is visible. Supply the instrumented build in `CMAKE_PREFIX_PATH` and the ordinary kit in `QT_HOST_PATH`. Use the CI fork-based Qt process launcher and run `setarch "$(uname -m)" -R ctest --preset linux-tsan` for the LLVM shadow mapping.
 - **Fuzzing:** configure and build `linux-fuzz` with Clang 15, then run `python3 -B scripts/fuzz-smoke.py build/linux-fuzz build/fuzz-smoke`. CI exercises RPC, workspace and query targets for 15 seconds per change or 900 seconds on the weekly schedule. Save a failing input, minimize it and add it under `tests/fuzz/regressions/<rpc|workspace|query>/` for replay.
+  The query corpus uses examples from `search.queries` for all nine grammars.
+  Each new seed contains the language ID, query and UTF-8 source separated
+  by NUL bytes. The harness also reads the original one-byte grammar selector.
 
 ## Soak
 

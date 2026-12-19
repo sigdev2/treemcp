@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from check_workspace import checked_project, session, wire_session, write
+from check_workspace import checked_project, session, span, wire_session, write
 
 
 def hit(*captures, pattern=0):
@@ -200,8 +200,21 @@ def check_query_diagnostics(call):
         assert result == dict(valid=False, diagnostic=dict(byteOffset=offset, message=message)), result
 
 
+ROOT_TYPES = {
+    "python": "module", "c": "translation_unit", "cpp": "translation_unit",
+    "rust": "source_file", "go": "source_file", "java": "program",
+    "javascript": "program", "typescript": "program", "tsx": "program",
+}
+
+
 def check_group(call, root, path, language, source, cases, syntax_errors=False):
     write(root, path, source)
+    for selector in (dict(source=source), dict(path=path)):
+        tree = call("syntax_tree", language=language, maxDepth=0, **selector)
+        node, = tree["nodes"]
+        assert tree["truncated"] and tree["hasSyntaxErrors"] == syntax_errors, (path, tree)
+        assert node == dict(type=ROOT_TYPES[language], depth=0, named=True, missing=False,
+                            range=span(source, source)), (path, node)
     scope = [Path(path).parent.as_posix()]
     queries = [dict(id=name, language=language, query=query) for name, query, _ in cases]
     batch = call("batch_search", paths=scope, queries=queries)
@@ -217,18 +230,20 @@ def check_group(call, root, path, language, source, cases, syntax_errors=False):
                 raise AssertionError(f"{path}, {name}, {mode}: {error}") from error
 
 
+LANGUAGE_QUERIES = [
+    ("c", "sample.c", "int f(void) { return _Generic(1, int: 2); }", "(generic_expression) @node",
+     "_Generic(1, int: 2)"),
+    ("rust", "sample.rs", "fn run() {}", "(function_item name: (identifier) @node)", "run"),
+    ("javascript", "sample.jsx", "export const ui = <Box/>;", "(jsx_self_closing_element) @node", "<Box/>"),
+    ("typescript", "sample.ts", "interface Box {}", "(interface_declaration name: (type_identifier) @node)", "Box"),
+    ("tsx", "sample.tsx", "const ui: JSX.Element = <Box/>;", "(jsx_self_closing_element) @node", "<Box/>"),
+    ("go", "sample.go", "package main\nfunc Run() {}\n", "(function_declaration name: (identifier) @node)", "Run"),
+    ("java", "Sample.java", "class Box {}", "(class_declaration name: (identifier) @node)", "Box"),
+]
+
+
 def check_languages(call, root):
-    fixtures = [
-        ("c", "sample.c", "int f(void) { return _Generic(1, int: 2); }", "(generic_expression) @node",
-         "_Generic(1, int: 2)"),
-        ("rust", "sample.rs", "fn run() {}", "(function_item name: (identifier) @node)", "run"),
-        ("javascript", "sample.jsx", "export const ui = <Box/>;", "(jsx_self_closing_element) @node", "<Box/>"),
-        ("typescript", "sample.ts", "interface Box {}", "(interface_declaration name: (type_identifier) @node)", "Box"),
-        ("tsx", "sample.tsx", "const ui: JSX.Element = <Box/>;", "(jsx_self_closing_element) @node", "<Box/>"),
-        ("go", "sample.go", "package main\nfunc Run() {}\n", "(function_declaration name: (identifier) @node)", "Run"),
-        ("java", "Sample.java", "class Box {}", "(class_declaration name: (identifier) @node)", "Box"),
-    ]
-    for language, file, source, query, expected in fixtures:
+    for language, file, source, query, expected in LANGUAGE_QUERIES:
         assert call("query_validate", language=language, query=query)["valid"]
         check_group(call, root, "languages/" + file, language, source,
                     [("capture", query, [hit(("node", expected))])])
@@ -239,10 +254,11 @@ def check_languages(call, root):
                for lang in ("c", "cpp")]
     result = call("batch_search", queries=queries, paths=["headers", header])
     assert result["stats"] == dict(filesVisited=1, filesRead=1, filesParsed=1, treeBuilds=2, queryExecutions=2), result
+    assert [item["id"] for item in result["items"]] == ["c", "cpp"]
     for item, query in zip(result["items"], queries):
-        assert item["id"] == query["id"] and item["matches"] == call(
+        check_matches(item, [hit(("name", "Value"))], "typedef int Value;", header, False)
+        assert item["matches"] == call(
             language=query["language"], query=query["query"], paths=["headers"])["matches"]
-        assert item["matches"][0]["captures"][0]["text"] == "Value", item
     write(root, header, "template<class T> struct Value {};")
     assert call("syntax_tree", path=header, language="c")["hasSyntaxErrors"]
     assert not call("syntax_tree", path=header, language="cpp")["hasSyntaxErrors"]

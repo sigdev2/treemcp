@@ -107,14 +107,21 @@ def check(binary, root, request):
         assert function["range"]["startRow"] == (2 if language == "go" else 1)
         branches, complexity, nesting = BRANCHES[language]
         write(root, file, branches)
-        details = metrics(file=file, details=True)["evidence"]["functions"]
-        assert (details[0]["complexity"], details[0]["maxNesting"]) == (complexity, nesting), (language, details)
+        evidence = metrics(file=file, details=True)["evidence"]
+        details = [(f["qualifiedName"], f["complexity"], f["maxNesting"]) for f in evidence["functions"]]
+        if language in ("javascript", "typescript", "tsx"):
+            expected = [("run", complexity, nesting), ("run.nested", 2, 1)]
+        else:
+            expected = [("C.f" if language == "java" else "f", complexity, nesting)]
+        assert details == expected and evidence["totals"]["functions"] == len(expected), (language, details)
         for pattern in ("(_) @item", "_ @item"):
             explanation = validate(pattern, language)["explanation"]
             assert explanation["captureCount"] == 1 and not explanation["truncated"]
             assert explanation["patterns"] == [dict(startByte=0, captures=[dict(name="item", quantifier="one")],
                                                    predicates=[], warnings=["leadingWildcard"])], explanation
-        assert validate("(unknown_node)", language) == validate("(unknown_node)", language, False)
+        invalid = validate("(unknown_node)", language)
+        assert not invalid["valid"] and invalid["diagnostic"]["byteOffset"] == 1
+        assert invalid == validate("(unknown_node)", language, False)
 
     file = "src/a.py"
     args = dict(file=file, details=True)
@@ -189,6 +196,15 @@ def check(binary, root, request):
     assert first == dict(startByte=5, predicates=info["supportedPredicates"], warnings=[],
                          captures=[dict(name="x", quantifier="one")]), first
     assert second == dict(first, startByte=len(prefix.encode()), predicates=[])
+    # Grouping and comments precede the root. A wildcard below a typed root
+    # is not a leading wildcard. Capture bindings are local to each pattern.
+    prefix = "(; π _\n (list (_) @child))\n"
+    grouped = validate(prefix + "(; named wildcard\n (_) @wild)")["explanation"]
+    assert grouped["captureCount"] == 2 and not grouped["truncated"]
+    assert grouped["patterns"] == [
+        dict(startByte=0, captures=[dict(name="child", quantifier="one")], predicates=[], warnings=[]),
+        dict(startByte=len(prefix.encode()), captures=[dict(name="wild", quantifier="one")],
+             predicates=[], warnings=["leadingWildcard"])]
     repeated, = validate("((identifier) @x)+")["explanation"]["patterns"]
     assert "repeatedCapture" in repeated["warnings"] and repeated["captures"][0]["quantifier"] == "oneOrMore"
     assert "multipleRoots" in validate("((identifier) (identifier))")["explanation"]["patterns"][0]["warnings"]

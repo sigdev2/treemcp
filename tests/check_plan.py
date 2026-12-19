@@ -9,6 +9,66 @@ import tempfile
 from check_workspace import wire_session, write
 
 
+def check_budgets(root, call):
+    # The 16 KiB limit applies to compact JSON after default expansion, in UTF-8.
+    args = dict(operation="definitions", language="python", scope="limits", kinds="function")
+    patterns = [f"{i:03}" + "x"*247 for i in range(63)]
+    preview = call(dict(args, include=patterns + ["π"], dryRun=True), "planned")
+    encoded = json.dumps(preview["plan"], ensure_ascii=False, separators=(",", ":")).encode()
+    tail = "π" + "z" * (16 * 1024 - len(encoded))
+    exact = call(dict(args, include=patterns + [tail], dryRun=True), "planned")
+    assert len(json.dumps(exact["plan"], ensure_ascii=False, separators=(",", ":")).encode()) == 16 * 1024
+    oversized = dict(args, include=patterns + [tail + "z"])
+    rejected = call(oversized, "invalid")
+    assert "16 KiB" in rejected["message"] and "scanned" not in rejected
+    assert call(dict(oversized, dryRun=True), "invalid") == rejected
+
+    # Keep useful results even after the diagnostics list fills up. A clipped
+    # list of diagnostics must not turn incomplete work into an absence claim.
+    file = "limits/valid.py"
+    write(root, file, "def keep(): pass\n")
+    missing = [f"limits/missing{i:02}.py" for i in range(17)]
+    for operation, extra in (("definitions", {}), ("metrics", {}), ("callers", dict(file=file, target="keep"))):
+        for count in (16, 17):
+            data = call(dict(operation=operation, language="python", scope=[file, *missing[:count]], **extra), "partial")
+            assert data["clipped"] == (count == 17)
+            assert data["limitsReached"] == (["metadata"] if count == 17 else [])
+            assert [item["path"] for item in data["diagnostics"]] == missing[:16]
+            assert data["scanned"] == dict(files=[file], filesRead=1, treeBuilds=1, filesTruncated=False)
+            evidence = data["evidence"]
+            if operation == "definitions":
+                classes, functions = evidence["items"]
+                assert classes == dict(kind="class", status="partial", absenceSupported=False, matches=[])
+                assert functions["status"] == "partial" and not functions["absenceSupported"]
+                assert [hit["name"] for hit in functions["matches"]] == ["keep"]
+            elif operation == "metrics":
+                assert evidence["totals"]["functions"] == 1
+            else:
+                assert [n["qualifiedName"] for n in evidence["nodes"]] == ["keep"] and not evidence["edges"]
+
+    # The list of scanned paths has its own byte limit. The final file must
+    # still contribute evidence even though it cannot appear in that list.
+    paths = ["paths/api.py"] + [f"paths/{'λ'*96}{i:03}.py" for i in range(180)]
+    write(root, paths[0], "def run(): pass\n")
+    for path in paths[1:-1]:
+        write(root, path, "pass\n")
+    write(root, paths[-1], "from paths.api import run\ndef last(): run()\n")
+    for operation, extra in (("definitions", dict(kinds="function", name="last")),
+                             ("callers", dict(file=paths[0], target="run"))):
+        data = call(dict(language="python", operation=operation, scope="paths", **extra), "clipped")
+        scanned = data["scanned"]
+        assert data["limitsReached"] == ["metadata"] and data["clipped"] and scanned["filesTruncated"]
+        assert scanned["filesRead"] == scanned["treeBuilds"] == len(paths)
+        count = len(scanned["files"])
+        assert 0 < count < len(paths) and scanned["files"] == paths[:count]
+        if operation == "definitions":
+            hit, = data["evidence"]["items"][0]["matches"]
+            assert hit["path"] == paths[-1] and hit["name"] == "last"
+        else:
+            edge, = data["evidence"]["edges"]
+            assert data["evidence"]["nodes"][edge["caller"]]["path"] == paths[-1]
+
+
 def check(binary, root, request):
     def call(args, status):
         result = request("tools/call", {"name": "symbol_search", "arguments": dict(args, projectRoot=str(root))})
@@ -17,7 +77,8 @@ def check(binary, root, request):
         assert not result.get("isError"), result
         data = result["structuredContent"]
         assert data == json.loads(cli.stdout) and cli.stdout == (result["content"][0]["text"] + "\n").encode()
-        assert data["status"] == status and data["absenceSupported"] == (status == "empty"), (args, data)
+        assert data["status"] == status and data["absenceSupported"] == (status == "empty"), (
+            status, str(args)[:300], str(data)[:500])
         assert "projectRoot" not in data.get("plan", {})
         return data
 
@@ -58,10 +119,13 @@ def check(binary, root, request):
     assert call(dict(both, kinds=["function", "class"], dryRun=True), "planned")["plan"] == plans[1]
     assert call(dict(operation="definitions", language="python", scope="src", dryRun=True), "planned")["plan"] == plans[1]
     assert call(dict(operation="outline", file="src/a.py", dryRun=True), "planned")["plan"] == plans[2]
-    for suffix, grammar in [("C", "cpp"), ("hh", "cpp"), ("hpp", "cpp"), ("hxx", "cpp"),
-                            ("c", "c"), ("tsx", "tsx"), ("pyi", "python"), ("java", "java")]:
-        inferred = call(dict(operation="outline", file="src/a." + suffix, dryRun=True), "planned")
-        assert inferred["plan"]["language"] == grammar
+    languages = request("tools/call", {"name": "languages"})["structuredContent"]["languages"]
+    for language in languages:
+        for suffix in language["extensions"]:
+            if suffix == ".h":  # Ambiguous without an explicit grammar, checked below.
+                continue
+            inferred = call(dict(operation="outline", file="src/a" + suffix, dryRun=True), "planned")
+            assert inferred["plan"]["language"] == language["id"], (suffix, inferred)
     call(dict(operation="outline", file="unknown.txt"), "invalid")
     call(dict(graph, language="python"), "invalid")
     call(dict(outline, operation="functions"), "unsupported")
@@ -210,6 +274,8 @@ def check(binary, root, request):
                 del opts["scope"]
             assert reason in call(dict(opts, file="binary.py"), "failed")["message"]
 
+    check_budgets(root, call)
+
 
 def check_roots(binary, parent):
     a, b = parent / "A", parent / "B with spaces"
@@ -238,7 +304,11 @@ def check_roots(binary, parent):
         assert mismatch["status"] == "projectMismatch" and "evidence" not in mismatch and "scanned" not in mismatch
         for invalid in (dict(args), dict(args, projectRoot="."), dict(args, projectRoot=str(a / ".." / "B"))):
             reply = request("tools/call", dict(name="symbol_search", arguments=invalid))
-            assert reply.get("isError") or reply["structuredContent"]["status"] == "invalid", reply
+            if "projectRoot" in invalid:
+                assert reply["isError"] and "absolute projectRoot" in reply["content"][0]["text"], reply
+            else:
+                failure = reply["structuredContent"]
+                assert failure["status"] == "invalid" and "projectRoot" in failure["message"]
             reply = request("tools/call", dict(name="symbol_search", arguments=dict(invalid, dryRun=True)))
             assert reply["structuredContent"]["status"] == "invalid", reply
         missing = a / "unopened"

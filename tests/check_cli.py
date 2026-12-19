@@ -191,6 +191,8 @@ def check(executable, root, workers):
 
     for removed in ("missing_tool", "file_skeleton", "call_graph"):
         invoke(removed, exit_code=2, message=b"Unknown tool")
+    invoke("languages", "--dry-run", exit_code=2, message=b"Use --dry-run with search OPERATION.")
+    invoke("symbol_search", "--file", example, exit_code=2, message=b"Use --file with search OPERATION.")
     invoke("check_workspace", exit_code=2, message=b"only available over MCP")
     invoke("release_workspace", "--args", '{"workspaceId":"mcp-id"}', exit_code=2, message=b"only available over MCP")
     invoke("structural_search", "--args", json.dumps(dict(scoped, workspaceId="mcp-id")),

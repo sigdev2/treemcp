@@ -22,7 +22,12 @@ def params(queries, **scope):
 
 
 def batch(call, queries, **scope):
-    return call("batch_search", **params(queries, **scope)["arguments"])
+    data = call("batch_search", **params(queries, **scope)["arguments"])
+    # Clipping and per-query errors must preserve every item, including empty tails.
+    ids = [item["id"] for item in data["items"]]
+    expected = [q["id"] for q in queries]
+    assert ids == expected, (ids, expected)
+    return data
 
 
 def complete(data):
@@ -33,7 +38,6 @@ def complete(data):
 def equivalent(call, queries, paths, expected_hits=None, **limits):
     data = batch(call, queries, paths=paths, deadlineMs=120000, **limits)
     results = complete(data)
-    assert [r["id"] for r in results] == [q["id"] for q in queries]
     for item, spec in zip(results, queries):
         if expected_hits is not None:
             path, text = expected_hits[spec["id"]]

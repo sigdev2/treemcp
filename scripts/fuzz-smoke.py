@@ -10,7 +10,7 @@ import sys
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
 sys.path.insert(0, str(TESTS))
-from check_search_queries import CPP_QUERIES, CPP_SOURCE, PYTHON_QUERIES, PYTHON_SOURCE
+from check_search_queries import CPP_QUERIES, CPP_SOURCE, LANGUAGE_QUERIES, PYTHON_QUERIES, PYTHON_SOURCE
 
 
 def seeds(surface):
@@ -29,9 +29,11 @@ def seeds(surface):
         for path in ("src/../a.py", "C:relative", "a\0b"):
             yield f"*\n{path}".encode()
     else:
-        for language, queries, source in [(b"P", PYTHON_QUERIES, PYTHON_SOURCE), (b"C", CPP_QUERIES, CPP_SOURCE)]:
+        for language, queries, source in [("python", PYTHON_QUERIES, PYTHON_SOURCE), ("cpp", CPP_QUERIES, CPP_SOURCE)]:
             for _, query, _ in queries:
-                yield language + query.encode() + b"\0" + source.encode()
+                yield "\0".join((language, query, source)).encode()
+        for language, _, source, query, _ in LANGUAGE_QUERIES:
+            yield "\0".join((language, query, source)).encode()
 
 
 def main():

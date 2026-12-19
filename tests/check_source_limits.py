@@ -69,9 +69,25 @@ def check(program, root):
                      dict(name="syntax_tree", arguments=dict(language="python", path="large.py"))):
             call["arguments"]["workspaceId"] = workspace
             data = request("tools/call", call)["structuredContent"]
-            assert not data.get("incomplete") and (data.get("nodes") or data.get("matches") or
-                                                   data.get("stats", {}).get("treeBuilds") == 1), data
-        assert request("tools/call", plan("definitions"))["structuredContent"]["status"] == "complete"
+            assert not data["truncated"], data
+            if call["name"] == "syntax_tree":
+                module = data["nodes"][0]
+                assert module["type"] == "module" and module["range"]["endByte"] == 8*MIB+1
+                assert not data["hasSyntaxErrors"]
+                continue
+            assert not data["incomplete"]
+            if call["name"] == "batch_search":
+                assert data["stats"]["treeBuilds"] == 1
+                data, = data["items"]
+                assert data["id"] == "q" and not data["incomplete"] and not data["truncated"]
+            match, = data["matches"]
+            capture, = match["captures"]
+            assert match["path"] == "large.py" and not data["hasSyntaxErrors"]
+            assert capture["text"] == "target" and capture["range"]["startByte"] == 4
+        definitions = request("tools/call", plan("definitions", kinds="function"))["structuredContent"]
+        assert definitions["status"] == "complete"
+        hit, = definitions["evidence"]["items"][0]["matches"]
+        assert hit["name"] == "target" and hit["range"]["startByte"] == 4
         graph = plan("callers", target="target", scope="large.py")
         assert request("tools/call", graph)["structuredContent"]["status"] == "empty"
 

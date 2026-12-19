@@ -1,4 +1,4 @@
-"""Independent Python and C++ outlines through a persistent MCP session and the CLI."""
+"""Hand-labelled outlines for every grammar through persistent MCP and the CLI."""
 
 import json
 from pathlib import Path
@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from check_workspace import wire_session, write
+from check_workspace import span, wire_session, write
 
 
 SENTINEL = "SKEL_BODY_ded27a"
@@ -52,17 +52,8 @@ struct Vue; int lire(int); int lire(double);
 
 
 def entry(source, kind, name, qualified, parent, signature, first, last):
-    """Use literal source boundaries, independent of the parser and its coordinates."""
-    data = source.encode()
-    start = data.index(first.encode())
-    end = data.index(last.encode(), start) + len(last.encode())
-    span = {}
-    for prefix, pos in (("start", start), ("end", end)):
-        span[prefix + "Byte"] = pos
-        span[prefix + "Row"] = data.count(b"\n", 0, pos)
-        span[prefix + "Column"] = pos - data.rfind(b"\n", 0, pos) - 1
     return dict(kind=kind, name=name, qualifiedName=qualified, parent=parent, signature=signature,
-                range=span, signatureTruncated=False)
+                range=span(source, first, last=last), signatureTruncated=False)
 
 
 def python_outline():
@@ -96,8 +87,96 @@ def cpp_outline():
     ]
 
 
+def other_outlines():
+    # The multibyte prefix makes character offsets wrong even for ASCII names.
+    prefix = "// π\r\n"
+    source = prefix + """typedef unsigned Count;
+struct Box { Count value; };
+int calc(Count n);
+static int run(Count n) { int local = n; return SKEL_BODY_ded27a; }
+"""
+    yield "c", source, [
+        entry(source, "alias", "Count", "Count", None, "typedef unsigned Count", "typedef", ";"),
+        entry(source, "struct", "Box", "Box", None, "struct Box", "struct Box", "}"),
+        entry(source, "field", "value", "Box::value", 1, "Count value", "Count value", ";"),
+        entry(source, "prototype", "calc", "calc", None, "int calc(Count n)", "int calc", ";"),
+        entry(source, "function", "run", "run", None, "static int run(Count n)", "static int", "}"),
+    ]
+
+    source = prefix + """pub mod store {
+    pub trait View { fn show(&self); }
+    pub struct Box { value: i32 }
+    impl View for Box {
+        fn show(&self) { SKEL_BODY_ded27a(); }
+    }
+}
+"""
+    yield "rust", source, [
+        entry(source, "module", "store", "store", None, "pub mod store", "pub mod", "\n}"),
+        entry(source, "trait", "View", "store::View", 0, "pub trait View", "pub trait", "}"),
+        entry(source, "prototype", "show", "store::View::show", 1, "fn show(&self);", "fn show", ";"),
+        entry(source, "struct", "Box", "store::Box", 0, "pub struct Box", "pub struct", "}"),
+        entry(source, "impl", "Box", "store::Box", 0, "impl View for Box", "impl View", "\n    }"),
+        entry(source, "function", "show", "store::Box::show", 4, "fn show(&self)", "fn show(&self) {", "}"),
+    ]
+
+    source = prefix + """export class Box {
+  view() { return <i>SKEL_BODY_ded27a</i>; }
+}
+const run = (x) => x.view();
+"""
+    yield "javascript", source, [
+        entry(source, "class", "Box", "Box", None, "export class Box", "export class", "\n}"),
+        entry(source, "function", "view", "Box.view", 0, "view()", "view()", "}"),
+        entry(source, "function", "run", "run", None, "run = (x) =>", "run =", "x.view()"),
+    ]
+
+    source = prefix + """export interface Box { view(x: number): string; }
+export type Key = string;
+export const run = (box: Box) => box.view(SKEL_BODY_ded27a);
+"""
+    yield "typescript", source, [
+        entry(source, "interface", "Box", "Box", None, "export interface Box", "export interface", "}"),
+        entry(source, "prototype", "view", "Box.view", 0, "view(x: number): string", "view(", "string"),
+        entry(source, "type", "Key", "Key", None, "export type Key = string;", "export type", ";"),
+        entry(source, "function", "run", "run", None, "run = (box: Box) =>", "run =", "SKEL_BODY_ded27a)"),
+    ]
+
+    source = prefix + """type Props = { label: string };
+export function View({label}: Props) { return <i title={label}>SKEL_BODY_ded27a</i>; }
+"""
+    yield "tsx", source, [
+        entry(source, "type", "Props", "Props", None, "type Props = { label: string };", "type Props", ";"),
+        entry(source, "function", "View", "View", None, "export function View({label}: Props)", "export", "; }"),
+    ]
+
+    source = prefix + """package store
+type Box struct { Value int }
+func (b *Box) Run(n int) int { return b.Value + SKEL_BODY_ded27a }
+func Open() *Box { return &Box{} }
+"""
+    yield "go", source, [
+        entry(source, "type", "Box", "Box", None, "Box struct ...", "Box struct", "}"),
+        entry(source, "function", "Run", "Box.Run", None, "func (b *Box) Run(n int) int", "func (b", "}"),
+        entry(source, "function", "Open", "Open", None, "func Open() *Box", "func Open", "{} }"),
+    ]
+
+    source = prefix + """class Box {
+    Box(int n) { this.n = n; }
+    int n;
+    static class View { void run() { SKEL_BODY_ded27a(); } }
+}
+"""
+    yield "java", source, [
+        entry(source, "class", "Box", "Box", None, "class Box", "class Box", "\n}"),
+        entry(source, "function", "Box", "Box.Box", 0, "Box(int n)", "Box(int", "}"),
+        entry(source, "class", "View", "Box.View", 0, "static class View", "static class", "} }"),
+        entry(source, "function", "run", "Box.View.run", 2, "void run()", "void run", "}"),
+    ]
+
+
 def check(program, root, request, sizes):
-    def call(args, reject=False):
+    def call(args, status="complete"):
         args = dict(args, operation="outline")
         result = request("tools/call", dict(name="symbol_search", arguments=dict(args, projectRoot=str(root))))
         cli = subprocess.run([program, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
@@ -108,62 +187,64 @@ def check(program, root, request, sizes):
         assert payload + b"\n" == cli.stdout and json.loads(payload) == result["structuredContent"]
         assert sizes[-1] <= 1024 * 1024
         data = result["structuredContent"]
-        if reject:
-            assert data["status"] in ("invalid", "failed", "unsupported"), (args, data)
-            if args.get("language") == "unknown":
-                assert "python, cpp" in data["message"]
-            return
-        assert data["status"] in ("complete", "empty", "partial", "clipped"), data
+        assert data["status"] == status and data["absenceSupported"] == (status == "empty"), (args, data)
+        if status in ("invalid", "unsupported", "failed"):
+            assert data["message"] and "evidence" not in data
+        elif status != "partial":
+            assert not data["hasSyntaxErrors"] and data["clipped"] == (status == "clipped")
         return data
 
     path = "sélection.sample"
     base = dict(language="python", file=path)
-    for language, source, expected in [("python", PYTHON, python_outline()), ("cpp", CPP, cpp_outline())]:
+    cases = [("python", PYTHON, python_outline()), ("cpp", CPP, cpp_outline()), *other_outlines()]
+    languages = request("tools/call", {"name": "languages"})["structuredContent"]["languages"]
+    assert {case[0] for case in cases} == {lang["id"] for lang in languages}
+    for language, source, expected in cases:
         args = dict(base, language=language)
         target = write(root, path, source)
         actual = call(args)
-        assert actual["evidence"]["entries"] == expected and actual["status"] == "complete", actual
+        assert actual["evidence"]["entries"] == expected, (language, actual)
         exact = call(dict(args, maxEntries=len(expected)))
-        assert exact["evidence"] == actual["evidence"] and exact["status"] == "complete"
-        short = call(dict(args, maxEntries=2))
-        assert short["evidence"]["entries"] == expected[:2] and short["status"] == "clipped"
+        assert exact["evidence"] == actual["evidence"]
+        short = call(dict(args, maxEntries=len(expected)-1), "clipped")
+        assert short["evidence"]["entries"] == expected[:-1] and short["limitsReached"] == ["maxEntries"]
         target.write_bytes(b"")
-        empty = call(args)
-        assert empty["evidence"]["entries"] == [] and empty["status"] == "empty"
+        assert call(args, "empty")["evidence"]["entries"] == []
         target.unlink()
-        call(args, reject=True)
+        call(args, "failed")
     write(root, path, "def café(): pass\n")
-    for bad in [{}, {"language": "cpp"}, {"file": path}, dict(base, language="unknown"), dict(base, source="pass"),
+    assert "python, cpp" in call(dict(base, language="unknown"), "unsupported")["message"]
+    for bad in [{}, {"language": "cpp"}, {"file": path}, dict(base, source="pass"),
                 dict(base, scope=["."]), dict(base, file="../up"), dict(base, file=str(root / path)),
                 dict(base, maxEntries=0), dict(base, maxEntries=1025), dict(base, maxSignatureBytes=0),
                 dict(base, maxSignatureBytes=2049), dict(base, maxSignatureBytes=3.5), dict(base, extra=True)]:
-        call(bad, reject=True)
+        call(bad, "invalid")
     for limit in (7, 8, 9, 12):
-        result = call(dict(base, maxSignatureBytes=limit))
+        result = call(dict(base, maxSignatureBytes=limit), "clipped" if limit < 12 else "complete")
         item, = result["evidence"]["entries"]
         assert item["signature"] == "def café():".encode()[:limit].decode(errors="ignore")
         assert result["clipped"] == item["signatureTruncated"] == (limit < 12)
-        assert result["status"] != "partial" and item["name"] == "café"
+        assert item["name"] == "café"
 
     write(root, path, "def ok(): pass\nvalue = )\n")
-    result = call(base)
-    assert result["hasSyntaxErrors"] and not result["clipped"] and result["status"] == "partial"
+    result = call(base, "partial")
+    assert result["hasSyntaxErrors"] and not result["clipped"]
     assert [item["name"] for item in result["evidence"]["entries"]] == ["ok"]
 
     # The pinned C++ parser inserts a zero-width type before this braced default.
     write(root, path, "void setup(Config options = {}, int n = 1) { SKEL_BODY_ded27a(); }")
-    result = call(dict(base, language="cpp"))
-    assert result["hasSyntaxErrors"] and result["status"] == "partial" and not result["clipped"]
+    result = call(dict(base, language="cpp"), "partial")
+    assert result["hasSyntaxErrors"] and not result["clipped"]
     assert result["evidence"]["entries"][0]["signature"] == "void setup(Config options = {}, int n = 1)"
 
     write(root, path, "namespace n {" * 55 + "void deep(){}" + "}" * 55 + "\nvoid later(){}")
-    result = call(dict(base, language="cpp"))
-    assert result["status"] == "partial" and not result["clipped"] and not result["hasSyntaxErrors"]
+    result = call(dict(base, language="cpp"), "partial")
+    assert not result["clipped"] and not result["hasSyntaxErrors"]
     assert result["evidence"]["entries"][-1]["qualifiedName"] == "later"
 
     write(root, path, "def " + "a" * 1025 + "(): pass\ndef ok(): pass\n")
-    result = call(base)
-    assert result["status"] == "partial" and not result["clipped"] and not result["hasSyntaxErrors"]
+    result = call(base, "partial")
+    assert not result["clipped"] and not result["hasSyntaxErrors"]
     assert [item["name"] for item in result["evidence"]["entries"]] == ["ok"]
 
     write(root, path, "def f(x=lambda: SKEL_BODY_ded27a): pass\n")
@@ -175,7 +256,6 @@ const int &get(int n = [] { return SKEL_BODY_ded27a; }()) { return n; }
 void f(int), f(double);
 }""")
     result = call(dict(base, language="cpp"))
-    assert result["status"] == "complete" and not result["hasSyntaxErrors"]
     entries = result["evidence"]["entries"]
     assert [(e["kind"], e["signature"]) for e in entries] == [
         ("namespace", "namespace a::b"), ("struct", "struct S"), ("field", "int x"), ("field", "int *y"),
@@ -191,16 +271,16 @@ void f(int), f(double);
 
     write(root, path, "def hidden(): pass")
     ignore = write(root, ".gitignore", "*.sample\n")
-    call(base, reject=True)
+    call(base, "failed")
     ignore.unlink()
 
     # Force the serialized entry budget independently of both configurable limits.
     write(root, path, "".join(f'def f{i}(x=' + repr('"' * 512) + '): pass\n' for i in range(400)))
     args = dict(base, maxEntries=1024, maxSignatureBytes=2048)
-    result = call(args)
-    assert result["clipped"] and result["status"] == "clipped" and not result["hasSyntaxErrors"]
+    result = call(args, "clipped")
+    assert result["limitsReached"] == ["outputBytes"]
     assert 0 < len(result["evidence"]["entries"]) < 400 and not any(e["signatureTruncated"] for e in result["evidence"]["entries"])
-    assert call(args) == result
+    assert call(args, "clipped") == result
     size = sum(len(json.dumps(e, separators=(",", ":")).encode()) + 1 for e in result["evidence"]["entries"])
     assert 238 * 1024 < size <= 240 * 1024
 

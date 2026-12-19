@@ -12,10 +12,19 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     if (size < 1 || size > 8192) {
         return 0;
     }
-    const QByteArrayView input(reinterpret_cast<const char*>(data + 1), static_cast<qsizetype>(size - 1));
+    // Named seeds use language NUL query NUL source. Keep the one-byte
+    // selector for older corpora and mutations without a recognized prefix.
+    const QByteArrayView bytes(reinterpret_cast<const char*>(data), static_cast<qsizetype>(size));
+    const auto tag = bytes.indexOf('\0');
+    const auto* grammar =
+        tag > 0 ? treemcp::LanguageRegistry::getLanguage(QString::fromLatin1(bytes.first(tag))) : nullptr;
+    const auto input = bytes.sliced(grammar ? tag + 1 : 1);
+    if (!grammar) {
+        grammar = treemcp::LanguageRegistry::getLanguage(data[0] % 2 ? "cpp" : "python");
+    }
     const auto split = input.indexOf('\0');
     const auto query = split < 0 ? input : input.first(split);
-    const auto* language = treemcp::LanguageRegistry::getLanguage(data[0] % 2 ? "cpp" : "python")->language;
+    const auto* language = grammar->language;
     treemcp::CompiledQuery compiled;
     const std::atomic_bool cancelled = false;
     const treemcp::SearchStop stop { cancelled, std::chrono::steady_clock::now() + std::chrono::milliseconds(100) };

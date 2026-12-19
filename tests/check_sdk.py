@@ -48,7 +48,8 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                                   {"operation": "metrics", "scope": ".", "language": "python", "details": True},
                                   {"operation": "outline", "file": "example.py"},
                                   {"operation": "outline", "language": "cpp", "file": "example.h"},
-                                  {"operation": "callers", "target": "answer", "file": "example.py", "scope": ["."]}],
+                                  {"operation": "callers", "target": "answer", "file": "example.py", "scope": ["."]},
+                                  {"operation": "callees", "target": "answer", "file": "example.py", "scope": ["."]}],
                 "structural_search": [
                     {"language": "python", "source": source, "query": query},
                     {"language": "python", "path": "example.py", "query": query},
@@ -90,7 +91,10 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                     outputs.validate(result.structuredContent)
                     assert json.loads(result.content[0].text) == result.structuredContent
                     if tool.name == "symbol_search":
-                        assert result.structuredContent["status"] in ("complete", "empty")
+                        # The sole function returns a literal and has no callers.
+                        empty = args["operation"] in ("callers", "callees")
+                        assert result.structuredContent["status"] == ("empty" if empty else "complete"), args
+                        assert result.structuredContent["absenceSupported"] == empty
                         other = dict(args, projectRoot=str(root.parent))
                         mismatch = await client.call_tool(tool.name, other)
                         outputs.validate(mismatch.structuredContent)

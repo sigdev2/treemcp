@@ -98,6 +98,22 @@ def write(root, path, data):
     return target
 
 
+def span(source, expression, occurrence=0, *, last=None):
+    """Locate literal UTF-8 boundaries without using any parser coordinates."""
+    data = source.encode()
+    token = expression.encode()
+    start = -1
+    for _ in range(occurrence + 1):
+        start = data.index(token, start + 1)
+    end = start + len(token) if last is None else data.index(last.encode(), start) + len(last.encode())
+    result = {}
+    for key, offset in (("start", start), ("end", end)):
+        result[key + "Byte"] = offset
+        result[key + "Row"] = data.count(b"\n", 0, offset)
+        result[key + "Column"] = offset - data.rfind(b"\n", 0, offset) - 1
+    return result
+
+
 @contextmanager
 def deny_read(path):
     if os.name == "nt":
@@ -280,6 +296,10 @@ def check_projects(executable, base):
         with wire_session(executable, root, *flags, cwd=cwd) as (_, _, request):
             check_without_project(request)
             identifier = checked_project(request, b)
+            for tool, args in (("syntax_tree", dict(language="python")), ("structural_search", query)):
+                inline = dict(args, workspaceId=identifier, source="def inline(): pass\n")
+                error = request("tools/call", dict(name=tool, arguments=inline))
+                assert error["isError"] and "workspaceId is only valid with path or paths" in error["content"][0]["text"]
             for control in (dict(name="languages", arguments={}), project_params(b), release_params(identifier)):
                 control["arguments"]["deadlineMs"] = 1000
                 result = request("tools/call", control)
@@ -519,9 +539,7 @@ def check_freshness(call, root):
 
 
 def check_scope_boundaries(executable, root):
-    suffixes = {"cpp": ["cpp", "cc", "cxx", "C", "hpp", "hh", "hxx", "h"], "python": ["py", "pyi"]}
-    for suffix in [*suffixes["cpp"], *suffixes["python"], "txt"]:
-        write(root, f"by_type/sample.{suffix}", "value")
+    write(root, "by_type/sample.txt", "value")
     write(root, "by_type/uppercase.PY", "uppercase")
     # A component at depth 64 is eligible. One more component exceeds the traversal bound.
     parent = "d/" * 63
@@ -530,11 +548,26 @@ def check_scope_boundaries(executable, root):
     for path in [edge, deep, "top.py", "sub/top.py", "sub/nested/top.py"]:
         write(root, path, "value")
     with wire_session(executable, root, default_root=True) as (_, _, request):
+        languages = project_search(request, "languages")["languages"]
         reply = request("tools/call", dict(name="structural_search", arguments=dict(
             path="top.py", language="python", query="(identifier) @name")))
         assert captures(reply["structuredContent"]) == [("top.py", "value")], reply
+    # protocol.stdio independently pins the catalog. Exercise every advertised
+    # extension together so a grammar selecting a neighbour's files also fails.
+    sources = {"cpp": "int value;", "c": "int value;", "python": "value = 1", "rust": "fn value() {}",
+               "go": "package p\nfunc value() {}\n", "java": "class value {}",
+               **{lang: "const value = 1;" for lang in ("javascript", "typescript", "tsx")}}
+    expected_by_language = {}
+    for language in languages:
+        lang = language["id"]
+        expected = []
+        for ext in language["extensions"]:
+            # .C and .c need distinct stems on case-insensitive filesystems.
+            path = "by_type/lower.c" if ext == ".c" else "by_type/sample" + ext
+            write(root, path, sources[lang])
+            expected.append((path, "value"))
+        expected_by_language[lang] = sorted(expected)
     with session(executable, root) as call:
-        write(root, "by_type/lower.c", "value")
         if os.name == "posix":
             for path in ("NUL.py", "a:b.py", "module /item.py"):
                 write(root, "portable/" + path, "skip")
@@ -557,18 +590,22 @@ def check_scope_boundaries(executable, root):
                 with open(os.path.join(os.fsencode(root / "bytes"), raw), "wb") as stream:
                     stream.write(b"skip")
                 check_names("bytes", partial)
-        c_item = dict(id="c", language="c", query="(identifier) @name")
-        cpp_item = dict(c_item, id="cpp", language="cpp")
-        c, cpp = call("batch_search", paths=["by_type"], queries=[c_item, cpp_item])["items"]
-        assert captures(c) == [("by_type/lower.c", "value"), ("by_type/sample.h", "value")]
-        assert captures(cpp) == captures(call(language="cpp", paths=["by_type"]))
-        for lang, extensions in suffixes.items():
-            expected = sorted((f"by_type/sample.{suffix}", "value") for suffix in extensions)
-            assert captures(call(language=lang, paths=["by_type"])) == expected
+        queries = [dict(id=lang, language=lang, query="(identifier) @name") for lang in expected_by_language]
+        batch = call("batch_search", paths=["by_type"], queries=queries)
+        assert [item["id"] for item in batch["items"]] == list(expected_by_language)
+        assert not batch["incomplete"] and not batch["truncated"] and not batch["diagnostics"]
+        builds = sum(map(len, expected_by_language.values()))
+        assert batch["stats"]["treeBuilds"] == builds and batch["stats"]["filesRead"] == builds - 1  # shared .h
+        for item in batch["items"]:
+            lang = item["id"]
+            for data in (item, call(language=lang, paths=["by_type"])):
+                assert not data["hasSyntaxErrors"] and not data["incomplete"] and not data["truncated"], data
+                assert captures(data) == expected_by_language[lang], (lang, data)
         assert captures(call(path="by_type/sample.txt")) == [("by_type/sample.txt", "value")]
         for glob, paths in [("/top.py", ["top.py"]), ("sub/**", ["sub/nested/top.py", "sub/top.py"])]:
             assert captures(call(paths=["top.py", "sub"], include=[glob])) == [(p, "value") for p in paths]
-        for name, args in [("structural_search", {}), ("batch_search", {"queries": [dict(c_item, language="python")]})]:
+        python_query = dict(id="py", language="python", query="(identifier) @name")
+        for name, args in [("structural_search", {}), ("batch_search", {"queries": [python_query]})]:
             for patterns in (["sub/"], ["**/sub/"], ["*.py", "sub/"]):
                 error = call(name, paths=["sub"], include=patterns, **args)
                 assert error["isError"] and "src/**" in error["content"][0]["text"], error

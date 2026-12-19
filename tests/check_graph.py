@@ -6,21 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from check_workspace import wire_session, write
-
-
-def span(source, expression, occurrence=0):
-    data = source.encode()
-    token = expression.encode()
-    pos = -1
-    for _ in range(occurrence + 1):
-        pos = data.index(token, pos + 1)
-    result = {}
-    for key, offset in (("start", pos), ("end", pos + len(token))):
-        result[key + "Byte"] = offset
-        result[key + "Row"] = data.count(b"\n", 0, offset)
-        result[key + "Column"] = offset - data.rfind(b"\n", 0, offset) - 1
-    return result
+from check_workspace import span, wire_session, write
 
 
 def edges(graph, names, expected):
@@ -60,7 +46,7 @@ def début(obj, cb):
     edges(direct, ["début", "left", "right"], first)
     assert direct["plan"]["depth"] == 1 and direct["plan"]["operation"] == "callees"
     assert direct["evidence"]["nodes"][0] == dict(qualifiedName="début", path="main.py", range=item["range"])
-    assert direct["status"] == "complete" and not direct.get("diagnostics") and not direct["evidence"]["ambiguous"]
+    assert not direct.get("diagnostics") and not direct["evidence"]["ambiguous"]
     assert direct["evidence"]["unresolved"] == [
         dict(caller=direct["evidence"]["nodes"][0], spelling=name, reason=reason, range=span(main, name+"()"))
         for name, reason in [("obj.leaf", "dynamic"), ("cb", "shadowed"), ("unknown", "notFound")]]
@@ -79,20 +65,20 @@ def début(obj, cb):
         (3, 1, "go", span(main, "go()", 1)), (3, 2, "r.right", span(main, "r.right()"))])
     assert result["evidence"]["unresolved"] == direct["evidence"]["unresolved"][:1]
     for limit, expected in [({"maxNodes": 2}, first[:2]), ({"maxEdges": 1}, first[:1])]:
-        partial = call(dict(args, **limit))
-        assert partial["status"] == "clipped"
+        partial = call(dict(args, **limit), "clipped")
+        assert partial["limitsReached"] == list(limit)
         edges(partial, ["début", "left"], expected)
-    partial = call(dict(args, maxFiles=3))
-    assert partial["scanned"]["files"] == files[:3] and partial["status"] == "partial"
-    assert call(dict(args, scope=["."], maxFiles=3))["evidence"] == partial["evidence"]
+    partial = call(dict(args, maxFiles=3), "partial")
+    assert partial["scanned"]["files"] == files[:3] and partial["limitsReached"] == ["maxFiles"]
+    assert call(dict(args, scope=["."], maxFiles=3), "partial")["evidence"] == partial["evidence"]
     for filters in (dict(include=["pkg/left.py"]), dict(exclude=["pkg/right.py"]), dict(scope=["pkg/left.py"])):
         edges(call({**args, **filters}), ["début", "left"], first[:2])
     write(root, "via.py", "from pkg import left as mod\ndef caller(): mod.left()\n")
     via = call(dict(language="python", file="via.py", scope=["pkg"], target="caller"))
     assert via["evidence"]["edges"][0]["spelling"] == "mod.left" and via["evidence"]["nodes"][1]["path"] == "pkg/left.py"
     (root / "via.py").unlink()
-    no_files = call(dict(args, scope=["absent"]))
-    assert no_files["status"] == "partial" and no_files["diagnostics"] and not no_files["evidence"]["edges"]
+    no_files = call(dict(args, scope=["absent"]), "partial")
+    assert no_files["diagnostics"][0]["path"] == "absent" and not no_files["evidence"]["edges"]
     write(root, "pkg/left.py", "def left(): pass\n")
     (root / "pkg/right.py").unlink()
     changed = call(incoming)
@@ -105,9 +91,11 @@ def début(obj, cb):
     (root / "main.py").unlink()
     call(args, "failed")
     for update in (dict(depth=0), dict(depth=9), dict(maxFiles=0), dict(maxNodes=513), dict(maxEdges=1025),
-                   dict(startByte=-1), dict(operation="both"), dict(startByte=0.5), dict(file="../outside.py"),
-                   dict(scope=["../"]), dict(language="ruby"), dict(extra=True)):
-        call({**incoming, **update}, "invalid unsupported")
+                   dict(startByte=-1), dict(startByte=0.5), dict(file="../outside.py"),
+                   dict(scope=["../"]), dict(extra=True)):
+        call({**incoming, **update}, "invalid")
+    for update in (dict(operation="both"), dict(language="ruby")):
+        call({**incoming, **update}, "unsupported")
     nested = "def pick(): pass\ndef run():\n    def pick(): pass\n    pick()\ndef via():\n    pick = ref\n    pick()\n"
     write(root, "shadow.py", nested)
     args = dict(language="python", file="shadow.py", target="run")
@@ -135,7 +123,6 @@ void run(void (*target)()) {
     graph = call(args)
     edges(graph, ["api::run", "api::target", "api::tail"], [
         (0, 1, "::api::target", span(start, "::api::target()")), (1, 2, "tail", span(defs, "tail()"))])
-    assert graph["status"] == "complete"
     assert [(s["spelling"], s["reason"], s["range"]) for s in graph["evidence"]["unresolved"]] == [
         (name, why, span(start, name+"()", int(name == "(*target)"))) for name, why in [
             ("target", "shadowed"), ("(*target)", "indirect"), ("item.run", "dynamic")]]
@@ -166,7 +153,8 @@ void run(void (*target)()) {
 def matrix(root, call):
     # Each grammar uses its own syntax, explicit root location and direct edge in both directions.
     cases = [
-        ("c", "main.c", "int run(){return leaf();}", "lib.c", "int leaf(){return 7;}", "run", "leaf", "leaf"),
+        ("c", "main.c", "int leaf(void); int run(void){return leaf();}", "lib.c", "int leaf(void){return 7;}",
+         "run", "leaf", "leaf"),
         ("rust", "main.rs", "fn run(){lib::leaf();}", "lib.rs", "pub fn leaf(){}", "run", "leaf", "lib::leaf"),
         ("javascript", "main.js", "import {leaf as get} from './lib'; export function run(){get()}",
          "lib.js", "export function leaf(){}", "run", "leaf", "get"),
@@ -187,25 +175,60 @@ def matrix(root, call):
             outline = call(dict(args, operation="outline"))
             item, = [e for e in outline["evidence"]["entries"] if e["kind"] == "function"]
             assert item["qualifiedName"] == name and "42" not in item["signature"], item
-            assert outline["status"] == "complete" and not outline["hasSyntaxErrors"], outline
             if src == "lib.ts":
                 assert item["signature"] == "leaf = (): number =>", item
             graph = call(dict(args, target=name, startByte=item["range"]["startByte"],
-                                            operation=direction, scope=[path, other]))
+                              operation=direction, scope=[path, other]))
             caller = int(direction == "callers")
             edges(graph, [name, second], [(caller, 1-caller, spelling, span(source, spelling+"()"))])
-            assert graph["evidence"]["nodes"][0]["range"] == item["range"]
-            assert graph["status"] == "complete" and not graph["unresolvedDispatch"]
+            nodes = graph["evidence"]["nodes"]
+            assert nodes[0]["range"] == item["range"]
+            assert nodes[caller]["path"] == path and nodes[1-caller]["path"] == other
+            assert not graph["unresolvedDispatch"] and not graph["evidence"]["unresolved"]
+            assert not graph["evidence"]["ambiguous"] and graph["scanned"]["treeBuilds"] == 2
 
     write(root, "lib.js", "function leaf(){}")
     private = call(dict(language="javascript", file="main.js", scope=["lib.js"], target="run"))
     assert not private["evidence"]["edges"] and private["evidence"]["unresolved"][0]["reason"] == "notFound"
 
 
+def dispatch_boundaries(root, call):
+    # A second static function with the same spelling cannot receive local calls.
+    source = "static int leaf(void){return 1;} int run(void){return leaf();}"
+    write(root, "native/a.c", source)
+    write(root, "native/b.c", source.replace("run", "other"))
+    for operation, target, names, caller in (("callees", "run", ["run", "leaf"], 0),
+                                             ("callers", "leaf", ["leaf", "run"], 1)):
+        result = call(dict(file="native/a.c", scope="native", operation=operation, target=target))
+        edges(result, names, [(caller, 1-caller, "leaf", span(source, "leaf()"))])
+        assert [n["path"] for n in result["evidence"]["nodes"]] == ["native/a.c"] * 2
+        assert not result["unresolvedDispatch"] and result["scanned"]["treeBuilds"] == 2
+
+    source = "package app\nfunc run(){leaf(); obj.leaf()}\n"
+    write(root, "pkggo/main.go", source)
+    write(root, "pkggo/lib.go", "package app\nfunc leaf(){}\n")
+    write(root, "pkggo/other.go", "package other\nfunc leaf(){}\n")
+    write(root, "pkggo/sub/lib.go", "package app\nfunc leaf(){}\n")
+    result = call(dict(file="pkggo/main.go", scope="pkggo", target="run"))
+    edges(result, ["run", "leaf"], [(0, 1, "leaf", span(source, "leaf()"))])
+    assert result["scanned"]["treeBuilds"] == 4 and result["evidence"]["nodes"][1]["path"] == "pkggo/lib.go"
+    site, = result["evidence"]["unresolved"]
+    assert (site["reason"], site["spelling"], site["range"]) == ("dynamic", "obj.leaf", span(source, "obj.leaf()"))
+
+    source = ("class C {private void a(){} final void b(){} void c(){} "
+              "void run(){a(); b(); c(); this.c();}}")
+    write(root, "C.java", source)
+    result = call(dict(file="C.java", target="C.run"))
+    edges(result, ["C.run", "C.a", "C.b"], [
+        (0, 1, "a", span(source, "a()", 1)), (0, 2, "b", span(source, "b()", 1))])
+    assert [(s["spelling"], s["reason"], s["range"]) for s in result["evidence"]["unresolved"]] == [
+        ("c", "dynamic", span(source, "c()", 1)), ("this.c", "dynamic", span(source, "this.c()"))]
+
+
 def lookup_boundaries(root, call):
-    def graph(file, source, target="run", operation="callees", **opts):
+    def graph(file, source, target="run", operation="callees", status="complete", **opts):
         write(root, file, source)
-        return call(dict(file=file, target=target, operation=operation, **opts))["evidence"]
+        return call(dict(file=file, target=target, operation=operation, **opts), status)["evidence"]
 
     for file, source in [
         ("scope.js", "function leaf(){} function run(){ {const leaf=()=>{}; leaf();} leaf(); }"),
@@ -236,10 +259,10 @@ def lookup_boundaries(root, call):
     assert graph("binding.js", source)["nodes"][1]["qualifiedName"] == "run.f"
     assert graph("binding.js", source, "run.f")["unresolved"][0]["reason"] == "shadowed"
     source = "fn leaf(){} fn run(){ let _cb = || leaf(); }"
-    assert not graph("closure.rs", source)["edges"]
-    assert not graph("closure.rs", source, "leaf", "callers")["edges"]
+    assert not graph("closure.rs", source, status="empty")["edges"]
+    assert not graph("closure.rs", source, "leaf", "callers", "empty")["edges"]
     source = "function leaf(){} function run(){const f = function*(){yield leaf()}}"
-    assert not graph("gen.js", source)["edges"]
+    assert not graph("gen.js", source, status="empty")["edges"]
     result = graph("gen.js", source, "leaf", "callers")
     edge, = result["edges"]
     assert result["nodes"][edge["caller"]]["qualifiedName"] == "run.f"
@@ -248,6 +271,7 @@ def lookup_boundaries(root, call):
         ("space.cpp", "namespace n {void leaf(){}} void run(){n :: leaf();}", "n::leaf"),
         ("space.cpp", "namespace n {void leaf(){}} void run(){n:: /* MARKER */ leaf();}", "n::leaf"),
         ("space.cpp", "namespace n {void leaf();} void n :: leaf(){} void run(){n::leaf();}", "n::leaf"),
+        ("space.cpp", "namespace n {void leaf();} void ::n::leaf(){} void run(){n::leaf();}", "n::leaf"),
         ("space.py", "class C:\n    @staticmethod\n    def leaf(): pass\ndef run(): C . leaf()\n", "C.leaf"),
     ]:
         for name, op in [(target, "callers"), ("run", "callees")]:
@@ -272,7 +296,8 @@ def lookup_boundaries(root, call):
 
     assert imported("./lib.test")["nodes"][1]["path"] == "script/lib.test.js"
     for file, connected in (("lib.test.js", True), ("lib.js", False)):
-        incoming = call(dict(file="script/" + file, target="leaf", operation="callers", scope="script"))
+        incoming = call(dict(file="script/" + file, target="leaf", operation="callers", scope="script"),
+                        "complete" if connected else "empty")
         assert bool(incoming["evidence"]["edges"]) == connected, incoming
     assert not imported("./lib.mjs")["edges"]
     write(root, "script/lib.mjs", "export function different(){}")
@@ -290,6 +315,17 @@ def lookup_boundaries(root, call):
     for prefix in ("import pkg\nimport pkg.mod", "import pkg.mod\nimport pkg", "import pkg.mod"):
         result = graph("package.py", prefix + "\ndef run(): pkg.mod.leaf()\n", scope="pkg")
         assert result["nodes"][1]["path"] == "pkg/mod.py", result
+
+    # The two imports must select different modules despite identical function names.
+    write(root, "pkg/sub/mod.py", "def leaf(): pass\n")
+    source = ("from . import mod\nfrom ..mod import leaf as outer\n"
+              "def run(): mod.leaf(); outer()\n")
+    result = graph("pkg/sub/main.py", source, scope="pkg")
+    assert [(e["spelling"], result["nodes"][e["callee"]]["path"]) for e in result["edges"]] == [
+        ("mod.leaf", "pkg/sub/mod.py"), ("outer", "pkg/mod.py")]
+    for path, spelling in (("pkg/sub/mod.py", "mod.leaf"), ("pkg/mod.py", "outer")):
+        incoming = call(dict(file=path, target="leaf", operation="callers", scope="pkg"))
+        edges(incoming, ["leaf", "run"], [(1, 0, spelling, span(source, spelling + "()"))])
 
     write(root, "C.java", "class C {void /* MARKER */ f() {} void f(int n){}}")
     candidates = call(dict(file="C.java", target="f"), "ambiguous")["candidates"]
@@ -324,6 +360,11 @@ def declaration_scopes(root, call):
     assert callees(result) == [("::leaf", "leaf")] and result["unresolved"][0]["reason"] == "shadowed", result
     assert callees(graph("ptr.cpp", "leaf", "callers")) == [("::leaf", "leaf")]
 
+    write(root, "anon.cpp", "namespace {void leaf(){} void run(){leaf();}}")
+    assert callees(graph("anon.cpp", "(anonymous)::run")) == [("leaf", "(anonymous)::leaf")]
+    write(root, "crate.rs", "fn leaf() {} mod inner {fn leaf() {} pub fn run() {crate::leaf(); leaf();}}")
+    assert callees(graph("crate.rs", "inner::run")) == [("crate::leaf", "leaf"), ("leaf", "inner::leaf")]
+
     for file, source, sep in [
         ("local.py", "def leaf():pass\ndef run():\n    class C:\n        @staticmethod\n"
                      "        def leaf():pass\n    C.leaf()\n    leaf()\n", "."),
@@ -338,6 +379,10 @@ def declaration_scopes(root, call):
 
     for ext in ("js", "ts", "tsx"):
         file = "pattern." + ext
+        write(root, file, "function leaf(){} {var leaf = other;} function run(){leaf()}")
+        shadowed(graph(file))
+        write(root, file, "function leaf(){} {let leaf = other;} function run(){leaf()}")
+        assert callees(graph(file)) == [("leaf", "leaf")]
         write(root, file, "function leaf(){} function run({leaf}){leaf()}")
         shadowed(graph(file))
         write(root, file, "function leaf(){} function run(o){const {cb:leaf} = o; leaf()}")
@@ -405,12 +450,13 @@ def binding_cases(root, call):
         assert links(result) == [("C::C", "leaf")] * 2
     write(root, "E.java", "enum E {A {public void run(){leaf();}}; public abstract void run(); static void leaf(){} }")
     assert links(graph("E.java", "E.A.run")) == [("E.A.run", "E.leaf")]
-    for file, source in [("paren.c", "void leaf(void){} void run(void){ ((leaf))(); }"),
-                         ("paren.py", "def leaf(): pass\ndef run(): (leaf)()\n")]:
+    for file, source, spelling in [("paren.c", "void leaf(void){} void run(void){ ((leaf))(); }", "((leaf))"),
+                                   ("paren.py", "def leaf(): pass\ndef run(): (leaf)()\n", "(leaf)")]:
         write(root, file, source)
         for result in (graph(file), graph(file, "leaf", True)):
             assert links(result) == [("run", "leaf")]
-            assert result["edges"][0]["spelling"] in ("((leaf))", "(leaf)")
+            assert result["edges"][0]["spelling"] == spelling
+            assert result["edges"][0]["range"] == span(source, spelling + "()")
 
     for ext in ("js", "ts", "tsx"):
         file = "exports/app." + ext
@@ -464,28 +510,47 @@ def budgets(root, call):
     assert clipped["clipped"] and clipped["limitsReached"] == ["maxSignatureBytes"]
     args = dict(language="python", file="many.py", target="start", maxEdges=1024)
     write(root, "many.py", "def start():\n" + ("    " + "x"*700 + "()\n")*500)
-    large = call(args)
-    assert large["status"] == "clipped" and 1 < len(large["evidence"]["unresolved"]) < 500
-    assert call(args) == large
+    large = call(args, "clipped")
+    assert large["limitsReached"] == ["graphOutput"] and 1 < len(large["evidence"]["unresolved"]) < 500
+    assert call(args, "clipped") == large
+    one = call(dict(args, maxEdges=1), "clipped")
+    assert one["limitsReached"] == ["maxEdges"]
+    assert one["evidence"]["unresolved"] == large["evidence"]["unresolved"][:1]
+
+    # Filling the byte budget between a new node and its edge must not leave
+    # an orphan node. Both count limits are above the full uncut graph size.
+    names = ["f" + "x"*600 + str(i) for i in range(200)]
+    write(root, "many.py", "def start():\n" + "".join(f"    {name}()\n" for name in names) +
+          "".join(f"def {name}():pass\n" for name in names))
+    graph = call(dict(args, maxNodes=512), "clipped")
+    links = graph["evidence"]["edges"]
+    assert graph["limitsReached"] == ["graphOutput"] and 0 < len(links) < len(names)
+    assert [n["qualifiedName"] for n in graph["evidence"]["nodes"]] == ["start", *names[:len(links)]]
+    for i, link in enumerate(links):
+        assert (link["caller"], link["callee"], link["spelling"]) == (0, i+1, names[i])
     write(root, "many.py", "def start(): pass\n" + "def f(): pass\n"*16384)
-    bounded = call(dict(args, startByte=0))
-    assert bounded["status"] == "partial" and "index" in bounded["limitsReached"]
+    bounded = call(dict(args, startByte=0), "partial")
+    assert "index" in bounded["limitsReached"]
     # Hit the byte cap well before the site count, without expanding a single edge.
     write(root, "many.py", "def start():\n" + ("    " + "x"*700 + "()\n")*5500)
-    bounded = call(args)
-    assert bounded["status"] == "partial" and bounded["limitsReached"] == ["index"]
-    assert not bounded["absenceSupported"] and bounded == call(args)
+    bounded = call(args, "partial")
+    assert bounded["limitsReached"] == ["index"] and bounded == call(args, "partial")
     write(root, "many.py", "def start(): f()\n" + "def f(): pass\n"*9)
-    overloads = call(args)
-    assert overloads["clipped"] and overloads["evidence"]["ambiguous"][0]["candidatesTruncated"]
+    overloads = call(args, "clipped")
+    assert overloads["evidence"]["ambiguous"][0]["candidatesTruncated"]
     assert len(overloads["evidence"]["ambiguous"][0]["candidates"]) == 8
     write(root, "many.py", "def start(): pass\nbroken = )\n")
-    errors = call(args)
-    assert errors["status"] == "partial" and errors["hasSyntaxErrors"] and errors["diagnostics"]
+    errors = call(args, "partial")
+    assert errors["hasSyntaxErrors"] and errors["diagnostics"]
+    for spelling in ("x"*1025, "x"*512 + "." + "y"*512):
+        write(root, "many.py", "def start(): " + spelling + "()\n")
+        oversized = call(args, "partial")
+        assert oversized["limitsReached"] == ["analysis"] and not oversized["hasSyntaxErrors"]
+        assert "1024" in oversized["diagnostics"][0]["message"]
 
 
 def check(program, root, request, sizes):
-    def call(args, reject=None):
+    def call(args, status="complete"):
         args = dict(args)
         if args.setdefault("operation", "callees") != "outline" and "file" in args:
             args.setdefault("scope", args["file"])
@@ -497,17 +562,15 @@ def check(program, root, request, sizes):
         assert payload + b"\n" == cli.stdout and json.loads(payload) == result["structuredContent"]
         assert sizes[-1] <= 1024 * 1024
         data = result["structuredContent"]
-        if reject is not None:
-            assert data["status"] in reject.split(), (args, data)
-        else:
-            assert data["status"] in ("complete", "empty", "partial", "clipped"), (args, data)
+        assert data["status"] == status and data["absenceSupported"] == (status == "empty"), (args, data)
+        if status in ("complete", "empty", "clipped"):
+            assert data["clipped"] == (status == "clipped") and not data["hasSyntaxErrors"], (args, data)
         return data
 
-    languages = request("tools/call", {"name": "languages"})["structuredContent"]["languages"]
-    assert len(languages) == 9 and all(set(lang["operations"]) >= {"outline", "callers", "callees"} for lang in languages)
     python_graph(root, call)
     cpp_graph(root, call)
     matrix(root, call)
+    dispatch_boundaries(root, call)
     lookup_boundaries(root, call)
     declaration_scopes(root, call)
     binding_cases(root, call)

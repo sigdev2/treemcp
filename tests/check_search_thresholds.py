@@ -132,5 +132,7 @@ def main(root):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("These tests require Python assertions. Unset PYTHONOPTIMIZE and omit -O.")
     with TemporaryDirectory() as directory:
         main(Path(directory))

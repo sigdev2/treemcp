@@ -1,11 +1,11 @@
-"""Independent stage 9 contracts over persistent MCP, JSON CLI and search flags."""
+"""Definition and node lookup contracts over persistent MCP, JSON CLI and search flags."""
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
-from check_workspace import wire_session, write
+from check_workspace import span, wire_session, write
 
 
 SCRIPT = 'import thing from "pkg";\nconst value = 2;\nclass Box { run() { hidden(); } }\n'
@@ -35,6 +35,19 @@ FIXTURES = {
                                             ("tsx", "tsx", TYPED + "constView(<Box/>);\n", {"type": "Label"})]},
 }
 
+# The name node, its grammar field and the ancestor chain up to the root.
+RUN_NODES = {
+    "python": ("identifier", "name", "function_definition block class_definition module"),
+    "c": ("identifier", "declarator", "function_declarator function_definition translation_unit"),
+    "cpp": ("field_identifier", "declarator", "function_declarator function_definition "
+                                            "field_declaration_list class_specifier translation_unit"),
+    "rust": ("identifier", "name", "function_item declaration_list impl_item source_file"),
+    "go": ("field_identifier", "name", "method_declaration source_file"),
+    "java": ("identifier", "name", "method_declaration class_body class_declaration program"),
+    **{lang: ("property_identifier", "name", "method_definition class_body class_declaration program")
+       for lang in ("javascript", "typescript", "tsx")},
+}
+
 
 def declaration_forms(root, call):
     def evidence(file, operation="definitions", **options):
@@ -62,11 +75,11 @@ def declaration_forms(root, call):
     methods = evidence(file, kinds="method", details=True)["items"][0]["matches"]
     assert [m["name"] for m in methods] == ["operator int*", "operator int&", "operator int"]
     for hit in methods:
-        span = hit["range"]
-        assert source[span["startByte"]:span["endByte"]] == hit["name"]
-        assert span["endColumn"] - span["startColumn"] == len(hit["name"])
+        location = hit["range"]
+        assert source[location["startByte"]:location["endByte"]] == hit["name"]
+        assert location["endColumn"] - location["startColumn"] == len(hit["name"])
         exact, = evidence(file, kinds="function", name=hit["name"])["items"][0]["matches"]
-        assert exact["range"] == span
+        assert exact["range"] == hit["range"]
     assert [e["name"] for e in evidence(file, "outline")["entries"]][-2:] == ["gone", "~Foo"]
     write(root, file, "void leaf(){} struct C { C() try { leaf(); } catch(...) { leaf(); } };")
     totals = evidence(file, "metrics")["totals"]
@@ -89,54 +102,92 @@ def declaration_forms(root, call):
 def check(binary, root, request):
     def call(args, status="complete"):
         reply = request("tools/call", {"name": "symbol_search", "arguments": dict(args, projectRoot=str(root))})
+        assert not reply.get("isError"), (args, reply)
         data = reply["structuredContent"]
         cli = subprocess.check_output([binary, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
                                       input=json.dumps(args).encode(), timeout=20)
         assert data == json.loads(cli) and cli == (reply["content"][0]["text"] + "\n").encode()
         assert data["status"] == status and data["absenceSupported"] == (status == "empty"), (args, data)
+        for item in data.get("evidence", {}).get("items", []):
+            assert item["absenceSupported"] == (item["status"] == "empty"), item
+            if item["status"] in ("complete", "empty"):
+                assert bool(item["matches"]) == (item["status"] == "complete"), item
         return data
 
     def flags(*args):
         return json.loads(subprocess.check_output([binary, "--workspace-root", root, "search", *args], timeout=20))
 
     entries = request("tools/call", {"name": "languages"})["structuredContent"]["languages"]
-    assert {e["id"] for e in entries} == set(FIXTURES)
+    check_languages(root, call, entries)
+    declaration_forms(root, call)
+    check_definitions(root, call, flags)
+    check_positions(root, call, flags)
+
+
+def check_languages(root, call, entries):
+    assert {e["id"] for e in entries} == set(FIXTURES) == set(RUN_NODES)
     for entry in entries:
         language = entry["id"]
         ext, source, expected, qualified, signature = FIXTURES[language]
+        source = ("# π\r\n" if language == "python" else "// π\r\n") + source
         file = "source." + ext
         write(root, file, source)
-        assert entry["templateVersion"] == 1 and "node_at" in entry["operations"]
+        assert entry["templateVersion"] == 1
+        assert set(entry["operations"]) == {"definitions", "outline", "node_at", "callers", "callees", "metrics"}
         assert set(entry["definitionKinds"]) == set(expected)
-        args = dict(operation="definitions", file=file, kinds=list(expected), details=True)
+        args = dict(operation="definitions", file=file, kinds=entry["definitionKinds"][::-1], details=True)
         data = call(args)
         assert data["plan"]["templateVersion"] == 1 and data["plan"]["kinds"] == entry["definitionKinds"]
         assert data["scanned"]["treeBuilds"] == data["scanned"]["filesRead"] == 1
         assert "hidden" not in json.dumps(data)
-        actual = {}
-        for item in data["evidence"]["items"]:
+        items = data["evidence"]["items"]
+        assert [item["kind"] for item in items] == entry["definitionKinds"]
+        declaration = span(source, signature, last="hidden()" if language == "python" else "}")
+        compact = []
+        for item in items:
             kind = item["kind"]
             assert item["status"] == "complete" and len(item["matches"]) == 1, (language, item)
             hit, = item["matches"]
-            actual[kind] = hit["name"]
-            span = hit["range"]
-            assert source.encode()[span["startByte"]:span["endByte"]].decode() == expected[kind]
+            name = expected[kind]
+            spelling = dict(name=name, path=file, range=span(source, name))
+            assert all(hit[key] == value for key, value in spelling.items()), (language, hit)
+            compact.append(dict(item, matches=[spelling]))
             if kind in ("function", "method"):
-                assert hit["qualifiedName"] == qualified and hit["signature"] == signature, (language, hit)
-                assert hit["declarationRange"]["startByte"] <= span["startByte"]
-        assert expected == actual
-        position = dict(operation="node_at", language=language, file=file, startByte=source.index("run("),
-                        maxTextBytes=4, maxAncestors=32)
-        node = call(position)["evidence"]["node"]
-        assert node["text"] == "run" and node["range"]["endByte"] == source.index("run(") + 3
-        assert call(dict(args, name="run", kinds="function"))["evidence"]["items"][0]["matches"][0]["range"] == node["range"]
+                assert hit == dict(spelling, qualifiedName=qualified, signature=signature,
+                                   signatureTruncated=False, declarationRange=declaration), (language, hit)
+            elif (kind == "import" or (kind == "type" and language == "python") or
+                  (kind == "variable" and language not in ("c", "cpp"))):
+                assert hit == spelling, (language, hit)
+        assert call(dict(args, details=False))["evidence"]["items"] == compact
+
+        # Name offsets select syntax nodes. Declaration offsets select graph roots.
+        filtered = call(dict(args, name="run"))["evidence"]["items"]
+        assert filtered == [i if i["kind"] in ("function", "method") else
+                            dict(i, matches=[], status="empty", absenceSupported=True) for i in items]
+        function, = next(i["matches"] for i in filtered if i["kind"] == "function")
+        position = dict(operation="node_at", language=language, file=file, maxTextBytes=4, maxAncestors=32)
+        location = function["range"]
+        lookup = call(dict(position, startByte=location["startByte"]))["evidence"]
+        assert lookup == call(dict(position, row=location["startRow"], column=location["startColumn"]))["evidence"]
+        kind, field, ancestors = RUN_NODES[language]
+        assert lookup["node"] == dict(type=kind, field=field, range=location, text="run", textTruncated=False), (
+            language, lookup["node"])
+        assert [n["type"] for n in lookup["ancestors"]] == ancestors.split(), (language, lookup)
+        graph = call(dict(operation="callees", file=file, scope=file, target=function["qualifiedName"],
+                          startByte=function["declarationRange"]["startByte"]))
+        root_node = dict(path=file, qualifiedName=qualified, range=declaration)
+        assert graph["unresolvedDispatch"] and graph["evidence"] == dict(
+            nodes=[root_node], edges=[], ambiguous=[], unresolved=[
+                dict(caller=root_node, spelling="hidden", reason="notFound", range=span(source, "hidden()"))])
         call(dict(args, name='run") @x (#eq? @x "run'), "empty")
         call(dict(args, name="RUN"), "empty")
-        call(dict(args, kinds="function", maxSignatureBytes=1), "clipped")
-        compact = call(dict(args, details=False))
-        assert "signature" not in json.dumps(compact["evidence"])
-        assert [i["matches"][0]["name"] for i in compact["evidence"]["items"]] == [expected[k] for k in entry["definitionKinds"]]
+        clipped = call(dict(args, kinds="function", maxSignatureBytes=1), "clipped")
+        item, = clipped["evidence"]["items"]
+        assert clipped["limitsReached"] == ["maxSignatureBytes"] and item["status"] == "clipped"
+        assert item["matches"] == [dict(function, signature=signature[:1], signatureTruncated=True)]
 
+
+def check_definitions(root, call, flags):
     write(root, "names.go", "package p\nconst a, b, c, d = 1,2,3,4\nconst e = b\ntype A int\n"
                             "func ( /* receiver */ a * /* type */ A) run(){}\n")
     go = dict(operation="definitions", file="names.go", kinds="variable")
@@ -224,7 +275,6 @@ def check(binary, root, request):
     write(root, "E.java", "enum E { A; public static int leaf(){return 1;} }")
     assert call(dict(operation="metrics", file="E.java"))["evidence"]["totals"]["functions"] == 1
 
-    declaration_forms(root, call)
     write(root, "limited/a.py", "def foo():pass\ndef bar():pass\n")
     write(root, "limited/b.py", "class Next: pass\n")
     scan = dict(operation="definitions", language="python", scope="limited", kinds="function", maxMatches=1)
@@ -245,6 +295,27 @@ def check(binary, root, request):
         assert "analysis" in data["limitsReached"] and data["diagnostics"][0]["path"] == "long.py"
         assert "1024" in data["diagnostics"][0]["message"], data
 
+    # The extractor limits the whole qualified UTF-8 name, including the dot.
+    # Independent import queries can still prove absence after extraction fails.
+    owner = "É"*250
+    for size, status in ((523, "complete"), (524, "partial")):
+        name = "a"*size
+        write(root, "long.py", f"class {owner}:\n    def {name}(self): pass\ndef ok(): pass\n")
+        data = call(dict(operation="definitions", file="long.py", kinds=["method", "import", "function"],
+                         details=True, maxSignatureBytes=2048), status)
+        functions, methods, imports = data["evidence"]["items"]
+        assert functions["status"] == methods["status"] == status
+        assert imports == dict(kind="import", matches=[], status="empty", absenceSupported=True)
+        assert not data["clipped"] and not data["hasSyntaxErrors"]
+        if status == "complete":
+            method, = methods["matches"]
+            assert method["qualifiedName"] == f"{owner}.{name}" and functions["matches"][0] == method
+        else:
+            assert data["limitsReached"] == ["analysis"] and methods["matches"] == []
+            assert [hit["name"] for hit in functions["matches"]] == ["ok"]
+
+
+def check_positions(root, call, flags):
     file = "point.py"
     source = "# café\r\ndef π(x):\r\n    return x\r\n".encode()
     path = write(root, file, source)
