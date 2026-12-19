@@ -37,11 +37,9 @@ def properties(fields):
 
 def inventory(archive, destination, docdir, version):
     root = archive.name.removesuffix(".zip").removesuffix(".tar.gz")
-    files, metadata, components = {}, {}, []
+    files, components = {}, []
     vendor = f"{docdir}/third_party"
-    runtime = f"{docdir}/runtime/libraries.json"
-    lock = f"{vendor}/dependencies.lock.json"
-    sums = f"{vendor}/SHA256SUMS"
+    native = {}
     for entry, data, link in contents(archive):
         path = PurePosixPath(entry).relative_to(root).as_posix()
         if path in files or ".." in PurePosixPath(path).parts:
@@ -52,11 +50,10 @@ def inventory(archive, destination, docdir, version):
         if link:
             component["properties"] = properties([("link-target", link)])
         components.append(component)
-        if path in (runtime, lock, sums):
-            metadata[path] = data
+        if path == f"{docdir}/runtime/libraries.json":
+            native = json.loads(data)
 
     graph = {root: list(files)}
-    native = json.loads(metadata[runtime])
     program, = [path for path, record in native.items() if record["component"] == "treemcp"]
     seen = set()
     for path, record in native.items():
@@ -85,11 +82,13 @@ def inventory(archive, destination, docdir, version):
                 raise ValueError(f"Unaccounted native file {path}")
             graph[path] = [target]
 
+    sources = Path(__file__).resolve().parents[1] / "third_party"
     pinned = {name: checksum for checksum, name in
-              (line.split("  ", 1) for line in metadata[sums].decode().splitlines())}
-    if files[lock] != pinned["dependencies.lock.json"]:
-        raise ValueError("Packaged dependency lock differs from vendored checksum")
-    for dep in json.loads(metadata[lock])["dependencies"]:
+              (line.split("  ", 1) for line in (sources / "SHA256SUMS").read_text().splitlines())}
+    lock = (sources / "dependencies.lock.json").read_bytes()
+    if sha(lock) != pinned["dependencies.lock.json"]:
+        raise ValueError("Dependency lock differs from vendored checksum")
+    for dep in json.loads(lock)["dependencies"]:
         name = dep["name"]
         notice = f"{vendor}/{name}/LICENSE"
         notices = [notice]

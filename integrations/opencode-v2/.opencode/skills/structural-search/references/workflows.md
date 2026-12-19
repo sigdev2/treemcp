@@ -1,9 +1,9 @@
 # Worked TreeMCP calls
 
 Each block shows MCP `tools/call` parameters. In OpenCode call the corresponding
-advertised tool with just the `arguments` object. These paths assume the
-TreeMCP `tests/fixtures/opencode` directory is the editor project root.
-Use your own project's paths and results. For the [CLI equivalents](cli-call.md)
+advertised tool with just the `arguments` object. The examples use a project
+with `src/worker.py` and `navigation/cache.h`. Substitute paths relative to
+your editor project root. For the [CLI equivalents](cli-call.md)
 omit the session ID and projectRoot.
 
 When needed, discover grammars with `{"name":"languages","arguments":{}}`.

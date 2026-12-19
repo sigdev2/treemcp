@@ -42,10 +42,13 @@ the user guide and CLI reference examples on a temporary project. It parses
 the command arguments without executing shell scripts. Run it separately
 with `python -B scripts/check_docs.py <binary>`. After staging, run
 `python -B scripts/check-package.py <install-prefix>` to check links in the
-installed tree. It compares all eight descriptors to the installed schemas,
+installed tree. It checks the list and contents of the packaged user files,
+compares all eight descriptors to the installed schemas,
 checks `languages` against CLI help and exercises each advertised operation
 through MCP, `search` and `call symbol_search`. It also compares previews
-with executed plans, a custom pattern and an explained query.
+with executed plans, a custom pattern and an explained query. The package
+checks and OpenCode trials read their example project from the checkout.
+The Docker check mounts it read-only, separately from the archive.
 
 `scheduler.stdio-gates` blocks the writer and the sole worker independently.
 It observes queue admission, deadline publication and a ping after cancellation
@@ -89,10 +92,12 @@ process with `QT_ENABLE_REGEXP_JIT=1`, exercises filename globs and rejects
 memory allocations or protection changes that grant both write and execute.
 
 `installer.local-release` uses a disposable signing key and local downloads.
-It exercises installation and updates, rejects missing or invalid signatures,
-changed manifests and archives, and checks the tag against the signed filename.
-Linux tests use simulated package managers to cover interactive approval,
-refusal, missing terminals and failed OpenSSL installation.
+It exercises local verification, installation, recovery, upgrades and backups.
+It rejects missing or invalid signatures, changed manifests and archives,
+and checks the tag against the signed filename. Skill tests cover manually
+copied headers, matching and newer versions, ambiguous metadata and local edits.
+Linux tests simulate apt-get, dnf, yum, zypper and pacman to cover interactive
+approval, refusal, missing terminals and failed OpenSSL installation.
 
 On a [profiling build](search-performance.md#profile-a-test-build),
 `benchmark.serialization` verifies that recording suppresses the hints

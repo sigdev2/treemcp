@@ -25,14 +25,14 @@ extensions, supported declarations and the limits of call resolution.
 ## Install
 
 [Install TreeMCP 1.1.0 on Windows, Linux or WSL](docs/user/install.md)
-or [build it from source](docs/development/build.md). Run `treemcp --version`
+or [build it from source](https://github.com/sigdev2/treemcp/blob/main/docs/development/build.md). Run `treemcp --version`
 and `treemcp call languages` to check your installation. To use it with an AI
 assistant, configure TreeMCP as a local stdio server and point it at your project.
 [First search and MCP setup](docs/user/README.md) · [OpenCode setup](docs/user/opencode.md)
 
-## [Documentation](docs/README.md)
+## Documentation
 
 - [User guide](docs/user/README.md) — installation, MCP and CLI examples, search tools and results.
-- [Developer guide](docs/development/README.md) — requirements, source builds, design decisions, tests, benchmarks and releases.
+- [Developer guide on GitHub](https://github.com/sigdev2/treemcp/blob/main/docs/development/README.md) — requirements, source builds, design decisions, tests, benchmarks and releases.
 
 [MIT License](LICENSE)

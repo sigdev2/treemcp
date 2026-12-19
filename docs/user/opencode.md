@@ -13,6 +13,8 @@ Other clients can use the same [MCP calls and commands](tools.md#plan-a-search).
 4. For CLI-only use, skip the server entry. Make the executable path, intended editor root and shell permissions available to the agent. A session that cannot run shell commands cannot use the CLI.
 
 The same files ship under `share/doc/treemcp/integrations/opencode-v2`.
+For a manual installation, compare `version` in [SKILL.md](../../integrations/opencode-v2/.opencode/skills/structural-search/SKILL.md)
+with `treemcp --version`. [Update or repair the skill](install.md#updating-the-skill).
 From the project root, with TreeMCP on PATH, use one of these examples.
 
 ```sh

@@ -2,7 +2,7 @@
 
 The **TreeMCP 1.1.0** installers target the `v1.1.0` release. They install
 for your account and need no GitHub CLI or GitHub login. Before the release
-assets are published, [build this checkout](../development/build.md).
+assets are published, [build from source](https://github.com/sigdev2/treemcp/blob/main/docs/development/build.md).
 
 Use the script from a trusted checkout of the tag or download it below
 into an empty directory you control. Review the script before running it.
@@ -16,14 +16,17 @@ Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubuserconte
 ```
 
 After review, run `.\install.ps1` in Windows PowerShell 5.1. It uses the
-built-in .NET signature verifier. If your execution policy blocks the
-script, use the [manual installation](#manual-installation) instructions.
+built-in .NET signature verifier. You do not need OpenSSL on Windows.
+If your execution policy blocks the script, see
+[manual installation](#manual-installation).
 
 **Linux x86-64, including WSL** · Bash
 
-Use glibc 2.35 or newer, curl and the OpenSSL command-line tool. When
+Use glibc 2.35 or newer, curl, GNU tar, gzip, coreutils, diffutils, grep,
+`flock` (util-linux) and the OpenSSL command-line tool. When
 OpenSSL is missing, the installer shows the system package command and
 asks for confirmation on the terminal. Only `y` or `yes` approves it.
+It supports apt-get, dnf, yum, zypper and pacman, using sudo if needed.
 The package manager may ask for administrator credentials or confirmation.
 On unattended systems, install OpenSSL first. Without consent, a supported
 package manager or a working verifier, installation stops.
@@ -39,9 +42,19 @@ downloading the archive. They require a matching version, verify the archive
 SHA-256 before extraction and run a self-check before switching versions.
 Run `treemcp --version` and expect `treemcp 1.1.0`.
 
+| Task | Windows PowerShell | Bash |
+| --- | --- | --- |
+| Show options | `.\install.ps1 -Help` | `bash ./install.sh --help` |
+| Install or update without the skill menu | `.\install.ps1 -SkipSkill` | `bash ./install.sh --skip-skill` |
+| [Restore damaged files](#repair-an-installation) | `.\install.ps1 -Repair` | `bash ./install.sh --repair` |
+| [Verify local files only](#verify-downloaded-packages) | `.\install.ps1 -VerifyOnly` | `bash ./install.sh --verify-only` |
+
+The offline guide is in `share/doc/treemcp/docs/user/README.md` inside
+each release directory. The installer prints its full path.
+
 Run under an account with read access to the required projects.
-See [Windows permissions and the optional Linux container](../development/security.md#runtime-isolation-policy)
-for the deployment profiles available in builds from this checkout.
+See [Windows permissions and the optional Linux container](https://github.com/sigdev2/treemcp/blob/main/docs/development/security.md#runtime-isolation-policy)
+for deployment options.
 
 ## Optional OpenCode skill
 
@@ -62,26 +75,31 @@ The installer checks [OpenCode's standard skill locations](https://opencode.ai/d
 - In the current directory and each parent, it checks `.opencode/skills`,
   `.claude/skills` and `.agents/skills`.
 
-If an OpenCode directory exists, selecting it can create its missing `skills`
-subdirectory. The installer only offers existing `skills` directories for
-Claude and Agents. With no available destination or no interactive input,
-installation finishes without copying the skill. You can also
+You can select the account location even before the first OpenCode run.
+For a new project, create `.opencode` in the project root to include it
+in the menu. Selecting an OpenCode location creates missing directories.
+The installer only offers existing `skills` directories for Claude and Agents.
+With no interactive input, installation finishes without copying the skill.
+You can also
 [install it manually and configure the MCP server](opencode.md).
 
 ### Updating the skill
 
-The installer uses the skill from the same verified release as TreeMCP. It
-records that release in `structural-search/.treemcp-version` and compares
-all installed files with the package on each run. A matching copy needs no
-action, even if it predates the version file.
+The `version` field at the top of `structural-search/SKILL.md` identifies
+the matching TreeMCP release, including for manual copies. For this
+release, look for `version: "1.1.0"` and compare it with `treemcp --version`.
+Copy the whole directory when updating manually so the references match.
 
-- Choose **Update** by number to replace a different version or an older
-  unversioned copy. **Repair** restores changed or missing files when the
-  recorded version already matches.
+- Choose **Update** by number to replace an older version. **Repair**
+  restores edited files and missing references when the version matches.
+  An identical copy needs no action.
+- The installer leaves newer versions and unrecognized copies alone.
+  If `SKILL.md` is missing or the header is damaged, move that skill
+  directory outside `skills` before reinstalling.
 - If several copies need attention, choose `a` to update them all. This
   leaves empty destinations alone.
 - Each replacement moves the old directory, including local edits, to
-  `.structural-search.backup.<id>` under the same `skills` directory.
+  `.structural-search.backup.<id>` next to the `skills` directory.
   The installer prints the backup path. Review any edits before reapplying them.
 
 Skipping leaves existing skills unchanged even if TreeMCP itself was updated.
@@ -103,25 +121,51 @@ and the active Bash login profile for future terminals.
 
 Run the installer from the target release tag to update, then restart
 running clients. Repeating the same script checks the same version.
-Release directories are kept for running processes.
-When reusing a release directory, the installer compares its files with a
-freshly downloaded, checksum-verified archive before running the installed
-self-check. If they differ, stop clients using that release and move the
-affected directory aside. If the stable symlink (Linux) or `bin` junction
-(Windows) points there, remove the dangling link before rerunning the installer.
+Release directories are kept for running processes. To switch back, run the
+trusted installer for the previous signed release and restart the clients.
 On Linux, an absolute `XDG_DATA_HOME` replaces `~/.local/share`. An empty
 or relative value uses the default.
 You can remove older versions after restarting your clients. For a previous
 manual installation, point your MCP client at the stable path above. If a
 different command already occupies that path, move it before installing.
 
+## Repair an installation
+
+Rerun the installer for the same version. It recreates a missing command
+link and compares the entire release directory with a fresh verified copy
+before running the installed self-check.
+
+If the installer reports unexpected contents, stop clients using that version,
+then run `.\install.ps1 -Repair` or `bash ./install.sh --repair`.
+The installer tests the new copy, moves the damaged directory to a sibling
+named `.treemcp-<version>-<platform>.backup.<id>` and puts the verified
+release in its place. The installer prints the backup path. Review any
+local edits before deleting the backup. The skill has a separate
+[repair option](#updating-the-skill).
+
+If signature or SHA-256 verification fails, stop. Check that the trusted
+script and downloads are for the same release. Repair also requires both
+checks to pass.
+
 ## Manual installation
 
-Download and verify the [1.1.0 release assets](https://github.com/sigdev2/treemcp/releases/tag/v1.1.0),
+Download the [1.1.0 release assets](https://github.com/sigdev2/treemcp/releases/tag/v1.1.0)
+and [verify them](#verify-downloaded-packages),
 then extract the archive for your platform. Keep its directories together
 and run `bin/treemcp --self-check` (`bin\treemcp.exe --self-check` on Windows).
+Point your MCP client directly at this executable.
 
 ## Verify downloaded packages
+
+In an empty directory put `SHA256SUMS`, `SHA256SUMS.sig` and your archive
+alongside a trusted copy of the corresponding installer. From that directory run
+`.\install.ps1 -VerifyOnly` for `treemcp-1.1.0-win64.zip`, or
+`bash ./install.sh --verify-only` for `treemcp-1.1.0-Linux.tar.gz`.
+The Bash check requires OpenSSL and `sha256sum` to be installed already.
+Look for `Verified signature and SHA-256` followed by the archive name.
+This check works offline and leaves the installation unchanged.
+
+### Check all release assets
 
 Put both archives, both `.cdx.json` software inventories, `SHA256SUMS`
 and `SHA256SUMS.sig` in a clean directory. Place a trusted copy of

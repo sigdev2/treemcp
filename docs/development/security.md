@@ -139,7 +139,7 @@ not a substitute for an operating-system security boundary.
 
 ### Linux reference container
 
-The package includes [a single-use OCI bundle generator](../../config/linux-isolated.py).
+The Linux package includes [a single-use OCI bundle generator](../../config/linux-isolated.py).
 The tested host is Ubuntu 22.04 x86-64 with cgroup v2, seccomp, procfs
 `subset=pid`, Python 3.10 and runc. The operator prepares a fresh bundle
 in a private, trusted directory on a native Linux filesystem. Use a verified

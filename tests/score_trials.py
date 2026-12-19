@@ -13,14 +13,14 @@ from statistics import median
 import subprocess
 import tempfile
 
-from check_opencode import TOOL
+from check_opencode import FIXTURES, TOOL
 from paired_trials import grammar_scenarios, inspection_scenarios, populate, scenarios
 from trial_cases import SOURCES, TASKS
 
 
 def expected_results(server, root, fixtures):
     """Run only hand-authored requests. Never execute commands from transcripts."""
-    # Keep installed line endings for the byte offsets in src/worker.py.
+    # Use the same fixture bytes as prepare_project for source offsets.
     shutil.copytree(fixtures, root, dirs_exist_ok=True)
     populate(root)
     results = {}
@@ -536,7 +536,7 @@ def main():
     labels = json.loads(args.answers.read_bytes())
     with tempfile.TemporaryDirectory() as directory:
         if "routing" in manifest:
-            expected = routing_results(server, Path(directory), args.package / "share/doc/treemcp/tests/fixtures/opencode")
+            expected = routing_results(server, Path(directory), FIXTURES)
         elif "repository" in manifest:
             expected = repository_results(server, Path(directory))
         elif "inspection" in manifest:
@@ -548,7 +548,7 @@ def main():
         elif grammar_cases:
             expected = grammar_results(server, Path(directory), grammar_cases)
         else:
-            expected = expected_results(server, Path(directory), args.package / "share/doc/treemcp/tests/fixtures/opencode")
+            expected = expected_results(server, Path(directory), FIXTURES)
     groups = {}
     for task, mode, variant, prompt in runs:
         key = f"{task}-{mode}-{variant}"

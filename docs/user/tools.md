@@ -821,7 +821,7 @@ the reason in `message`.
 Source and ignore files may contain other control characters such as ESC.
 Regular files with hard links remain eligible.
 During enumeration, an entry observed as an excluded type can be skipped even
-if it is replaced concurrently. [Workspace boundary](../development/security.md)
+if it is replaced concurrently. [Workspace boundary](https://github.com/sigdev2/treemcp/blob/main/docs/development/security.md)
 
 ## Read a search result
 
@@ -877,10 +877,18 @@ query such as `(test_declaration (string) @label)` with `zig`.
 ## Outline a file
 
 Use `outline` for signatures. For a known implementation go directly to [source](#read-a-declaration).
-For example, run this command from the checkout in a POSIX shell.
+The examples below assume a project with a file `src/worker.py` like this one.
+
+```python
+class Worker:
+    def refresh(self):
+        pass
+```
+
+Run the command from your project root, substituting your own file path.
 
 ```sh
-treemcp --workspace-root "$PWD/tests/fixtures/opencode" search outline --file src/worker.py
+treemcp search outline --file src/worker.py
 ```
 
 The example returns two `evidence.entries` in source order. The first represents
@@ -930,10 +938,11 @@ parameters. Treat the flag as a parser diagnostic.
 ### Outline several files
 
 For independent overviews use one request with 1 to 16 items and unique
-nonblank IDs of up to 128 UTF-8 bytes. For example, from the checkout run
+nonblank IDs of up to 128 UTF-8 bytes. For a project with a second Python
+file named `src/task.py`, run
 
 ```sh
-treemcp --workspace-root "$PWD/tests/fixtures/opencode" search outline --item src/worker.py --item src/task.py
+treemcp search outline --item src/worker.py --item src/task.py
 ```
 
 Each `--item` supplies a file. The CLI assigns string IDs starting at
@@ -1053,10 +1062,10 @@ coverage and the safety of a change remain unknown.
 
 ## Trace callers and callees
 
-For a known target go straight to the graph. From the checkout run
+For a known target go straight to the graph. From your project root run
 
 ```sh
-treemcp --workspace-root "$PWD/tests/fixtures/opencode" search callers --file src/worker.py --scope src --target Worker.refresh
+treemcp search callers --file src/worker.py --scope src --target Worker.refresh
 ```
 
 For an overload, supply a signature, or copy `qualifiedName` and
@@ -1160,7 +1169,7 @@ Ruby blocks are counted within the owning method.
 Reaching the requested depth completes the requested traversal. The graph
 entry budget is 240 KiB. The file list has a separate 32 KiB path budget,
 diagnostics have 16 KiB and 16 entries, and the full reply has 1 MiB.
-The [request-local index](../development/architecture.md#call-graphs)
+The [request-local index](https://github.com/sigdev2/treemcp/blob/main/docs/development/architecture.md#call-graphs)
 also has fixed limits. An expired request returns a deadline error.
 One MCP session admits one graph at a time, including dependency searches and repository maps.
 
@@ -1237,14 +1246,14 @@ A dense tree can exhaust the separate parser allocation budget even in a
 small file. Increasing the byte limit will not fix this. A failed parse
 returns a diagnostic, and a scan can return partial results. Avoid claims
 of absence for skipped files. Reduce `--workers` to reduce concurrent memory
-use. See [runtime limits and isolation](../development/security.md#runtime-isolation-policy).
+use. See [runtime limits and isolation](https://github.com/sigdev2/treemcp/blob/main/docs/development/security.md#runtime-isolation-policy).
 
 ### Scheduling
 
 `query_validate`, `syntax_tree`, `structural_search`, `batch_search` and
 `symbol_search` accept `deadlineMs` (1–300,000 ms, default 30,000).
 Omit it for `languages`, `check_workspace` and `release_workspace`.
-The [workspace check](../development/protocol.md#custom-queries-and-syntax-trees)
+The [workspace check](https://github.com/sigdev2/treemcp/blob/main/docs/development/protocol.md#custom-queries-and-syntax-trees)
 has a fixed five-second budget.
 
 Over stdio, timing starts when the server reads the chunk containing

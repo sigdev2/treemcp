@@ -13,9 +13,54 @@ from threading import Timer
 from check_docs import check_links
 
 
+CHECKOUT = Path(__file__).resolve().parents[1]
+
+
+def check_contents(doc, windows):
+    """Compare the offline guide, integration and notices with the release checkout."""
+    integration = "integrations/opencode-v2"
+    skill = f"{integration}/.opencode/skills/structural-search"
+    expected = {
+        "README.md", "LICENSE", "assets/TreeMCP-logo.png",
+        "docs/user/README.md", "docs/user/install.md", "docs/user/opencode.md", "docs/user/tools.md",
+        f"{integration}/opencode.json", f"{skill}/SKILL.md",
+        f"{skill}/references/cli-call.md", f"{skill}/references/workflows.md",
+        *(f"schemas/{name}.json" for name in ("languages", "query_validate", "syntax_tree", "symbol_search",
+                                              "structural_search", "batch_search", "check_workspace", "release_workspace")),
+    }
+    if not windows:
+        expected.add("config/linux-isolated.py")
+    for name in expected:
+        if (doc / name).read_bytes() != (CHECKOUT / name).read_bytes():
+            raise ValueError(f"Unexpected package contents: {name}")
+
+    vendor = CHECKOUT / "third_party"
+    hashes = {line[66:]: line[:64] for line in (vendor / "SHA256SUMS").read_text().splitlines()}
+    lock = json.loads((vendor / "dependencies.lock.json").read_bytes())
+    notices = [dep["name"] + "/LICENSE" for dep in lock["dependencies"]]
+    for notice in notices + ["tree-sitter/unicode/LICENSE"]:
+        source = notice.replace("tree-sitter/unicode/", "tree-sitter/lib/src/unicode/")
+        name = f"third_party/{notice}"
+        if sha256((doc / name).read_bytes()).hexdigest() != hashes[source]:
+            raise ValueError(f"Incorrect notice for {notice}")
+        expected.add(name)
+
+    # Audited CPack archives include native notices beyond a plain cmake --install.
+    inventory = doc / "runtime/libraries.json"
+    if inventory.exists():
+        expected.add("runtime/libraries.json")
+        for library in json.loads(inventory.read_bytes()).values():
+            for notice in library["notices"]:
+                expected.add(notice.removeprefix("share/doc/treemcp/"))
+    actual = {p.relative_to(doc).as_posix() for p in doc.rglob("*") if not p.is_dir() or p.is_symlink()}
+    if actual != expected:
+        raise ValueError(f"Unexpected files: {sorted(actual - expected)}, missing: {sorted(expected - actual)}")
+
+
 def check(root, image):
     windows = sys.platform == "win32"
     doc = Path("share/doc/treemcp")
+    check_contents(root / doc, windows)
     check_links(root / doc)
     integration = root / doc / "integrations/opencode-v2"
     skill = integration / ".opencode/skills/structural-search"
@@ -32,16 +77,19 @@ def check(root, image):
     args = json.loads(example[1])
     prefix = []
     runtime = root
+    workspace = CHECKOUT / "tests/fixtures/opencode"
     env = os.environ.copy()
     if image:
         runtime = Path("C:/package" if windows else "/package")
+        mounted = runtime.parent / "fixtures"
         prefix = ["docker", "run", "--rm", "-i", "--network", "none",
-                  "--volume", f"{root}:{runtime}:ro", "--workdir", str(runtime)]
+                  "--volume", f"{root}:{runtime}:ro", "--volume", f"{workspace}:{mounted}:ro",
+                  "--workdir", str(runtime)]
+        workspace = mounted
     else:
         env = {k: v for k, v in env.items() if k.upper() in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME")}
         env["PATH"] = str(Path(env["SYSTEMROOT"]) / "System32") if "SYSTEMROOT" in env else ""
     exe = runtime / "bin" / ("treemcp.exe" if windows else "treemcp")
-    workspace = runtime / doc / "tests/fixtures/opencode"
     command = prefix + (["--entrypoint", str(exe), image] if image else [str(exe)])
 
     def run(*options, data=None):
@@ -49,18 +97,12 @@ def check(root, image):
                                 capture_output=True, cwd=root, env=env, timeout=120)
         if result.returncode:
             raise RuntimeError(f"{options}: exit {result.returncode}\n{result.stderr}\n{result.stdout}")
-        return result.stderr if options == ("--help",) else result.stdout
+        return result.stderr if options in (("--help",), ("--version",)) else result.stdout
 
     run("--self-check")
-    vendor = root / doc / "third_party"
-    hashes = {line[66:]: line[:64] for line in (vendor / "SHA256SUMS").read_text().splitlines()}
-    lock = (vendor / "dependencies.lock.json").read_bytes()
-    if sha256(lock).hexdigest() != hashes["dependencies.lock.json"]:
-        raise ValueError("Packaged dependency lock mismatch")
-    for dependency in json.loads(lock)["dependencies"]:
-        notice = dependency["name"] + "/LICENSE"
-        if sha256((vendor / notice).read_bytes()).hexdigest() != hashes[notice]:
-            raise ValueError(f"Incorrect notice for {notice}")
+    version = run("--version").strip().removeprefix("treemcp ")
+    if not body.startswith(f'---\nname: structural-search\nversion: "{version}"\n'):
+        raise ValueError(f"Packaged skill does not match TreeMCP {version}")
     worker = "src/worker.py"
     # Exercise every advertised operation through both CLI forms, including
     # default expansion. Keep expectations independent of the flag parser.

@@ -53,8 +53,9 @@ stop packaging. The SBOM sidecar records native imports as dependencies, OS
 imports as properties, and each notice as a path to a SHA-256-inventoried file.
 The application links the locked Tree-sitter runtime, yyjson and grammar
 sources. TypeScript and TSX have separate parsers from one upstream revision.
-Their containing executable has its own hash. The vendored source manifest
-and the recorded changes to the Tree-sitter query implementation ship alongside it.
+Their containing executable has its own hash. The SBOM generator reads the
+lock and checksums from the release checkout, verifies the notices inside
+the archive and records upstream revisions and local changes in the SBOM.
 
 | Provider | Identification and notices |
 | --- | --- |

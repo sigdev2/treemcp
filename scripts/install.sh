@@ -10,7 +10,8 @@ publish_opencode_skill() (
     cp -R -- "$source/." "$tmp" || return 1
     if [[ $update == yes ]]; then
         [[ -d $dest && ! -L $dest ]] || return 1
-        backup=$(mktemp -d -- "$dir/.structural-search.backup.XXXXXXXX") || return 1
+        # Keep old SKILL.md files outside the skill discovery directory.
+        backup=$(mktemp -d -- "${dir%/*}/.structural-search.backup.XXXXXXXX") || return 1
         mv -T -- "$dest" "$backup" || return 1
         echo "Saved previous skill at $backup"
     fi
@@ -23,14 +24,42 @@ publish_opencode_skill() (
     echo "Installed OpenCode skill for TreeMCP $4 at $dest"
 )
 
+# Read only TreeMCP's small, flat YAML header. Never execute skill contents
+# or mistake a version in a Markdown example for the release.
+skill_version() {
+    local file=$1 line name=no description=no value='' count=0
+    local pattern="^version:[[:blank:]]+([\"']?)([0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9})\\1[[:blank:]]*$"
+    [[ -f $file && ! -L $file ]] || return 1
+    while IFS= read -r -n 4096 line; do
+        line=${line%$'\r'}
+        (( ++count <= 32 && ${#line} < 4096 )) || return 1
+        if (( count == 1 )); then
+            [[ $line == --- ]] || return 1
+        elif [[ $line == --- ]]; then
+            [[ $name == yes && $description == yes && -n $value ]] || return 1
+            printf '%s\n' "$value"
+            return 0
+        elif [[ $line == 'name: structural-search' ]]; then
+            name=yes
+        elif [[ $line == description:*TreeMCP* ]]; then
+            description=yes
+        elif [[ $line == version:* ]]; then
+            [[ -z $value && $line =~ $pattern ]] || return 1
+            value=${BASH_REMATCH[2]}
+        fi
+    done < "$file"
+    return 1
+}
+
 install_opencode_skill() (
     local source="$1/share/doc/treemcp/integrations/opencode-v2/.opencode/skills/structural-search"
-    local version=$2 expected="$3/skill" config=${XDG_CONFIG_HOME:-} dir base dest choice i
-    local stamp old action
+    local version=$2 config=${XDG_CONFIG_HOME:-} dir base dest choice i old action
     local -a roots=() options=() actions=() updates=()
-    [[ -f $source/SKILL.md && -f $source/references/cli-call.md ]] || return 1
-    cp -R -- "$source" "$expected" || return 1
-    printf '%s\n' "$version" > "$expected/.treemcp-version" || return 1
+    if [[ $(skill_version "$source/SKILL.md") != "$version" || ! -f $source/references/cli-call.md ||
+        ! -f $source/references/workflows.md ]]; then
+        echo "Incomplete or mismatched packaged skill for TreeMCP $version." >&2
+        return 1
+    fi
     [[ $config == /* ]] || config="$HOME/.config"
     roots+=("$config/opencode" "$HOME/.claude" "$HOME/.agents")
     dir=$(pwd -P) || return 1
@@ -45,7 +74,8 @@ install_opencode_skill() (
     done
 
     for base in "${roots[@]}"; do
-        [[ -d $base ]] || continue
+        # Offer the account location even on a new machine. Create it only on selection.
+        [[ -d $base || ( $base == "$config/opencode" && ! -e $base && ! -L $base ) ]] || continue
         dir="$base/skills"
         # Only create a missing skills directory for OpenCode itself.
         if [[ ! -d $dir ]]; then
@@ -58,19 +88,15 @@ install_opencode_skill() (
             echo "Keeping existing structural-search skill in $dir"
             continue
         elif [[ -d $dest ]]; then
-            stamp="$dest/.treemcp-version"
-            old=unknown
-            if [[ -f $stamp && ! -L $stamp ]]; then
-                IFS= read -r -n 64 old < "$stamp" || :
-                [[ $old =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || old=unknown
-            fi
-            if [[ $old == unknown ]] && { [[ ! -f $dest/SKILL.md || -L $dest/SKILL.md ]] ||
-                ! grep -q 'TreeMCP' "$dest/SKILL.md"; }; then
-                echo "Keeping existing structural-search skill in $dir"
+            if ! old=$(skill_version "$dest/SKILL.md"); then
+                echo "Keeping unrecognized structural-search skill in $dir"
                 continue
             fi
-            if diff -qr --no-dereference -- "$expected" "$dest" >/dev/null ||
-                { [[ $old == unknown ]] && diff -qr --no-dereference -- "$source" "$dest" >/dev/null; }; then
+            if [[ $old != "$version" ]] && ! printf '%s\n' "$old" "$version" | sort -VC; then
+                echo "Keeping newer TreeMCP skill $old at $dest"
+                continue
+            fi
+            if diff -qr --no-dereference -- "$source" "$dest" >/dev/null; then
                 echo "OpenCode skill matches TreeMCP $version at $dest"
                 continue
             fi
@@ -82,7 +108,7 @@ install_opencode_skill() (
         actions+=("$action")
     done
     (( ${#options[@]} )) || return 0
-    # With curl | bash, stdin still belongs to the script.
+    # Read choices from the terminal, never from a piped script.
     if [[ -t 2 ]] && ( : </dev/tty ) 2>/dev/null; then
         exec </dev/tty
     else
@@ -103,13 +129,13 @@ install_opencode_skill() (
         [[ -n $choice && $choice != 0 ]] || return 0
         if [[ $choice == a && ${#updates[@]} -gt 1 ]]; then
             for i in "${updates[@]}"; do
-                publish_opencode_skill "$expected" "${options[i]}" yes "$version" || return 1
+                publish_opencode_skill "$source" "${options[i]}" yes "$version" || return 1
             done
             return 0
         fi
         for i in "${!options[@]}"; do
             if [[ $choice == "$((i + 1))" ]]; then
-                publish_opencode_skill "$expected" "${options[i]}" "${actions[i]:+yes}" "$version"
+                publish_opencode_skill "$source" "${options[i]}" "${actions[i]:+yes}" "$version"
                 return
             fi
         done
@@ -157,7 +183,10 @@ ensure_openssl() {
         echo 'OpenSSL installation declined. TreeMCP was not installed.' >&2
         return 1
     fi
-    "${install[@]}" </dev/tty || return 1
+    if ! "${install[@]}" </dev/tty; then
+        echo 'OpenSSL installation failed. Install it manually, then rerun the installer.' >&2
+        return 1
+    fi
     if ! command -v openssl >/dev/null; then
         echo 'OpenSSL is still unavailable. TreeMCP was not installed.' >&2
         return 1
@@ -165,9 +194,9 @@ ensure_openssl() {
 }
 
 verify_manifest() {
-    local dir=$1
+    local dir=$1 key=$2
     # The certificate pins the public key. It is never fetched from the release.
-    openssl x509 -pubkey -noout > "$dir/release.pub" <<'CERT' || return 1
+    openssl x509 -pubkey -noout > "$key" <<'CERT' || return 1
 -----BEGIN CERTIFICATE-----
 MIID/zCCAmegAwIBAgIQQcSKp5wdSIFHfG1k0iNvTTANBgkqhkiG9w0BAQsFADAiMSAwHgYDVQQD
 DBdUcmVlTUNQIFJlbGVhc2UgU2lnbmluZzAeFw0yNjEyMTkxODEzMDBaFw0zNjEyMTkxODIzMDBa
@@ -193,34 +222,106 @@ CERT
     # Require the exact RSA-3072 signature size, including on OpenSSL releases
     # which accept a valid signature followed by trailing bytes.
     if [[ $(wc -c < "$dir/SHA256SUMS.sig") != 384 ]] ||
-        ! openssl dgst -sha256 -verify "$dir/release.pub" -signature "$dir/SHA256SUMS.sig" "$dir/SHA256SUMS"; then
+        ! openssl dgst -sha256 -verify "$key" -signature "$dir/SHA256SUMS.sig" "$dir/SHA256SUMS"; then
         echo 'TreeMCP manifest signature verification failed.' >&2
         return 1
     fi
 }
 
+# Verify local files in place, or download to a private staging directory.
+check_release() {
+    local dir=$1 key=$2 tag=$3 assets=${4:-} line pattern
+    echo "Checking the signed TreeMCP $tag release manifest..."
+    if [[ -n $assets ]]; then
+        curl -q -fsSL --proto '=https' --retry 3 "$assets/SHA256SUMS" -o "$dir/SHA256SUMS"
+        curl -q -fsSL --proto '=https' --retry 3 "$assets/SHA256SUMS.sig" -o "$dir/SHA256SUMS.sig"
+    fi
+    verify_manifest "$dir" "$key"
+    pattern='^([0-9a-f]{64})  (treemcp-([0-9]+\.[0-9]+\.[0-9]+)-Linux)\.tar\.gz$'
+    # Return the authenticated version, basename and digest to install_treemcp.
+    digest=''
+    while IFS= read -r line || [[ -n $line ]]; do
+        if [[ $line =~ $pattern ]]; then
+            if [[ -n $digest ]]; then echo 'Ambiguous Linux release manifest.' >&2; return 1; fi
+            digest=${BASH_REMATCH[1]} package=${BASH_REMATCH[2]} version=${BASH_REMATCH[3]}
+        fi
+    done < "$dir/SHA256SUMS"
+    if [[ -z $digest ]]; then echo 'Linux archive missing from release manifest.' >&2; return 1; fi
+    if [[ v$version != "$tag" ]]; then echo 'Linux archive does not match the release tag.' >&2; return 1; fi
+    if [[ -n $assets ]]; then
+        echo "Downloading $package.tar.gz..."
+        curl -q -fsSL --proto '=https' --retry 3 "$assets/$package.tar.gz" -o "$dir/$package.tar.gz"
+    fi
+    if ! (cd "$dir" && printf '%s  %s.tar.gz\n' "$digest" "$package" | sha256sum --check --status); then
+        echo "$package.tar.gz missing or failed SHA-256 verification." >&2
+        return 1
+    fi
+    echo "Verified signature and SHA-256 for $package.tar.gz"
+}
+
 install_treemcp() {
+    local repair=no skip_skill=no verify_only=no tool option tag='v1.1.0'
+    local digest package version
+    for option in "$@"; do
+        case $option in
+            --repair) repair=yes ;;
+            --skip-skill) skip_skill=yes ;;
+            --verify-only) verify_only=yes ;;
+            --help|-h)
+                echo 'Usage: bash install.sh [--repair] [--skip-skill]'
+                echo 'Install or update TreeMCP for this account. Rerun to verify the installed files.'
+                echo '  --repair      Back up a damaged release and restore it from the verified archive.'
+                echo '  --skip-skill  Leave OpenCode skills unchanged without prompting.'
+                echo '  --verify-only Check the manifest signature and Linux archive in the current directory, then exit.'
+                return 0 ;;
+            *) echo "Unknown option: $option. Run bash install.sh --help." >&2; return 2 ;;
+        esac
+    done
+    if [[ $verify_only == yes ]]; then
+        if (( $# != 1 )); then echo 'Use --verify-only on its own.' >&2; return 2; fi
+        if ! command -v openssl >/dev/null; then
+            echo 'Install OpenSSL before using --verify-only.' >&2
+            return 1
+        fi
+        stage=$(mktemp -d)
+        trap 'rm -rf -- "$stage"' EXIT
+        check_release "$PWD" "$stage/release.pub" "$tag"
+        return
+    fi
+    for tool in uname getconf curl tar gzip sha256sum diff flock mktemp mkdir mv ln readlink grep cp rm wc sort; do
+        if ! command -v "$tool" >/dev/null; then
+            echo "Missing command: $tool. Install it and rerun the installer." >&2
+            return 1
+        fi
+    done
     if [[ $(uname -s) != Linux || $(uname -m) != x86_64 || ! -x /lib64/ld-linux-x86-64.so.2 ]]; then
         echo 'The TreeMCP Linux release requires x86-64 Linux with glibc.' >&2
         return 1
     fi
-
-    ensure_openssl
+    if [[ ! $(getconf GNU_LIBC_VERSION) =~ ^glibc\ ([0-9]+)\.([0-9]+) ]] ||
+        (( BASH_REMATCH[1] < 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 35) )); then
+        echo 'TreeMCP requires glibc 2.35 or newer.' >&2
+        return 1
+    fi
+    if [[ ${HOME:-} != /* ]]; then echo 'Set HOME to an absolute path.' >&2; return 1; fi
 
     local data_home=${XDG_DATA_HOME:-}
     [[ $data_home == /* ]] || data_home="$HOME/.local/share"
     local root="$data_home/treemcp"
-    local bin="$HOME/.local/bin" tag='v1.1.0'
+    local bin="$HOME/.local/bin"
     local assets="https://github.com/sigdev2/treemcp/releases/download/$tag"
-    local line pattern digest='' package version target
+    local target active='' backup=''
     mkdir -p -- "$root" "$bin"
-    exec 9>"$root/.install.lock"
-    flock -x 9
+    exec 9>>"$root/.install.lock"
+    if ! flock -xn 9; then echo 'Another TreeMCP installer is running. Try again later.' >&2; return 1; fi
 
     # Refuse to replace a command from a different installation.
     if [[ -L "$bin/treemcp" ]]; then
-        target=$(readlink -- "$bin/treemcp")
-        if [[ $target != "$root"/treemcp-*-Linux/bin/treemcp || ! -f ${target%/bin/treemcp}/.archive-sha256 ]]; then
+        active=$(readlink -- "$bin/treemcp")
+        local previous=${active%/bin/treemcp}
+        if [[ $active != "$previous/bin/treemcp" || ${previous%/*} != "$root" ||
+            ! ${previous##*/} =~ ^treemcp-[0-9]+\.[0-9]+\.[0-9]+-Linux$ || -L $previous ||
+            ( ! -f $previous/.archive-sha256 && $previous != "$root/treemcp-${tag#v}-Linux" ) ]]; then
             echo "Existing $bin/treemcp belongs to another installation." >&2
             return 1
         fi
@@ -229,39 +330,42 @@ install_treemcp() {
         return 1
     fi
 
+    ensure_openssl
     stage=$(mktemp -d -- "$root/.install.XXXXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
-    curl -q -fsSL --proto '=https' --retry 3 "$assets/SHA256SUMS" -o "$stage/SHA256SUMS"
-    curl -q -fsSL --proto '=https' --retry 3 "$assets/SHA256SUMS.sig" -o "$stage/SHA256SUMS.sig"
-    verify_manifest "$stage"
-    pattern='^([0-9a-f]{64})  (treemcp-([0-9]+\.[0-9]+\.[0-9]+)-Linux)\.tar\.gz$'
-    while IFS= read -r line; do
-        if [[ $line =~ $pattern ]]; then
-            if [[ -n $digest ]]; then echo 'Ambiguous Linux release manifest.' >&2; return 1; fi
-            digest=${BASH_REMATCH[1]} package=${BASH_REMATCH[2]} version=${BASH_REMATCH[3]}
-        fi
-    done < "$stage/SHA256SUMS"
-    if [[ -z $digest ]]; then echo 'Linux archive missing from release manifest.' >&2; return 1; fi
-    if [[ v$version != "$tag" ]]; then echo 'Linux archive does not match the release tag.' >&2; return 1; fi
-
+    check_release "$stage" "$stage/release.pub" "$tag" "$assets"
     target="$root/$package"
-    curl -q -fsSL --proto '=https' --retry 3 "$assets/$package.tar.gz" -o "$stage/archive"
-    if ! (cd "$stage" && printf '%s  archive\n' "$digest" | sha256sum --check --status); then
-        echo 'TreeMCP download failed SHA-256 verification.' >&2
+    # Even as container root, never restore the build machine's UID or GID.
+    tar --no-same-owner --no-same-permissions -xzf "$stage/$package.tar.gz" -C "$stage"
+    printf '%s\n' "$digest" > "$stage/$package/.archive-sha256"
+    if [[ -L $target || ( -e $target && ! -d $target ) ]]; then
+        echo "Unexpected contents at $target. Cannot replace this path." >&2
         return 1
     fi
-    tar -xzf "$stage/archive" -C "$stage"
-    printf '%s\n' "$digest" > "$stage/$package/.archive-sha256"
-    if [[ -e $target || -L $target ]]; then
-        if [[ -L $target || ! -d $target ]] ||
-            ! diff --brief --recursive --no-dereference -- "$stage/$package" "$target"; then
-            echo "Unexpected contents at $target. Move that directory before retrying." >&2
-            return 1
-        fi
+    if [[ -d $target ]] && diff -qr --no-dereference -- "$stage/$package" "$target" &&
+        [[ -x $target/bin/treemcp ]]; then
         "$target/bin/treemcp" --self-check
     else
+        if [[ -d $target && $active != "$target/bin/treemcp" &&
+            ( ! -f $target/.archive-sha256 || -L $target/.archive-sha256 ) ]]; then
+            echo "Unexpected contents at $target. Cannot replace an unmanaged directory." >&2
+            return 1
+        fi
+        if [[ -d $target && $repair != yes ]]; then
+            echo "Unexpected contents at $target. Stop clients and rerun with --repair to back up and restore this version." >&2
+            return 1
+        fi
         "$stage/$package/bin/treemcp" --self-check
-        mv -T -- "$stage/$package" "$target"
+        if [[ -d $target ]]; then
+            backup=$(mktemp -d -- "$root/.$package.backup.XXXXXXXX")
+            mv -T -- "$target" "$backup"
+            echo "Saved previous release at $backup"
+        fi
+        if ! mv -Tn -- "$stage/$package" "$target" || [[ -d $stage/$package ]]; then
+            if [[ -n $backup ]]; then mv -Tn -- "$backup" "$target"; fi
+            echo "Could not activate $package." >&2
+            return 1
+        fi
     fi
 
     # Rename on the same filesystem as the command, even with a separate XDG data mount.
@@ -283,9 +387,12 @@ install_treemcp() {
     fi
     mv -Tf -- "$link_stage/treemcp" "$bin/treemcp"
     echo "Installed TreeMCP $version at $bin/treemcp"
+    if [[ :$PATH: != *":$bin:"* ]]; then echo 'For this shell run: export PATH="$HOME/.local/bin:$PATH"'; fi
+    echo "User guide: $target/share/doc/treemcp/docs/user/README.md"
 
-    install_opencode_skill "$target" "$version" "$stage" >&2 ||
+    if [[ $skip_skill == yes ]]; then return 0; fi
+    install_opencode_skill "$target" "$version" >&2 ||
         echo 'Could not install the optional OpenCode skill.' >&2
 }
 
-install_treemcp
+install_treemcp "$@"

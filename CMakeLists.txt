@@ -112,24 +112,27 @@ if(TREEMCP_ENABLE_FUZZING)
 endif()
 
 include(cmake/Deployment.cmake)
-install(FILES README.md LICENSE .clang-format
-    DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+# Keep the offline user guide and its linked resources. Never copy whole
+# checkout directories, which may also contain local settings or test data.
+install(FILES README.md LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES assets/TreeMCP-logo.png DESTINATION "${CMAKE_INSTALL_DOCDIR}/assets")
-install(FILES docs/README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
-install(DIRECTORY docs/user docs/development DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
-install(DIRECTORY tests/fixtures/opencode DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")
-install(FILES tests/check_opencode.py tests/paired_trials.py tests/score_trials.py tests/trial_cases.py
-              tests/grammar_trials.py tests/impact_trials.py tests/source_trials.py tests/inspection_trials.py tests/repository_trials.py
-              tests/routing_trials.py
-    DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests")
-install(FILES tests/fixtures/workspace-ignore.json tests/fixtures/trial-variants.json tests/fixtures/inspection-variants.json
-              tests/fixtures/repository-variants.json tests/fixtures/repository-evidence.json
-    DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")
+install(FILES docs/user/README.md docs/user/install.md docs/user/opencode.md docs/user/tools.md
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs/user")
 install(FILES ${tool_descriptors} DESTINATION "${CMAKE_INSTALL_DOCDIR}/schemas")
-install(DIRECTORY integrations/ DESTINATION "${CMAKE_INSTALL_DOCDIR}/integrations")
-install(DIRECTORY config/ DESTINATION "${CMAKE_INSTALL_DOCDIR}/config")
-install(FILES third_party/dependencies.lock.json third_party/SHA256SUMS
-    DESTINATION "${CMAKE_INSTALL_DOCDIR}/third_party")
+set(opencode integrations/opencode-v2)
+set(skill "${opencode}/.opencode/skills/structural-search")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/${skill}/SKILL.md")
+file(STRINGS "${skill}/SKILL.md" skill_version REGEX "^version:")
+if(NOT skill_version STREQUAL "version: \"${PROJECT_VERSION}\"")
+    message(FATAL_ERROR "Set the structural-search SKILL.md version to ${PROJECT_VERSION}.")
+endif()
+install(FILES "${opencode}/opencode.json" DESTINATION "${CMAKE_INSTALL_DOCDIR}/${opencode}")
+install(FILES "${skill}/SKILL.md" DESTINATION "${CMAKE_INSTALL_DOCDIR}/${skill}")
+install(FILES "${skill}/references/cli-call.md" "${skill}/references/workflows.md"
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/${skill}/references")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    install(FILES config/linux-isolated.py DESTINATION "${CMAKE_INSTALL_DOCDIR}/config")
+endif()
 foreach(dependency tree-sitter tree-sitter-cpp tree-sitter-python tree-sitter-c tree-sitter-rust
         tree-sitter-javascript tree-sitter-typescript tree-sitter-go tree-sitter-java tree-sitter-ruby
         tree-sitter-kotlin tree-sitter-swift tree-sitter-php tree-sitter-haskell tree-sitter-zig

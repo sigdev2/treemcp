@@ -1,5 +1,6 @@
 ---
 name: structural-search
+version: "1.1.0"
 description: Use TreeMCP over MCP or CLI for repository maps, dependencies, declarations, references, documentation, signatures, implementations, call paths, related tests, change impact, metrics and Tree-sitter queries. Group independent lookups across files and patterns.
 ---
 

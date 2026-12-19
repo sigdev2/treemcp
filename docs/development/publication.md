@@ -5,7 +5,7 @@
 1. Start each task on a branch from current `dev`. Target `dev` for review.
 2. Squash the completed task into one commit on `dev`. After pushing it, remove the task branch locally and on GitHub.
 3. Once a stage is complete, fast-forward `main` to the stage commits and push. Continue integration on `dev`.
-4. Set the version in `CMakeLists.txt`, both installer scripts and the installation instructions together. Verify the version and reviewed commit on `origin/main` before creating the release tag.
+4. Set the version in `CMakeLists.txt`, both installer scripts, the [skill header](../../integrations/opencode-v2/.opencode/skills/structural-search/SKILL.md) and the user guides together. Verify the version and reviewed commit on `origin/main` before creating the release tag.
 
 Review the staged diff for credentials, machine paths and generated files.
 Preserve upstream copyright and license notices. Build binary archives from

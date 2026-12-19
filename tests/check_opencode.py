@@ -14,6 +14,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests/fixtures/opencode"
 SKILL = "structural-search"
 TOOL = "treemcp_symbol_search"
 
@@ -271,7 +272,7 @@ def exercise(cli, workspace, env, config):
 
 def prepare_project(root, workspace, source, server, base_url, model):
     shutil.copytree(source / "integrations/opencode-v2", workspace)
-    shutil.copytree(source / "tests/fixtures/opencode", workspace, dirs_exist_ok=True)
+    shutil.copytree(FIXTURES, workspace, dirs_exist_ok=True)
     (workspace / "modules").mkdir()
     subprocess.run(["git", "init", "-q"], cwd=workspace, check=True)
     env = dict(os.environ, TREEMCP_EXECUTABLE=server.resolve().as_posix(), OPENCODE_TEST_HOME=str(root / "home"))
@@ -306,7 +307,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server", type=Path)
     parser.add_argument("--package-root", type=Path,
-                        help="Use the integration and fixtures installed in this extracted archive")
+                        help="Use the integration from this extracted archive with the checkout's test project")
     parser.add_argument("--client", default="opencode")
     parser.add_argument("--base-url", required=True, help="Local OpenAI-compatible chat endpoint including /v1")
     parser.add_argument("--model", required=True, help="Tool-capable model ID at that endpoint")

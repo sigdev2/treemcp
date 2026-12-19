@@ -1,6 +1,18 @@
 # Install the matching GitHub release for the current user (Windows PowerShell 5.1+).
+[CmdletBinding()]
+param([switch]$Repair, [switch]$SkipSkill, [switch]$VerifyOnly, [switch]$Help)
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+if ($Help) {
+    Write-Host 'Usage: .\install.ps1 [-Repair] [-SkipSkill]'
+    Write-Host 'Install or update TreeMCP for this account. Rerun to verify the installed files.'
+    Write-Host '  -Repair     Back up a damaged release and restore it from the verified archive.'
+    Write-Host '  -SkipSkill  Leave OpenCode skills unchanged without prompting.'
+    Write-Host '  -VerifyOnly Check the manifest signature and Windows archive in the current directory, then exit.'
+    return
+}
 
 function Add-TreeMcpToPath([string]$Bin) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
@@ -27,7 +39,7 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr window, uint
     if ($env:Path.Split(';') -notcontains $Bin) { $env:Path = "$Bin;$env:Path" }
 }
 
-function Get-TreeMcpJunction([string]$Path, [string]$Root) {
+function Get-TreeMcpJunction([string]$Path, [string]$Root, [string]$ExpectedPackage) {
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
     if ($null -eq $item) { return }
     if ($item.LinkType -eq 'Junction') {
@@ -35,7 +47,7 @@ function Get-TreeMcpJunction([string]$Path, [string]$Root) {
         $package = Split-Path -Parent $target
         if ((Split-Path -Leaf $target) -eq 'bin' -and (Split-Path -Parent $package) -eq $Root -and
             (Split-Path -Leaf $package) -match '^treemcp-\d+\.\d+\.\d+-win64$' -and
-            [IO.File]::Exists((Join-Path $package '.archive-sha256'))) {
+            ($package -eq $ExpectedPackage -or [IO.File]::Exists((Join-Path $package '.archive-sha256')))) {
             return $target
         }
     }
@@ -75,7 +87,8 @@ function Publish-TreeMcpOpenCodeSkill([string]$Source, [string]$Skills, [bool]$U
             if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw "Skill directory changed at $dest"
             }
-            $backup = Join-Path $Skills ('.structural-search.backup.' + [Guid]::NewGuid())
+            # Keep old SKILL.md files outside the skill discovery directory.
+            $backup = Join-Path (Split-Path -Parent $Skills) ('.structural-search.backup.' + [IO.Path]::GetRandomFileName())
             [IO.Directory]::Move($dest, $backup)
             Write-Host "Saved previous skill at $backup"
         }
@@ -90,13 +103,40 @@ function Publish-TreeMcpOpenCodeSkill([string]$Source, [string]$Skills, [bool]$U
     }
 }
 
-function Install-TreeMcpOpenCodeSkill([string]$Package, [string]$Version, [string]$Stage) {
+function Get-TreeMcpSkillVersion([string]$Directory) {
+    $file = Get-Item -Force -LiteralPath (Join-Path $Directory 'SKILL.md') -ErrorAction SilentlyContinue
+    if (!$file -or $file.PSIsContainer -or $file.Length -gt 1MB -or
+        ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    # Only the flat header identifies the skill. Ignore Markdown examples below it.
+    $name = $description = $false
+    $value = $null
+    $count = 0
+    # Close the file before moving the directory, including on early returns.
+    foreach ($line in [IO.File]::ReadAllLines($file.FullName)) {
+        if (++$count -gt 32 -or $line.Length -ge 4096) { return }
+        if ($count -eq 1) {
+            if ($line -cne '---') { return }
+        } elseif ($line -ceq '---') {
+            if ($name -and $description -and $value) { return $value }
+            return
+        } elseif ($line -ceq 'name: structural-search') {
+            $name = $true
+        } elseif ($line -clike 'description:*TreeMCP*') {
+            $description = $true
+        } elseif ($line -clike 'version:*') {
+            if ($value -or $line -cnotmatch '^version:\s+(["'']?)([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})\1\s*$') { return }
+            $value = $Matches[2]
+        }
+    }
+}
+
+function Install-TreeMcpOpenCodeSkill([string]$Package, [string]$Version) {
     $source = Join-Path $Package 'share\doc\treemcp\integrations\opencode-v2\.opencode\skills\structural-search'
-    if (![IO.File]::Exists((Join-Path $source 'SKILL.md')) -or
-        ![IO.File]::Exists((Join-Path $source 'references\cli-call.md'))) { throw 'Incomplete packaged skill.' }
-    $expected = Join-Path $Stage 'skill'
-    Copy-Item -LiteralPath $source -Destination $expected -Recurse -Force
-    [IO.File]::WriteAllText((Join-Path $expected '.treemcp-version'), "$Version`n")
+    if ((Get-TreeMcpSkillVersion $source) -ne $Version -or
+        ![IO.File]::Exists((Join-Path $source 'references\cli-call.md')) -or
+        ![IO.File]::Exists((Join-Path $source 'references\workflows.md'))) {
+        throw "Incomplete or mismatched packaged skill for TreeMCP $Version."
+    }
     $config = $env:XDG_CONFIG_HOME
     if ($config -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { $config = Join-Path $env:USERPROFILE '.config' }
     $roots = @(
@@ -116,7 +156,9 @@ function Install-TreeMcpOpenCodeSkill([string]$Package, [string]$Version, [strin
     $options = @()
     $seen = @{}
     foreach ($base in $roots) {
-        if (![IO.Directory]::Exists($base)) { continue }
+        # Offer the account location on a fresh system. Create it only on selection.
+        if (![IO.Directory]::Exists($base) -and
+            ($base -ne $roots[0] -or (Test-Path -LiteralPath $base))) { continue }
         # USERPROFILE and the working directory can use different 8.3 spellings.
         # Normalize the existing parent even when 'skills' has yet to be created.
         $base = [IO.Path]::GetFullPath($base)
@@ -137,23 +179,16 @@ function Install-TreeMcpOpenCodeSkill([string]$Package, [string]$Version, [strin
             continue
         }
         if ($item) {
-            $old = 'unknown'
-            $stamp = Get-Item -Force -LiteralPath (Join-Path $dest '.treemcp-version') -ErrorAction SilentlyContinue
-            if ($stamp -and !$stamp.PSIsContainer -and $stamp.Length -le 64 -and
-                !($stamp.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                $value = [IO.File]::ReadAllText($stamp.FullName).Trim()
-                if ($value -match '^[0-9]+\.[0-9]+\.[0-9]+$') { $old = $value }
+            $old = Get-TreeMcpSkillVersion $dest
+            if (!$old) {
+                Write-Host "Keeping unrecognized structural-search skill in $skills"
+                continue
             }
-            if ($old -eq 'unknown') {
-                $skill = Get-Item -Force -LiteralPath (Join-Path $dest 'SKILL.md') -ErrorAction SilentlyContinue
-                if (!$skill -or $skill.PSIsContainer -or ($skill.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                    !(Select-String -LiteralPath $skill.FullName -Pattern 'TreeMCP' -SimpleMatch -Quiet)) {
-                    Write-Host "Keeping existing structural-search skill in $skills"
-                    continue
-                }
+            if ([version]$old -gt [version]$Version) {
+                Write-Host "Keeping newer TreeMCP skill $old at $dest"
+                continue
             }
-            if ((Test-TreeMcpPayload $expected $dest) -or
-                ($old -eq 'unknown' -and (Test-TreeMcpPayload $source $dest))) {
+            if (Test-TreeMcpPayload $source $dest) {
                 Write-Host "OpenCode skill matches TreeMCP $Version at $dest"
                 continue
             }
@@ -184,11 +219,12 @@ function Install-TreeMcpOpenCodeSkill([string]$Package, [string]$Version, [strin
         Write-Host 'Choose a listed option or press Enter to skip.'
     }
     foreach ($option in $selected) {
-        Publish-TreeMcpOpenCodeSkill $expected $option.Path ([bool]$option.Action) $Version
+        Publish-TreeMcpOpenCodeSkill $source $option.Path ([bool]$option.Action) $Version
     }
 }
 
-# The self-check can leave a short-lived sharing violation on the staged binary.
+# A just-exited self-check can briefly block a directory rename with
+# ERROR_ACCESS_DENIED as well as a sharing or lock violation.
 function Invoke-TreeMcpFileOperation([scriptblock]$Operation) {
     for ($attempt = 0; ; $attempt++) {
         try {
@@ -196,8 +232,8 @@ function Invoke-TreeMcpFileOperation([scriptblock]$Operation) {
             return
         } catch {
             $cause = $_.Exception.GetBaseException()
-            if ($attempt -ge 4 -or $cause -isnot [IO.IOException] -or
-                ($cause.HResult -band 0xffff) -notin 32, 33) {
+            if ($attempt -ge 4 -or ($cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException]) -or
+                ($cause.HResult -band 0xffff) -notin 5, 32, 33) {
                 throw
             }
             Start-Sleep -Milliseconds (50 -shl $attempt)
@@ -244,82 +280,130 @@ Jw==
     }
 }
 
+function Confirm-TreeMcpRelease([string]$Directory, [string]$Tag, [string]$Assets) {
+    $manifest = Join-Path $Directory 'SHA256SUMS'
+    $signature = Join-Path $Directory 'SHA256SUMS.sig'
+    Write-Host "Checking the signed TreeMCP $Tag release manifest..."
+    if ($Assets) {
+        Invoke-WebRequest -UseBasicParsing "$Assets/SHA256SUMS" -OutFile $manifest
+        Invoke-WebRequest -UseBasicParsing "$Assets/SHA256SUMS.sig" -OutFile $signature
+    }
+    Confirm-TreeMcpManifest $manifest $signature
+    $pattern = '^([0-9a-f]{64})  (treemcp-([0-9]+\.[0-9]+\.[0-9]+)-win64)\.zip$'
+    $entries = @(Select-String -LiteralPath $manifest -Pattern $pattern -CaseSensitive)
+    if ($entries.Count -ne 1) { throw 'Expected one Windows archive in the release manifest.' }
+    $groups = $entries[0].Matches[0].Groups
+    $digest = $groups[1].Value
+    $package = $groups[2].Value
+    if ("v$($groups[3].Value)" -cne $Tag) { throw 'Windows archive does not match the release tag.' }
+    $archive = Join-Path $Directory "$package.zip"
+    if ($Assets) {
+        Write-Host "Downloading $package.zip..."
+        Invoke-WebRequest -UseBasicParsing "$Assets/$package.zip" -OutFile $archive
+    }
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $digest) {
+        throw "$package.zip failed SHA-256 verification."
+    }
+    Write-Host "Verified signature and SHA-256 for $package.zip"
+    return $digest
+}
+
 function Install-TreeMcp {
+    $tag = 'v1.1.0'
+    if ($VerifyOnly) {
+        if ($Repair -or $SkipSkill) { throw 'Use -VerifyOnly on its own.' }
+        $directory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
+        [void](Confirm-TreeMcpRelease $directory $tag)
+        return
+    }
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if ($arch -ne 'AMD64' -or $env:OS -ne 'Windows_NT') { throw 'The TreeMCP Windows release requires x64 Windows.' }
     $root = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\TreeMCP'))
     [void][IO.Directory]::CreateDirectory($root)
     $bin = Join-Path $root 'bin'
     $previous = Join-Path $root '.previous'
-    $stage = Join-Path $root ('.install-' + [Guid]::NewGuid())
+    # Leave room for nested skill references on Windows PowerShell 5.1.
+    $stage = Join-Path $root ('.install-' + [IO.Path]::GetRandomFileName())
     $next = Join-Path $stage 'next'
-    $tag = 'v1.1.0'
     $assets = "https://github.com/sigdev2/treemcp/releases/download/$tag"
+    $version = $tag.Substring(1)
+    $package = "treemcp-$version-win64"
+    $target = Join-Path $root $package
     $installed = $false
-    $lock = [IO.File]::Open((Join-Path $root '.install.lock'), 'OpenOrCreate', 'Write', 'None')
+    try { $lock = [IO.File]::Open((Join-Path $root '.install.lock'), 'OpenOrCreate', 'Write', 'None') }
+    catch [IO.IOException] {
+        if (($_.Exception.GetBaseException().HResult -band 0xffff) -ne 32) { throw }
+        throw 'Another TreeMCP installer is running. Try again later.'
+    }
     try {
-        $active = Get-TreeMcpJunction $bin $root
-        if (Get-TreeMcpJunction $previous $root) {
+        $active = Get-TreeMcpJunction $bin $root $target
+        if (Get-TreeMcpJunction $previous $root $target) {
             # Recover if power was lost between the two directory renames.
             if ($active) { [IO.Directory]::Delete($previous) }
             else {
                 [IO.Directory]::Move($previous, $bin)
-                $active = Get-TreeMcpJunction $bin $root
+                $active = Get-TreeMcpJunction $bin $root $target
             }
         }
 
         [void][IO.Directory]::CreateDirectory($stage)
-        $manifest = Join-Path $stage 'SHA256SUMS'
-        $signature = Join-Path $stage 'SHA256SUMS.sig'
-        Invoke-WebRequest -UseBasicParsing "$assets/SHA256SUMS" -OutFile $manifest
-        Invoke-WebRequest -UseBasicParsing "$assets/SHA256SUMS.sig" -OutFile $signature
-        Confirm-TreeMcpManifest $manifest $signature
-        $pattern = '^([0-9a-f]{64})  (treemcp-([0-9]+\.[0-9]+\.[0-9]+)-win64)\.zip$'
-        $entries = @(Select-String -LiteralPath $manifest -Pattern $pattern -CaseSensitive)
-        if ($entries.Count -ne 1) { throw 'Expected one Windows archive in the release manifest.' }
-        $groups = $entries[0].Matches[0].Groups
-        $digest = $groups[1].Value
-        $package = $groups[2].Value
-        $version = $groups[3].Value
-        if ("v$version" -cne $tag) { throw 'Windows archive does not match the release tag.' }
-        $target = Join-Path $root $package
+        $digest = Confirm-TreeMcpRelease $stage $tag $assets
         $archive = Join-Path $stage "$package.zip"
-        Invoke-WebRequest -UseBasicParsing "$assets/$package.zip" -OutFile $archive
-        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $digest) {
-            throw 'TreeMCP download failed SHA-256 verification.'
-        }
         # The .NET extractor also preserves the package's dot-prefixed directories.
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($archive, $stage)
         $unpacked = Join-Path $stage $package
         [IO.File]::WriteAllText((Join-Path $unpacked '.archive-sha256'), $digest)
-        if ([IO.Directory]::Exists($target)) {
-            if (!(Test-TreeMcpPayload $unpacked $target)) {
-                throw "Unexpected contents at $target. Move that directory before retrying."
-            }
+        $targetBin = Join-Path $target 'bin'
+        $existing = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+        if ($existing -and (!$existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw "Unexpected contents at $target. Cannot replace this path."
+        }
+        if ($existing -and (Test-TreeMcpPayload $unpacked $target)) {
             & (Join-Path $target 'bin\treemcp.exe') --self-check
             if ($LASTEXITCODE -ne 0) { throw 'Installed TreeMCP failed its self-check.' }
         } else {
+            if ($existing -and $active -ne $targetBin) {
+                $marker = Get-Item -LiteralPath (Join-Path $target '.archive-sha256') -Force -ErrorAction SilentlyContinue
+                if (!$marker -or $marker.PSIsContainer -or ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw "Unexpected contents at $target. Cannot replace an unmanaged directory."
+                }
+            }
+            if ($existing -and !$Repair) {
+                throw "Unexpected contents at $target. Stop clients and rerun with -Repair to back up and restore this version."
+            }
             & (Join-Path $unpacked 'bin\treemcp.exe') --self-check
             if ($LASTEXITCODE -ne 0) { throw 'Downloaded TreeMCP failed its self-check.' }
-            Invoke-TreeMcpFileOperation { [IO.Directory]::Move($unpacked, $target) }
-        }
-
-        $targetBin = Join-Path $target 'bin'
-        Add-TreeMcpToPath $bin
-        if ($active -ne $targetBin) {
-            [void](New-Item -ItemType Junction -Path $next -Target $targetBin)
-            if ($active) { [IO.Directory]::Move($bin, $previous) }
-            try { [IO.Directory]::Move($next, $bin) }
+            if ($existing) {
+                $backup = Join-Path $root (".$package.backup." + [IO.Path]::GetRandomFileName())
+                Invoke-TreeMcpFileOperation { [IO.Directory]::Move($target, $backup) }
+                Write-Host "Saved previous release at $backup"
+            }
+            try { Invoke-TreeMcpFileOperation { [IO.Directory]::Move($unpacked, $target) } }
             catch {
-                if ($active) { [IO.Directory]::Move($previous, $bin) }
+                if ($existing) { Invoke-TreeMcpFileOperation { [IO.Directory]::Move($backup, $target) } }
                 throw
             }
-            if ($active) { [IO.Directory]::Delete($previous) }
+        }
+
+        if ($active -ne $targetBin) {
+            # Windows PowerShell expands wildcards in -Target, including brackets in usernames.
+            [void](New-Item -ItemType Junction -Path $next -Target ([WildcardPattern]::Escape($targetBin)))
+            if ((Get-TreeMcpJunction $next $root $target) -ne $targetBin) { throw "Invalid junction for $targetBin" }
+            if ($active) { Invoke-TreeMcpFileOperation { [IO.Directory]::Move($bin, $previous) } }
+            try { Invoke-TreeMcpFileOperation { [IO.Directory]::Move($next, $bin) } }
+            catch {
+                if ($active) { Invoke-TreeMcpFileOperation { [IO.Directory]::Move($previous, $bin) } }
+                throw
+            }
+            if ($active) { Invoke-TreeMcpFileOperation { [IO.Directory]::Delete($previous) } }
         }
         $installed = $true
+        Add-TreeMcpToPath $bin
         Write-Host "Installed TreeMCP $version at $bin\treemcp.exe"
-        try { Install-TreeMcpOpenCodeSkill $target $version $stage }
+        Write-Host "User guide: $target\share\doc\treemcp\docs\user\README.md"
+        if ($SkipSkill) { return }
+        try { Install-TreeMcpOpenCodeSkill $target $version }
         catch { Write-Warning "Could not install the optional OpenCode skill. $_" }
     } finally {
         try {

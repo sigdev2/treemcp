@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 def check_links(root):
     root = root.resolve()
+    developer_pages = "https://github.com/sigdev2/treemcp/blob/main/docs/development/"
     pages = [root / "README.md", *(root / "docs").rglob("*.md"), *(root / "integrations").rglob("*.md")]
     links = []
     anchors = {}
@@ -24,7 +25,11 @@ def check_links(root):
         }
         for link in re.findall(r"\]\(([^)\s]+)\)", body):
             url = urlsplit(link)
-            if not url.scheme and not url.netloc:
+            if link.startswith(developer_pages) and (root / "docs/development").is_dir():
+                # Check the GitHub destinations against the release checkout before publication.
+                target = root / unquote(url.path.removeprefix("/sigdev2/treemcp/blob/main/"))
+                links.append((page, link, target.resolve(), unquote(url.fragment)))
+            elif not url.scheme and not url.netloc:
                 target = page.parent / unquote(url.path) if url.path else page
                 links.append((page, link, target.resolve(), unquote(url.fragment)))
     errors = [f"{page.relative_to(root)} -> {link}" for page, link, target, anchor in links
@@ -32,7 +37,7 @@ def check_links(root):
               or (anchor and target.suffix == ".md" and anchor not in anchors.get(target, set()))]
     if errors:
         raise ValueError("Broken documentation links:\n" + "\n".join(errors))
-    print(f"Checked {len(links)} local links in {len(pages)} Markdown files")
+    print(f"Checked {len(links)} links in {len(pages)} Markdown files")
 
 
 def check_examples(root, binary, project):
@@ -207,7 +212,7 @@ def check_examples(root, binary, project):
             words = shlex.split(command)
             if words[0] != "treemcp":
                 raise ValueError(line)
-            args = [str(project) if w in ("$project_root", "$PWD/tests/fixtures/opencode", "/project") else w
+            args = [str(project) if w in ("$project_root", "/project") else w
                     for w in words[1:]]
             run(args, shlex.split(pipe)[1].encode() if pipe else None)
         for block in objects:
