@@ -98,7 +98,16 @@ def check_examples(root, binary, project):
             node = evidence["node"]
             if (node["type"], node["text"], node["range"]["startRow"]) != ("identifier", "refresh", 1):
                 raise ValueError(data)
+        elif operation == "references":
+            sites = [(r["path"], r["role"]) for r in evidence["references"]]
+            expected = [("src/worker.py", "definition")]
+            if "scope" in data["plan"]:
+                expected.insert(0, ("src/api.py", "call"))
+            if sites != expected:
+                raise ValueError(data)
         elif operation == "metrics":
+            if data["plan"].get("breakdown") and evidence["functions"][0]["breakdown"] != {"base": 1, "decisions": {}}:
+                raise ValueError(data)
             expected = {path for path, _ in functions} if "scope" in data["plan"] else {"src/worker.py"}
             if set(data["scanned"]["files"]) != expected or evidence["totals"]["functions"] != len(expected):
                 raise ValueError(data)
@@ -133,6 +142,8 @@ def check_examples(root, binary, project):
             if [e["qualifiedName"] for e in evidence["entries"]] != expected:
                 raise ValueError(data)
         elif operation == "definitions":
+            if data["plan"].get("missingDocs") and evidence["items"][0]["matches"][0]["documentation"]["status"] != "missing":
+                raise ValueError(data)
             expected = {"class": classes, "function": functions}
             if "method" in args:
                 expected = {"method": {("lib/cache.h", "clear")} if "clear" in args else {("src/worker.py", "refresh")}}
@@ -171,7 +182,7 @@ def check_examples(root, binary, project):
 
     user = root / "docs/user"
     cli = root / "integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md"
-    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (23, 10)), (cli, (14, 0))]:
+    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (30, 10)), (cli, (14, 0))]:
         text = page.read_text(encoding="utf-8")
         commands = [line for block in re.findall(r"^```sh\n(.*?)^```$", text, re.M | re.S)
                     for line in block.splitlines() if line.startswith(("treemcp ", "echo "))]

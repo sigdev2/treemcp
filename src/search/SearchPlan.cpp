@@ -10,6 +10,7 @@
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
 #include "NodeAt.hpp"
+#include "References.hpp"
 #include "SearchCatalog.hpp"
 #include "SearchResult.hpp"
 #include "SingleFile.hpp"
@@ -109,7 +110,7 @@ QJsonObject scan(
                 limits.append("analysis");
             }
             // Definitions mark only the groups that depend on the extractor.
-            partial |= plan.value("operation") == "metrics";
+            partial |= plan.value("operation") != "definitions";
             diagnose(path, issue);
         }
     };
@@ -384,6 +385,26 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
     }
     const auto op = spec->operation;
     const bool scope = args.contains("scope");
+    if (args.value("missingDocs").toBool()) {
+        if (!args.value("documentation").toBool(true) || args.contains("maxDocBytes")) {
+            return failure("invalid", "missingDocs requires documentation and omits summaries");
+        }
+        args.insert("documentation", true);
+    } else if (args.value("documentation").toBool()) {
+        if (!args.contains("maxDocBytes")) {
+            args.insert("maxDocBytes", 256);
+        }
+    } else if (args.contains("maxDocBytes")) {
+        return failure("invalid", "maxDocBytes requires documentation");
+    }
+    if (args.value("breakdown").toBool() || args.contains("minLines") || args.contains("minComplexity") ||
+        args.contains("minNesting"))
+    {
+        if (!args.value("details").toBool(true)) {
+            return failure("invalid", "Metric thresholds and breakdown require function details");
+        }
+        args.insert("details", true);
+    }
     const bool details = args.value("details").toBool();
     if (op == Op::Tests && !args.contains("depth")) {
         args.insert("depth", 3);
@@ -432,7 +453,17 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
         } else if (details) {
             args.insert("fields", "functions");
         }
+    } else if (op == Op::References) {
+        if (args.value("name").toString().trimmed().isEmpty()) {
+            return invalid("References require an identifier name");
+        }
     } else if (op == Op::Definitions) {
+        if ((args.contains("name") && args.contains("prefix")) ||
+            (args.contains("qualifiedName") &&
+             (args.contains("owner") || args.contains("name") || args.contains("prefix"))))
+        {
+            return invalid("Use qualifiedName alone, or combine owner with at most one of name and prefix");
+        }
         const auto language = args.value("language").toString();
         const auto available = QJsonArray::fromStringList(LanguageRegistry::getLanguage(language)->definitionKinds);
         QJsonArray kinds;
@@ -455,6 +486,14 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
         }
         if (kinds.size() > batchLimit) {
             return invalid("Selected kinds exceed max-batch-queries. Specify fewer kinds explicitly");
+        }
+        const bool qualified = args.contains("owner") || args.contains("qualifiedName");
+        const bool bindings =
+            kinds.contains("variable") || kinds.contains("import") || (language == "python" && kinds.contains("type"));
+        if (bindings && (qualified || args.value("missingDocs").toBool())) {
+            return failure(
+                "unsupported",
+                "Owner, qualifiedName and missingDocs require declaration kinds other than variable, import or Python type aliases");
         }
         args.insert("kinds", kinds);
         if (kinds.size() > 1) {
@@ -543,6 +582,12 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, co
         } else {
             const auto* error = std::get_if<QString>(&source);
             data = failure("failed", error ? *error : QStringLiteral("Expected UTF-8 source"));
+        }
+    } else if (spec->operation == Op::References) {
+        References search(plan, stop);
+        data = scan(plan, *workspace, *grammar, globs, stop, search);
+        if (!data.contains("status")) {
+            search.finish(data);
         }
     } else if (metrics) {
         FileMetrics search(plan, stop);

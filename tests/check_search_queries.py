@@ -411,6 +411,15 @@ def check_skill_examples(executable):
         assert worker["source"] == single["evidence"]["source"]
         assert worker["source"]["text"].splitlines() == ["def refresh(self):", "        pass"]
         assert task["source"]["text"].splitlines() == ["def dispatch():", "    pass"]
+        _, undocumented = example("symbol_search")
+        hit, = undocumented["evidence"]["items"][0]["matches"]
+        assert hit["qualifiedName"] == "Worker.refresh" and hit["documentation"] == {"status": "missing"}
+        _, refs = example("symbol_search")
+        ref, = refs["evidence"]["references"]
+        assert ref["role"] == "definition" and ref["range"] == hit["range"]
+        _, metrics = example("symbol_search")
+        fn, = metrics["evidence"]["functions"]
+        assert fn["breakdown"] == dict(base=1, decisions={}) and fn["complexity"] == 1
         assert not examples and not commands, (examples, commands)
 
         # Every inline MCP search must work as written after expanding placeholders.
@@ -427,7 +436,7 @@ def check_skill_examples(executable):
             result = request("tools/call", dict(name="symbol_search", arguments=preview))["structuredContent"]
             assert result["status"] == "planned" and result["plan"]["operation"] == args["operation"], result
             operations.add(args["operation"])
-        assert operations == {"definitions", "node_at", "outline", "source", "metrics", "callers", "callees", "tests"}
+        assert operations == {"definitions", "references", "node_at", "outline", "source", "metrics", "callers", "callees", "tests"}
 
         # Check the combined inventory and the two explicit single-kind examples.
         section = skill.split("### Python classes and functions together\n", 1)[1].split("\n## ", 1)[0]

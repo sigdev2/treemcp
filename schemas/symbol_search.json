@@ -1,6 +1,6 @@
 {
   "name": "symbol_search",
-  "description": "One search for definitions, a syntax node, a file API, declaration source, metrics, calls, related tests or change impact. Verifies projectRoot directly. Cite zero-based startRow. Respect status and unresolvedDispatch. A complete answer needs no verification call.",
+  "description": "One search for definitions, identifier occurrences, a syntax node, a file API, declaration source, metrics, calls, related tests or change impact. Verifies projectRoot directly. Cite zero-based startRow. Respect status and unresolvedDispatch. A complete answer needs no verification call.",
   "annotations": { "readOnlyHint": true },
   "inputSchema": {
     "type": "object",
@@ -11,8 +11,8 @@
       },
       "operation": {
         "type": "string",
-        "enum": ["definitions", "outline", "source", "callers", "callees", "tests", "node_at", "metrics"],
-        "description": "Names: definitions with file or scope. Line counts and complexity: metrics with file or scope, details for individual functions. Syntax at a position: node_at with file and startByte or row + column. Signatures: outline. Implementation: source with file and target. Use items for independent files or targets. Who calls a method: callers. Calls from a function: callees. Related tests: tests. Change review: callers with impact. Use file, target and scope unless supplying changes."
+        "enum": ["definitions", "references", "outline", "source", "callers", "callees", "tests", "node_at", "metrics"],
+        "description": "Declarations: definitions. All syntax occurrences: references with name. Both take file or scope. Line counts and complexity: metrics with file or scope, details for individual functions. Syntax at a position: node_at with file and startByte or row + column. Signatures: outline. Implementation: source with file and target. Use items for independent files or targets. Who calls a method: callers. Calls from a function: callees. Related tests: tests. Change review: callers with impact. Use file, target and scope unless supplying changes."
       },
       "language": {
         "type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java", "ruby", "kotlin", "swift", "php", "haskell", "zig", "csharp"],
@@ -59,7 +59,17 @@
         ]
       },
       "kind": {"type": "string", "enum": ["class", "function", "method", "type", "variable", "import"], "description": "Optional source selector. See languages for definitionKinds."},
-      "name": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024, "description": "Exact local spelling for definitions."},
+      "name": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024, "description": "Exact identifier for references or local name for definitions."},
+      "owner": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024, "description": "Definitions under this exact qualified owner. Combine with name or prefix."},
+      "qualifiedName": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024, "description": "Exact full definition name instead of owner, name and prefix. Use :: for C, C++ and Rust, . elsewhere."},
+      "prefix": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024, "description": "Definitions starting with this literal local prefix instead of name."},
+      "documentation": {"type": "boolean", "description": "Outline or definitions with documentation status and summary."},
+      "missingDocs": {"type": "boolean", "description": "Outline or definitions limited to undocumented declarations."},
+      "maxDocBytes": {"type": "integer", "minimum": 1, "maximum": 2048, "description": "Bytes per documentation summary. Requires documentation, default 256."},
+      "minComplexity": {"type": "integer", "minimum": 1, "maximum": 33554432, "description": "Only functions at or above this complexity. Implies metrics details."},
+      "minLines": {"type": "integer", "minimum": 1, "maximum": 33554432, "description": "Minimum function line span. Implies metrics details."},
+      "minNesting": {"type": "integer", "minimum": 0, "maximum": 256, "description": "Minimum control nesting. Implies metrics details."},
+      "breakdown": {"type": "boolean", "description": "Show base score and counts by decision kind. Implies metrics details."},
       "details": {"type": "boolean", "description": "Include definition signatures or per-function metrics."},
       "totalsOnly": {"type": "boolean", "description": "Scoped metrics. True for combined counts without individual files or functions."},
       "explicitRanges": {"type": "boolean", "description": "Outline and definitions. Replace range with nameRange and declarationRange when available."},
@@ -136,7 +146,7 @@
       "plan": {
         "type": "object",
         "properties": {
-          "operation": {"type": "string", "enum": ["definitions", "outline", "source", "callers", "callees", "tests", "node_at", "metrics"]},
+          "operation": {"type": "string", "enum": ["definitions", "references", "outline", "source", "callers", "callees", "tests", "node_at", "metrics"]},
           "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java", "ruby", "kotlin", "swift", "php", "haskell", "zig", "csharp"]},
           "file": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
           "items": {
@@ -162,6 +172,16 @@
           },
           "kind": {"type": "string", "enum": ["class", "function", "method", "type", "variable", "import"]},
           "name": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024},
+          "owner": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024},
+          "qualifiedName": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024},
+          "prefix": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024},
+          "documentation": {"type": "boolean"},
+          "missingDocs": {"type": "boolean"},
+          "maxDocBytes": {"type": "integer", "minimum": 1, "maximum": 2048},
+          "minComplexity": {"type": "integer", "minimum": 1, "maximum": 33554432},
+          "minLines": {"type": "integer", "minimum": 1, "maximum": 33554432},
+          "minNesting": {"type": "integer", "minimum": 0, "maximum": 256},
+          "breakdown": {"type": "boolean"},
           "details": {"type": "boolean"},
           "totalsOnly": {"type": "boolean"},
           "explicitRanges": {"type": "boolean"},
@@ -200,8 +220,8 @@
           "include": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512}},
           "exclude": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512}},
           "deadlineMs": {"type": "integer", "minimum": 1, "maximum": 300000, "default": 30000},
-          "fields": {"type": "string", "enum": ["names", "source", "calls", "tests", "impact", "signatures", "syntax", "summary", "functions", "totals"]},
-          "strategy": {"type": "string", "enum": ["file_skeleton", "declaration_source", "file_metrics", "call_graph", "node_at", "structural_search", "batch_search"]},
+          "fields": {"type": "string", "enum": ["names", "references", "source", "calls", "tests", "impact", "signatures", "syntax", "summary", "functions", "totals"]},
+          "strategy": {"type": "string", "enum": ["file_skeleton", "identifier_search", "declaration_source", "file_metrics", "call_graph", "node_at", "structural_search", "batch_search"]},
           "kinds": {"type": "array", "items": {"type": "string", "enum": ["class", "function", "method", "type", "variable", "import"]}, "maxItems": 6}
         },
         "required": ["operation", "strategy", "fields", "deadlineMs"],
@@ -248,6 +268,21 @@
         "type": "object",
         "properties": {
           "source": {"$ref": "#/$defs/source"},
+          "references": {
+            "type": "array", "maxItems": 200,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["path", "name", "range", "role", "resolution"],
+              "properties": {
+                "path": {"type": "string"},
+                "name": {"type": "string", "maxLength": 1024},
+                "range": {"$ref": "#/$defs/range"},
+                "enclosing": {"type": "string", "maxLength": 1024},
+                "role": {"enum": ["definition", "call", "member", "import", "value"]},
+                "resolution": {"const": "nameOnly"}
+              }
+            }
+          },
           "totals": {"$ref": "#/$defs/metrics"},
           "files": {
             "type": "array", "maxItems": 2048,
@@ -262,6 +297,13 @@
                 "qualifiedName": {"type": "string", "maxLength": 1024},
                 "range": {"$ref": "#/$defs/range"},
                 "lines": {"type": "integer", "minimum": 0},
+                "breakdown": {
+                  "type": "object", "required": ["base", "decisions"], "additionalProperties": false,
+                  "properties": {
+                    "base": {"const": 1},
+                    "decisions": {"type": "object", "maxProperties": 64, "additionalProperties": {"type": "integer", "minimum": 1}}
+                  }
+                },
                 "complexity": {"type": "integer", "minimum": 1},
                 "maxNesting": {"type": "integer", "minimum": 0}
               },
@@ -289,6 +331,7 @@
                       "name": {"type": "string"},
                       "qualifiedName": {"type": "string", "maxLength": 1024},
                       "signature": {"type": "string", "maxLength": 2048},
+                      "documentation": {"$ref": "#/$defs/documentation"},
                       "signatureTruncated": {"type": "boolean"},
                       "nameRange": {"$ref": "#/$defs/range"},
                       "declarationRange": {"$ref": "#/$defs/range"},
@@ -347,6 +390,7 @@
                   "description": "Index of the lexical enclosing declaration, null at file scope."
                 },
                 "signature": {"type": "string", "maxLength": 2048},
+                "documentation": {"$ref": "#/$defs/documentation"},
                 "signatureTruncated": {"type": "boolean"},
                 "nameRange": {"$ref": "#/$defs/range"},
                 "declarationRange": {"$ref": "#/$defs/range"},
@@ -436,6 +480,16 @@
     "required": ["status", "next", "absenceSupported"],
     "additionalProperties": false,
     "$defs": {
+      "documentation": {
+        "type": "object", "additionalProperties": false, "required": ["status"],
+        "properties": {
+          "status": {"enum": ["present", "missing", "unsupported", "incomplete"]},
+          "range": {"$ref": "#/$defs/range"},
+          "summary": {"type": "string", "maxLength": 2048},
+          "summaryRange": {"$ref": "#/$defs/range"},
+          "summaryTruncated": {"type": "boolean"}
+        }
+      },
       "source": {
         "type": "object", "additionalProperties": false,
         "required": ["path", "qualifiedName", "kind", "declarationRange", "textRange", "text", "textTruncated"],

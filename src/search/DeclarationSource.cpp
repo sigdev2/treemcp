@@ -6,6 +6,7 @@
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
 #include "SearchResult.hpp"
+#include "SingleFile.hpp"
 #include "Syntax.hpp"
 
 #include <QJsonArray>
@@ -80,32 +81,8 @@ QJsonObject slice(
     QByteArrayView bytes,
     int limit)
 {
-    auto returned = range;
-    const auto length = range.end_byte - range.start_byte;
-    const bool clipped = length > static_cast<uint32_t>(limit);
-    if (clipped) {
-        returned.end_byte = range.start_byte + static_cast<uint32_t>(limit);
-        while (returned.end_byte > range.start_byte &&
-               (static_cast<unsigned char>(bytes[returned.end_byte]) & 0xc0U) == 0x80U)
-        {
-            --returned.end_byte;
-        }
-        if (returned.end_byte > range.start_byte && bytes[returned.end_byte - 1] == '\r' &&
-            bytes[returned.end_byte] == '\n')
-        {
-            --returned.end_byte;
-        }
-        auto& point = returned.end_point;
-        point = range.start_point;
-        for (auto i = range.start_byte; i < returned.end_byte; ++i) {
-            if (bytes[i] == '\n') {
-                ++point.row;
-                point.column = 0;
-            } else {
-                ++point.column;
-            }
-        }
-    }
+    const auto returned = SingleFile::prefixRange(range, bytes, limit);
+    const bool clipped = returned.end_byte < range.end_byte;
     QStringDecoder decoder(QStringDecoder::Utf8, QStringDecoder::Flag::ConvertInitialBom);
     const QString text = decoder.decode(bytes.sliced(range.start_byte, returned.end_byte - range.start_byte));
     return { { "path", path },

@@ -103,13 +103,16 @@ def check(package, tmp):
         assert sources["scanned"]["treeBuilds"] == sources["scanned"]["filesRead"] == 1
         assert [row["source"]["text"] for row in sources["evidence"]["results"]] == ["def target(): pass"] * 2
         for ident, args in [(6, dict(operation="node_at", language="python", startByte=4, maxTextBytes=6)),
-                            (8, dict(operation="metrics", details=True)),
+                            (8, dict(operation="metrics", breakdown=True)),
+                            (31, dict(operation="references", name="target")),
                             (7, dict(operation="definitions", kinds=["function", "variable"], details=True))]:
             data = call(ident, "tools/call", dict(name="symbol_search", arguments=dict(
                 projectRoot="/work", file="api.py", **args)))["structuredContent"]
             assert data["status"] == "complete" and data["scanned"]["treeBuilds"] == 1
             if ident == 6:
                 assert data["evidence"]["node"]["text"] == "target"
+            elif ident == 31:
+                assert data["evidence"]["references"][0]["role"] == "definition"
             elif ident == 8:
                 assert data["evidence"]["functions"][0]["qualifiedName"] == "target"
             else:

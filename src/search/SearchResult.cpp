@@ -46,7 +46,7 @@ QJsonObject finish(const QJsonObject& plan, QJsonObject data, SearchCatalog::Ope
     const auto limits = data.value("limitsReached").toArray();
     bool empty = data.value("empty").toBool();
     bool unresolved = false;
-    if (plan.contains("items") || operation == Op::Metrics) {
+    if (plan.contains("items") || operation == Op::Metrics || operation == Op::References) {
         evidence = data.value("evidence").toObject();
     } else if (operation == Op::Callers || operation == Op::Callees || operation == Op::Tests) {
         for (const auto* key :

@@ -1,5 +1,6 @@
 #include "FileSkeleton.hpp"
 
+#include "Documentation.hpp"
 #include "GrammarRules.hpp"
 #include "Matches.hpp"
 #include "SingleFile.hpp"
@@ -127,6 +128,7 @@ public:
             bindings(options.contains("kinds") || options.value("operation") == "source"),
             separator(native || language == "rust" ? "::" : "."),
             explicitRanges(options.value("explicitRanges").toBool()),
+            documentation(options),
             emitDeclaration(declarations),
             wanted(filter),
             maxEntries(options.value("maxEntries").toInt()),
@@ -136,6 +138,7 @@ public:
 
     QJsonObject extract(TSNode root)
     {
+        syntaxErrors = ts_node_has_error(root);
         walk(root, {}, 0);
         QJsonObject output { { "entries", entries },
                              { "truncated", truncated },
@@ -148,6 +151,9 @@ public:
             QJsonArray limits;
             if (!issue.isEmpty()) {
                 limits.append("analysis");
+            }
+            if (docsClipped) {
+                limits.append("maxDocBytes");
             }
             if (full) {
                 limits.append(entries.size() == maxEntries ? "maxEntries" : "outputBytes");
@@ -175,6 +181,9 @@ private:
     const bool bindings;
     const QString separator;
     const bool explicitRanges;
+    const Documentation documentation;
+    bool syntaxErrors = false;
+    bool docsClipped = false;
     const DeclarationVisitor* const emitDeclaration;
     const DeclarationVisitor* const wanted;
     const int maxEntries;
@@ -243,10 +252,6 @@ private:
             TSNode parameters = TSNode {},
             std::span<const TSNode> equations = {})
     {
-        if (!emitDeclaration && entries.size() == maxEntries) {
-            full = truncated = true;
-            return {};
-        }
         QString name;
         QString spelling;
         TSNode local = nameNode;
@@ -341,13 +346,21 @@ private:
             }
             return Scope { qualified, QJsonValue::Null, container || kind == "impl" || kind == "trait" };
         }
+        QJsonObject entry;
+        if (!documentation.include(entry, range, body, source, stop, syntaxErrors)) {
+            return Scope { qualified, QJsonValue::Null, container };
+        }
+        if (entries.size() == maxEntries) {
+            full = truncated = true;
+            return {};
+        }
         renderSignature(signature);
-        QJsonObject entry { { "kind", kind },
-                            { "name", name },
-                            { "qualifiedName", qualified },
-                            { "parent", parent.index },
-                            { "signature", QString::fromUtf8(signature.bytes) },
-                            { "signatureTruncated", signature.clipped } };
+        entry.insert("kind", kind);
+        entry.insert("name", name);
+        entry.insert("qualifiedName", qualified);
+        entry.insert("parent", parent.index);
+        entry.insert("signature", QString::fromUtf8(signature.bytes));
+        entry.insert("signatureTruncated", signature.clipped);
         entry.insert(explicitRanges ? "declarationRange" : "range", nodeRange(extent));
         if (explicitRanges && !ts_node_is_null(local)) {
             entry.insert("nameRange", nodeRange(identifier));
@@ -356,7 +369,8 @@ private:
             full = truncated = true;
             return {};
         }
-        truncated |= signature.clipped;
+        docsClipped |= entry.value("documentation").toObject().value("summaryTruncated").toBool();
+        truncated |= signature.clipped || docsClipped;
         return Scope { qualified, entries.size() - 1, container };
     }
 

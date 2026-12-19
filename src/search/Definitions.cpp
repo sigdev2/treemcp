@@ -89,6 +89,10 @@ Search::Search(const QJsonObject& plan, const TSLanguage* grammar, const SearchS
         options(plan),
         stop(observer),
         filter(plan.value("name").toString()),
+        owner(plan.value("owner").toString()),
+        qualified(plan.value("qualifiedName").toString()),
+        prefix(plan.value("prefix").toString()),
+        documentation(plan),
         details(plan.value("details").toBool()),
         explicitRanges(plan.value("explicitRanges").toBool()),
         maxMatches(plan.value("maxMatches").toInt())
@@ -97,7 +101,11 @@ Search::Search(const QJsonObject& plan, const TSLanguage* grammar, const SearchS
     for (const auto kind : plan.value("kinds").toArray()) {
         auto& item = items.emplace_back();
         item.kind = kind.toString();
-        const auto source = pattern(language, item.kind, details || explicitRanges);
+        const auto source = pattern(
+            language,
+            item.kind,
+            details || explicitRanges || !owner.isEmpty() || !qualified.isEmpty() ||
+                plan.value("documentation").toBool());
         if (!source.isEmpty()) {
             const auto compiled = item.query.compile(grammar, source, stop);
             if (const auto* error = std::get_if<QueryDiagnostic>(&compiled)) {
@@ -138,11 +146,22 @@ bool Search::finished() const
 QString Search::collect(TSNode root, const QByteArray& source, const QString& path)
 {
     QString issue;
+    const bool syntaxErrors = ts_node_has_error(root);
+    const auto language = options.value("language").toString();
+    const auto separator = language == "cpp" || language == "c" || language == "rust" ? "::" : ".";
+    const auto ownerPrefix = owner.isEmpty() ? QString() : owner + separator;
     const auto active = [](const Item& item) { return item.error.isEmpty() && !item.full; };
     const auto declaration = [&](const Item& item) { return active(item) && !item.query.query; };
     if (std::any_of(items.begin(), items.end(), declaration)) {
         const auto wanted = [&](const Declaration& decl) {
-            return (filter.isEmpty() || filter == decl.name) &&
+            if (!ownerPrefix.isEmpty() &&
+                (decl.qualified.size() != ownerPrefix.size() + decl.name.size() ||
+                 !decl.qualified.startsWith(ownerPrefix)))
+            {
+                return false;
+            }
+            return (filter.isEmpty() || filter == decl.name) && (prefix.isEmpty() || decl.name.startsWith(prefix)) &&
+                (qualified.isEmpty() || qualified == decl.qualified) &&
                 std::any_of(items.begin(), items.end(), [&](const Item& item) {
                        return declaration(item) && accepts(item.kind, decl);
                    });
@@ -158,11 +177,27 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
                         continue;
                     }
                     QJsonObject extra;
+                    if (!documentation.include(
+                            extra,
+                            decl.node,
+                            decl.body,
+                            source,
+                            stop,
+                            syntaxErrors,
+                            item.kind != "import" && item.kind != "variable"))
+                    {
+                        continue;
+                    }
+                    if (extra.value("documentation").toObject().value("summaryTruncated").toBool()) {
+                        limit(item, "maxDocBytes", false);
+                    }
                     if (details || explicitRanges) {
                         extra.insert("declarationRange", nodeRange(decl.range));
                     }
-                    if (details) {
+                    if (details || !owner.isEmpty() || !qualified.isEmpty()) {
                         extra.insert("qualifiedName", decl.qualified);
+                    }
+                    if (details) {
                         extra.insert("signature", QString::fromUtf8(decl.signature));
                         extra.insert("signatureTruncated", decl.clipped);
                         if (decl.clipped) {
@@ -183,6 +218,7 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
         }
     }
     const auto literal = filter.toUtf8();
+    const auto beginning = prefix.toUtf8();
     for (auto& item : items) {
         if (!active(item) || !item.query.query || stop.requested()) {
             continue;
@@ -195,11 +231,15 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
                 const auto node = match.captures[0].node;
                 const auto start = ts_node_start_byte(node);
                 const auto size = ts_node_end_byte(node) - start;
-                if (!literal.isEmpty() && QByteArrayView(source).sliced(start, size) != literal) {
+                const auto spelling = QByteArrayView(source).sliced(start, size);
+                if ((!literal.isEmpty() && spelling != literal) ||
+                    (!beginning.isEmpty() && !spelling.startsWith(beginning)))
+                {
                     return true;
                 }
                 const auto hit = copyMatch(match, item.query.query.get(), source, path, {});
                 QJsonObject extra;
+                documentation.include(extra, node, {}, source, stop, syntaxErrors, false);
                 if (hit.clipped()) {
                     extra.insert("nameTruncated", true);
                     limit(item, "nameBytes", false);

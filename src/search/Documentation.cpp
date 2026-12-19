@@ -1,0 +1,186 @@
+#include "Documentation.hpp"
+
+#include "Matches.hpp"
+#include "SingleFile.hpp"
+#include "Syntax.hpp"
+
+namespace treemcp {
+namespace {
+using namespace Syntax;
+
+QByteArrayView text(TSNode node, QByteArrayView source)
+{
+    if (ts_node_is_null(node)) {
+        return {};
+    }
+    return source.sliced(ts_node_start_byte(node), ts_node_end_byte(node) - ts_node_start_byte(node));
+}
+
+TSNode docstring(TSNode body)
+{
+    const auto statement = firstNamed(body);
+    if (typeOf(statement) != "expression_statement" || ts_node_named_child_count(statement) != 1) {
+        return {};
+    }
+    auto value = firstNamed(statement);
+    while (typeOf(value) == "parenthesized_expression" && ts_node_named_child_count(value) == 1) {
+        value = firstNamed(value);
+    }
+    return typeOf(value) == "string" ? value : TSNode {};
+}
+
+bool marker(const QString& language, QByteArrayView comment)
+{
+    if (language == "ruby") {
+        return comment.startsWith('#') && !comment.startsWith("#!");
+    }
+    if (language == "haskell") {
+        return comment.startsWith("-- |") || comment.startsWith("{-|");
+    }
+    if (language == "go") {
+        return (comment.startsWith("//") && !comment.startsWith("//go:")) || comment.startsWith("/*");
+    }
+    if (language == "c" || language == "cpp") {
+        if (comment.startsWith("//!") || comment.startsWith("/*!")) {
+            return !comment.startsWith("//!<") && !comment.startsWith("/*!<");
+        }
+    }
+    if (comment.startsWith("///") && !comment.startsWith("////") && !comment.startsWith("///<")) {
+        return language == "c" || language == "cpp" || language == "zig" || language == "swift" || language == "rust" ||
+            language == "csharp";
+    }
+    return language != "zig" && comment.startsWith("/**") && !comment.startsWith("/***") && !comment.startsWith("/**<");
+}
+
+// Some grammars include the newline in a line comment. Count it once.
+bool adjacent(TSNode before, TSNode after, QByteArrayView source)
+{
+    const auto end = ts_node_end_byte(before);
+    const auto start = ts_node_start_byte(after);
+    if (start < end) {
+        return false;
+    }
+    int lines = end && source[end - 1] == '\n' ? 1 : 0;
+    for (const char c : source.sliced(end, start - end)) {
+        if (c == '\n') {
+            ++lines;
+        } else if (c != ' ' && c != '\t' && c != '\r') {
+            return false;
+        }
+    }
+    return lines <= 1;
+}
+
+TSRange leading(TSNode node, const QString& language, QByteArrayView source, const SearchStop& stop)
+{
+    for (;;) {
+        const auto parent = ts_node_parent(node);
+        const auto kind = typeOf(parent);
+        if (kind != "export_statement" && kind != "lexical_declaration" && kind != "variable_declaration" &&
+            kind != "declaration" && kind != "type_declaration" && kind != "field_declaration" &&
+            kind != "template_declaration" && kind != "type_definition" && kind != "init_declarator")
+        {
+            break;
+        }
+        node = parent;
+    }
+    TSRange range {};
+    while (!stop.requested()) {
+        auto prev = ts_node_prev_named_sibling(node);
+        if (language == "haskell" && ts_node_is_null(prev) && typeOf(ts_node_parent(node)) == "declarations") {
+            prev = ts_node_prev_named_sibling(ts_node_parent(node));
+        }
+        if (ts_node_is_null(prev) || !adjacent(prev, node, source)) {
+            break;
+        }
+        const auto kind = typeOf(prev);
+        const auto bytes = text(prev, source);
+        const bool attribute = kind == "attribute_item" || kind == "annotation" || kind == "decorator";
+        const bool rustDoc = language == "rust" && kind == "attribute_item" &&
+            (bytes.startsWith("#[doc =") || bytes.startsWith("#[doc="));
+        if (!range.end_byte && !rustDoc &&
+            (attribute ||
+             (language == "haskell" && kind == "signature" && typeOf(node) == "function" &&
+              text(field(prev, "name"), source) == text(field(node, "name"), source))))
+        {
+            node = prev;
+            continue;
+        }
+        if (!rustDoc && ((!isComment(kind) && kind != "haddock") || !marker(language, bytes))) {
+            break;
+        }
+        const auto start = ts_node_start_byte(prev);
+        const auto column = ts_node_start_point(prev).column;
+        if (!source.sliced(start - column, column).trimmed().isEmpty()) {
+            break;
+        }
+        if (!range.end_byte) {
+            range = sourceRange(prev);
+        }
+        range.start_point = ts_node_start_point(prev);
+        range.start_byte = start;
+        node = prev;
+        if (rustDoc || bytes.startsWith("/*") || language == "haskell") {
+            break;
+        }
+    }
+    return range;
+}
+} // namespace
+
+Documentation::Documentation(const QJsonObject& options) :
+        language(options.value("language").toString()),
+        enabled(options.value("documentation").toBool()),
+        missing(options.value("missingDocs").toBool()),
+        limit(options.value("maxDocBytes").toInt())
+{
+}
+
+bool Documentation::include(
+    QJsonObject& entry,
+    TSNode node,
+    TSNode body,
+    QByteArrayView source,
+    const SearchStop& stop,
+    bool syntaxErrors,
+    bool supported) const
+{
+    if (!enabled) {
+        return true;
+    }
+    TSRange range {};
+    if (supported && !syntaxErrors) {
+        if (language == "python") {
+            const auto literal = docstring(body);
+            if (!ts_node_is_null(literal)) {
+                const auto prefix = text(firstNamed(literal, "string_start"), source);
+                if (!prefix.contains('f') && !prefix.contains('F') && !prefix.contains('b') && !prefix.contains('B')) {
+                    range = sourceRange(literal);
+                }
+            }
+        } else {
+            range = leading(node, language, source, stop);
+        }
+    }
+    const bool present = range.end_byte != 0;
+    if (missing && (present || !supported || syntaxErrors)) {
+        return false;
+    }
+    QJsonObject doc { { "status",
+                        !supported         ? "unsupported"
+                            : syntaxErrors ? "incomplete"
+                            : present      ? "present"
+                                           : "missing" } };
+    if (present) {
+        const auto summary = SingleFile::prefixRange(range, source, limit);
+        doc.insert("range", nodeRange(range));
+        doc.insert("summaryRange", nodeRange(summary));
+        doc.insert(
+            "summary",
+            QString::fromUtf8(source.sliced(summary.start_byte, summary.end_byte - summary.start_byte)));
+        doc.insert("summaryTruncated", summary.end_byte != range.end_byte);
+    }
+    entry.insert("documentation", doc);
+    return true;
+}
+} // namespace treemcp

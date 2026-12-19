@@ -348,8 +348,23 @@ int main()
     }
     args.remove("kinds");
     args.insert("operation", "metrics");
+    args.insert("breakdown", true);
     const auto metrics = search();
     if (metrics.value("status") != "complete" || reads != 4 || builds != 4 || liveTrees != 0 || ownershipError) {
+        return 1;
+    }
+    args.remove("details");
+    args.remove("breakdown");
+    args.insert("operation", "references");
+    if (search().value("status") != "invalid" || reads != 4 || builds != 4) {
+        return 1;
+    }
+    args.insert("name", "leaf");
+    const auto refs = search();
+    if (refs.value("status") != "complete" ||
+        refs.value("evidence").toObject().value("references").toArray().size() != 3 || reads != 6 || builds != 6 ||
+        liveTrees != 0 || ownershipError)
+    {
         return 1;
     }
     QJsonArray group {

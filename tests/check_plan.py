@@ -254,6 +254,7 @@ def check(binary, root, request):
     previews = {
         "outline": ({}, []),
         "source": (dict(target="dispatch", kind="function"), ["--target", "dispatch", "--kind", "function"]),
+        "references": (dict(name="dispatch"), ["--name", "dispatch"]),
         "definitions": (dict(kinds="function"), ["--kind", "function"]),
         "node_at": (dict(startByte=4), ["--start-byte", "4"]),
         "metrics": (dict(details=True), ["--details"]),

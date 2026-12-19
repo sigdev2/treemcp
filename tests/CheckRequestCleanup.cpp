@@ -57,6 +57,7 @@ int main()
     for (const auto& name : { QStringLiteral("structural_search"),
                               QStringLiteral("batch_search"),
                               QStringLiteral("definitions"),
+                              QStringLiteral("references"),
                               QStringLiteral("metrics"),
                               QStringLiteral("query_validate"),
                               QStringLiteral("node_at"),
@@ -70,8 +71,8 @@ int main()
         // Warm Qt resource and thread-local initialization before observing the next request.
         for (const bool measure : { false, true }) {
             const QByteArray identifier = measure ? "expected" : "warmup";
-            const QByteArray source =
-                (name == "outline" || name == "source" || graph || name == "definitions" || name == "metrics")
+            const QByteArray source = (name == "outline" || name == "source" || name == "references" || graph ||
+                                       name == "definitions" || name == "metrics")
                 ? "def " + identifier + "(): " + identifier + "()\ndef test_run(): " + identifier + "()"
                 : identifier;
             if (!file.open(QIODevice::WriteOnly) || file.write(source) != source.size()) {
@@ -88,13 +89,17 @@ int main()
                 args = query;
             }
             const bool planned = graph || name == "outline" || name == "definitions" || name == "node_at" ||
-                name == "metrics" || name == "source";
+                name == "metrics" || name == "source" || name == "references";
             if (planned) {
                 args = { { "operation", name }, { "file", "source.py" }, { "projectRoot", directory.path() } };
-                if (name == "source") {
+                if (name == "references") {
+                    args.insert("name", QString::fromLatin1(identifier));
+                } else if (name == "outline") {
+                    args.insert("documentation", true);
+                } else if (name == "source") {
                     args.insert("target", QString::fromLatin1(identifier));
                 } else if (name == "metrics") {
-                    args.insert("details", true);
+                    args.insert("breakdown", true);
                 } else if (name == "node_at") {
                     args.insert("language", "python");
                     args.insert("startByte", 0);
@@ -150,6 +155,8 @@ int main()
                     actual = data.value("edges").toArray().at(0).toObject().value("spelling");
                 } else if (name == "source") {
                     actual = data.value("source").toObject().value("qualifiedName");
+                } else if (name == "references") {
+                    actual = data.value("references").toArray().at(0).toObject().value("name");
                 } else if (name == "definitions") {
                     const auto items = data.value("items").toArray();
                     actual = items.at(1).toObject().value("matches").toArray().at(0).toObject().value("name");

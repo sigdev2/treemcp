@@ -300,8 +300,8 @@ use fell 12.0% overall, with most savings on scoped line counts.
 ## Shared requirements for stages 11–15
 
 The checkboxes here track the [shared checks](testing.md#shared-checks-for-stages-1115)
-and their [initial results](shared-trials.md) on the current API. Stages
-14–15 remain planned. Repeat these checks and the
+and their [initial results](shared-trials.md) on the current API. Stage 15
+remains planned. Repeat these checks and the
 [post-MVP checks](testing.md#post-mvp-acceptance) for each stage with its
 own fixtures before marking it complete. The [user guide](../user/tools.md)
 and runtime discovery describe the shipped API.
@@ -498,29 +498,37 @@ searches took three extra calls. All 30 shared controls passed both checks.
 
 ## 14. Filter declarations, explain metrics and inspect documentation
 
-- [ ] Extend `definitions` with explicit owner, qualified-name and prefix
+The [search reference](../user/tools.md#find-definitions-by-name)
+covers declaration filters, identifier roles, decision counts and
+documentation. [Stage 14 verification](inspection-trials.md) records
+all sixteen grammars and the local paired runs. The final skill passed
+both checks on all 20 original questions, four fresh owner questions
+and 30 shared controls. An earlier version broadened one nested lookup
+to the project after a path error.
+
+- [x] Extend `definitions` with explicit owner, qualified-name and prefix
   filters. Preserve literal case-sensitive `name` by default. Define valid
   combinations, qualification separators and support per kind. Apply all
   filters before display limits. Test overloads, nested names, punctuation,
   same-name owners and matches beyond the unfiltered output budget.
-- [ ] Add `references` for syntax-based occurrences of an identifier in a
+- [x] Add `references` for syntax-based occurrences of an identifier in a
   file or scope. Return path, spelling range, enclosing declaration where
   available and role such as definition, import, call, member access or
   value use. Keep name matches distinct from uses resolved to a known
   declaration. Test aliases, shadowing, strings, comments and unrelated
   homonyms. Preserve `callers` for confirmed incoming calls.
-- [ ] Extend `metrics` with optional thresholds for function detail and a
+- [x] Extend `metrics` with optional thresholds for function detail and a
   breakdown by decision kind. Keep aggregate counts over all scanned code.
   The base score plus the breakdown must equal the documented complexity.
   Check nested functions, ties, exact threshold boundaries and consistency
   under clipping. Preserve existing scores and default response size.
-- [ ] Add opt-in documentation information to `outline` and `definitions`.
+- [x] Add opt-in documentation information to `outline` and `definitions`.
   Specify per-grammar attachment rules for comments, attributes and
   docstrings. Support filtering for missing documentation. Distinguish
   missing, unsupported and incomplete evidence. Bound summary text, report
   its source range and omit it by default. Test unrelated comments,
   decorators, blank lines, literal strings and truncation.
-- [ ] Update and qualify the skill with paired tasks that distinguish
+- [x] Update and qualify the skill with paired tasks that distinguish
   finding a declaration, locating all name uses, tracing actual calls,
   reviewing complex functions and finding undocumented APIs. Check that
   narrow questions avoid project-wide scans and body reads. Measure

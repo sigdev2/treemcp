@@ -66,12 +66,13 @@ def check(root, image):
     # default expansion. Keep expectations independent of the flag parser.
     cases = {
         "definitions": (dict(file=worker, kinds="function"), ["--file", worker, "--kind", "function"]),
-        "outline": (dict(file=worker), ["--file", worker]),
+        "outline": (dict(file=worker, documentation=True), ["--file", worker, "--documentation"]),
+        "references": (dict(file=worker, name="refresh"), ["--file", worker, "--name", "refresh"]),
         "source": (dict(file=worker, target="Worker.refresh", kind="method"),
                    ["--file", worker, "--target", "Worker.refresh", "--kind", "method"]),
         "node_at": (dict(file=worker, language="python", row=1, column=8, maxTextBytes=32),
                     ["--file", worker, "--language", "python", "--row", "1", "--column", "8", "--max-text-bytes", "32"]),
-        "metrics": (dict(file=worker, details=True), ["--file", worker, "--details"]),
+        "metrics": (dict(file=worker, breakdown=True), ["--file", worker, "--breakdown"]),
         "callers": (dict(file="navigation/cache.h", target="Cache::clear", scope="navigation"),
                     ["--file", "navigation/cache.h", "--target", "Cache::clear", "--scope", "navigation"]),
         "tests": (dict(file=worker, target="Worker.refresh", scope="src"),
@@ -211,6 +212,9 @@ def check(root, image):
         raise ValueError("Unexpected packaged graph")
     if json.loads(run(*base, "call", "query_validate", "--args", "-", data=json.dumps(explain_args))) != explained:
         raise ValueError("Packaged query explanations differ")
+    ref, = results["references"]["evidence"]["references"]
+    if (ref["role"], ref["enclosing"], ref["range"]["startRow"]) != ("definition", "Worker", 1):
+        raise ValueError("Unexpected packaged identifier occurrence")
     body = results["source"]["evidence"]["source"]
     if body["text"].splitlines() != ["def refresh(self):", "        pass"] or body["textTruncated"]:
         raise ValueError("Unexpected packaged declaration source")

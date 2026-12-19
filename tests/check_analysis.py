@@ -119,6 +119,11 @@ def check(binary, root, request):
         assert function["qualifiedName"] == ("Box.run" if language in ("java", "csharp") else "run")
         assert (function["lines"], function["complexity"], function["maxNesting"]) == (size, 3, 2)
         assert function["range"]["startRow"] == (2 if language in ("go", "php") else 1)
+        breakdown = metrics(file=file, breakdown=True, minComplexity=3, minLines=size, minNesting=2)["evidence"]
+        explained, = breakdown["functions"]
+        reasons = explained.pop("breakdown")
+        assert explained == function and reasons["base"] == 1 and sum(reasons["decisions"].values()) == 2
+        assert breakdown["totals"] == data["evidence"]["totals"]
         branches, complexity, nesting = BRANCHES[language]
         write(root, file, branches)
         evidence = metrics(file=file, details=True)["evidence"]
@@ -128,6 +133,11 @@ def check(binary, root, request):
         else:
             expected = [("C.f" if language in ("java", "csharp") else "f", complexity, nesting)]
         assert details == expected and evidence["totals"]["functions"] == len(expected), (language, details)
+        audit = metrics(file=file, breakdown=True)["evidence"]
+        for entry in audit["functions"]:
+            breakdown = entry.pop("breakdown")
+            assert breakdown["base"] + sum(breakdown["decisions"].values()) == entry["complexity"]
+        assert audit == evidence
         for pattern in ("(_) @item", "_ @item"):
             explanation = validate(pattern, language)["explanation"]
             assert explanation["captureCount"] == 1 and not explanation["truncated"]

@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 
 from check_opencode import TOOL
-from paired_trials import grammar_scenarios, populate, scenarios
+from paired_trials import grammar_scenarios, inspection_scenarios, populate, scenarios
 from trial_cases import SOURCES, TASKS
 
 
@@ -69,11 +69,12 @@ def arguments(call, record, cli):
             raise ValueError("Repeated argument")
         if key in ("change", "item"):
             args.setdefault(key + "s", []).append(json.loads(value if sep else options.pop(0)))
-        elif key in ("details", "totalsOnly", "impact") and not sep:
+        elif key in ("details", "totalsOnly", "impact", "missingDocs", "documentation", "breakdown") and not sep:
             args[key] = True
         else:
             raw = value if sep else options.pop(0)
-            args[key] = int(raw) if key in ("maxMatches", "maxFiles", "maxEntries", "maxTextBytes", "depth") else raw
+            args[key] = int(raw) if key in ("maxMatches", "maxFiles", "maxEntries", "maxTextBytes", "depth", "minComplexity",
+                                                "minNesting", "minLines", "maxDocBytes") else raw
     return args
 
 
@@ -230,7 +231,8 @@ def include_original(manifest, groups, directory):
             or settings != {k: v for k, v in manifest.items() if k != "variants"}):
         raise ValueError("Expected the original run for the same package, client and settings")
     first = original["groups"]
-    if first.keys() != {f"{task}-{mode}" for task, mode, _, _ in scenarios(settings)}:
+    inventory = inspection_scenarios(settings) if "inspection" in settings else scenarios(settings)
+    if first.keys() != {f"{trial[0]}-{trial[1]}" for trial in inventory}:
         raise ValueError("Incomplete original inventory")
     for key, attempts in first.items():
         groups[key] = attempts + groups.get(key, [])
@@ -272,16 +274,25 @@ def source_results(server, root):
 
 def impact_results(server, root):
     from impact_trials import TASKS, SOURCES
-    for file, source in SOURCES.items():
+    return single_results(server, root, TASKS, SOURCES, "tests", "direct")
+
+
+def inspection_results(server, root):
+    from inspection_trials import TASKS, SOURCES
+    return single_results(server, root, TASKS, SOURCES, "references", "incoming")
+
+
+def single_results(server, root, tasks, sources, operation, control):
+    for file, source in sources.items():
         path = root / file
         path.parent.mkdir(exist_ok=True)
         path.write_bytes(source.encode())
     catalog = json.loads(subprocess.check_output([server, "call", "languages"], timeout=10))
     supported = next(g["operations"] for g in catalog["languages"] if g["id"] == "python")
     results = {}
-    for task, case in TASKS.items():
+    for task, case in tasks.items():
         results[task] = []
-        if "tests" not in supported and task != "direct":
+        if operation not in supported and task != control:
             continue
         for args in case.requests:
             output = subprocess.check_output([server, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
@@ -337,7 +348,13 @@ def main():
     if manifest["cases"] != sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest():
         parser.error("Task or fixture changed")
     grammar_cases = []
-    if "source" in manifest:
+    if "inspection" in manifest:
+        import inspection_trials
+        if manifest["inspection"] != sha256(Path(inspection_trials.__file__).read_bytes()).hexdigest():
+            parser.error("Inspection task or fixture changed")
+        runs = [trial[:4] for trial in inspection_scenarios(manifest)]
+        answers = {task: case.answer for task, case in inspection_trials.TASKS.items()}
+    elif "source" in manifest:
         import source_trials
         if manifest["source"] != sha256(Path(source_trials.__file__).read_bytes()).hexdigest():
             parser.error("Source task or fixture changed")
@@ -371,7 +388,9 @@ def main():
     server = args.package.resolve() / "bin" / ("treemcp.exe" if os.name == "nt" else "treemcp")
     labels = json.loads(args.answers.read_bytes())
     with tempfile.TemporaryDirectory() as directory:
-        if "source" in manifest:
+        if "inspection" in manifest:
+            expected = inspection_results(server, Path(directory))
+        elif "source" in manifest:
             expected = source_results(server, Path(directory))
         elif "impact" in manifest:
             expected = impact_results(server, Path(directory))

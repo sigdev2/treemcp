@@ -121,7 +121,7 @@ wire check. Cancellation and deadline expiry follow the single-call policy.
 
 A `callers`, `callees` or `tests` search occupies one worker and one graph slot until publication or
 cleanup. It uses the same deadline, cancellation and wire checks as a single
-search. The scanner orders directory entries for graphs, definitions and metrics
+search. The scanner orders directory entries for graphs, definitions, references and metrics
 within the existing scan-wide entry limit. Read the root first and skip that exact
 relative path in the filtered traversal.
 
@@ -192,6 +192,21 @@ outline extractor. Compact Python function and class searches keep the
 handling and signature rendering with outlines. Each spelling query
 compiles once per request. Literal name tests run against the full capture
 or extracted name before result limits. No client text enters a template.
+Local prefixes use the same spelling path. Owner and qualified names
+select the declaration visitor, which compares the full lexical path
+before rendering signatures. Filtered parents still qualify their children.
+
+`Documentation` examines a declaration's preceding syntax or the first
+Python statement only on request. The missing filter runs before the
+entry budget. An omitted parent has no output index. Syntax errors
+suppress missing claims across the file. Documentation and declaration
+source share the UTF-8 and CRLF prefix calculation.
+
+[References](../user/tools.md#find-identifier-occurrences) use the
+same selection and scan loop. The syntax walk keeps at most 200 matches.
+The declaration visitor annotates those positions on the same tree,
+using source order to restrict each interval search. The 160 KiB list
+contains syntax roles only. Clients need the graph for resolved calls.
 
 One worker traverses the files in order. Every kind shares each tree.
 Charge one item per selected kind, up to the grammar's advertised set
@@ -213,7 +228,10 @@ node. [Position and limit rules](../user/tools.md#inspect-a-syntax-node)
 A cursor streams comment ranges into a line counter. The outline visitor
 lends each named declaration and body to a second walk that skips nested
 callables. Keep only running sums, maxima, traversal state and bounded
-display lists. Detail clipping never stops aggregation. Query explanations
+display lists. The existing decision predicate also feeds optional
+per-function counts by named node type. Apply all thresholds after
+updating maxima and before charging display limits. Detail clipping
+never stops aggregation. Query explanations
 inspect the same validated `TSQuery` before it leaves the worker. They
 create no match cursor and open no source.
 

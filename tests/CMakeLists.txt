@@ -91,6 +91,8 @@ if(Python3_Interpreter_FOUND)
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_source_limits.py" "$<TARGET_FILE:treemcp>")
     add_test(NAME search.analysis COMMAND "${Python3_EXECUTABLE}"
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_analysis.py" "$<TARGET_FILE:treemcp>")
+    add_test(NAME search.inspection COMMAND "${Python3_EXECUTABLE}"
+        -B "${CMAKE_CURRENT_SOURCE_DIR}/check_symbols.py" "$<TARGET_FILE:treemcp>" --inspection)
     add_test(NAME search.symbols COMMAND "${Python3_EXECUTABLE}"
         -B "${CMAKE_CURRENT_SOURCE_DIR}/check_symbols.py" "$<TARGET_FILE:treemcp>")
     add_test(NAME search.plan COMMAND "${Python3_EXECUTABLE}"
@@ -140,7 +142,7 @@ if(Python3_Interpreter_FOUND)
             -B "${CMAKE_CURRENT_SOURCE_DIR}/check_benchmark.py" "$<TARGET_FILE:treemcp>")
         list(APPEND protocol_tests benchmark.serialization)
     endif()
-    list(APPEND protocol_tests scheduler.stdio search.cli search.plan search.analysis search.symbols search.queries search.skeleton search.graph workspace.source-limits workspace.stdio workspace.ignore batch.correctness batch.corpus)
+    list(APPEND protocol_tests scheduler.stdio search.cli search.plan search.analysis search.symbols search.inspection search.queries search.skeleton search.graph workspace.source-limits workspace.stdio workspace.ignore batch.correctness batch.corpus)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -213,7 +215,7 @@ if(Python3_Interpreter_FOUND)
     # Each parity assertion also starts a fresh CLI process. Sanitizer
     # initialization across the sixteen grammar matrices dominates these suites.
     if(TREEMCP_ENABLE_SANITIZERS)
-        set_tests_properties(search.symbols search.graph PROPERTIES TIMEOUT 120)
+        set_tests_properties(search.symbols search.inspection search.graph PROPERTIES TIMEOUT 120)
     endif()
     if(TREEMCP_ENABLE_TSAN)
         set_tests_properties(batch.correctness PROPERTIES TIMEOUT 90)

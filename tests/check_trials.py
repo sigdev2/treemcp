@@ -8,8 +8,8 @@ import sys
 import tempfile
 
 from check_workspace import wire_session
-from paired_trials import grammar_scenarios, scenarios
-from score_trials import (accepted, compare, expected_results, grammar_results, impact_results, include_original,
+from paired_trials import grammar_scenarios, inspection_scenarios, scenarios
+from score_trials import (accepted, compare, expected_results, grammar_results, impact_results, include_original, inspection_results,
                           overview_costs, score, source_results)
 from trial_cases import SOURCES, TASKS, trials
 from grammar_trials import LANGUAGES, cases
@@ -19,6 +19,21 @@ def check(binary, root):
     expected = expected_results(binary, root, Path(__file__).parent / "fixtures/opencode")
     grammars = grammar_results(binary, root, cases())
     impact = impact_results(binary, root)
+    inspections = inspection_results(binary, root)
+    for _, data in inspections["filtered"]:
+        hit, = data["evidence"]["items"][0]["matches"]
+        assert hit["qualifiedName"] == "Cold.get_key" and hit["range"]["startRow"] == 4
+    refs = inspections["occurrences"][0][1]["evidence"]["references"]
+    assert [(hit["range"]["startRow"], hit["role"]) for hit in refs] == [(0, "definition"), (5, "call"), (7, "value")]
+    edge, = inspections["incoming"][0][1]["evidence"]["edges"]
+    assert edge["range"]["startRow"] == 5
+    fn, = inspections["complex"][0][1]["evidence"]["functions"]
+    assert fn["qualifiedName"] == "choose" and fn["range"]["startRow"] == 11 and fn["complexity"] == 3
+    assert fn["breakdown"] == dict(base=1, decisions=dict(for_statement=1, if_statement=1))
+    for _, data in inspections["undocumented"]:
+        evidence = data["evidence"]
+        rows = evidence["entries"] if "entries" in evidence else evidence["items"][0]["matches"]
+        assert [(row["name"], row["range"]["startRow"]) for row in rows] == [("bill", 4), ("choose", 11)]
     source = source_results(binary, root)
     net = "def net(n):\n    return rebate(n) + 7"
     assert source["known"][0][1]["evidence"]["source"]["text"] == net
@@ -41,7 +56,7 @@ def check(binary, root):
         assert change["evidence"]["affectedFiles"] == ["billing/api.py", "billing/bridge.py"]
         assert [i["edgePath"] for i in change["evidence"]["impact"]] == [[], [0]]
     with wire_session(binary, root, cwd=root / "modules") as (_, _, request):
-        for alternatives in (*expected.values(), *impact.values(), *source["dependent"], source["together"],
+        for alternatives in (*expected.values(), *impact.values(), *inspections.values(), *source["dependent"], source["together"],
                              source["separate"][1]):
             for args, result in alternatives:
                 call = dict(name="symbol_search", arguments=dict(args, projectRoot=str(root)))
@@ -197,6 +212,10 @@ def check(binary, root):
 
 
 def check_comparison():
+    variants = json.loads(Path(__file__).with_name("fixtures").joinpath("inspection-variants.json").read_bytes())
+    fresh = list(inspection_scenarios(dict(variants=variants)))
+    assert len(fresh) == 4*len(variants)
+    assert all(prompt.startswith(variants[name][i]) for name, _, i, prompt, _ in fresh)
     pairs = list(grammar_scenarios({}, cases()))
     swapped = list(grammar_scenarios({"swapped": True}, cases()))
     assert len(pairs) == len(swapped) == len(LANGUAGES) * 2

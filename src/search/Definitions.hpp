@@ -1,6 +1,7 @@
 #ifndef TREEMCP_DEFINITIONS_HPP
 #define TREEMCP_DEFINITIONS_HPP
 
+#include "Documentation.hpp"
 #include "Query.hpp"
 
 #include <QJsonArray>
@@ -45,6 +46,10 @@ private:
     const QJsonObject options;
     const SearchStop& stop;
     const QString filter;
+    const QString owner;
+    const QString qualified;
+    const QString prefix;
+    const Documentation documentation;
     const bool details;
     const bool explicitRanges;
     const int maxMatches;

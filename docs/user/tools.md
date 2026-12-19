@@ -8,7 +8,7 @@ workspace mode's requirements and the active batch limit.
 
 | I want to…                                      | Tool                                                      | Arguments                                                                                           |
 | ----------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Find declarations, implementations, syntax nodes, file APIs, metrics, calls, related tests or affected files | [symbol_search](../../schemas/symbol_search.json) | `operation` with a file, scope or list of selections. [Examples](#plan-a-search) |
+| Find declarations, identifier uses, implementations, syntax nodes, file APIs, metrics, calls, related tests or affected files | [symbol_search](../../schemas/symbol_search.json) | `operation` with a file, scope or list of selections. [Examples](#plan-a-search) |
 | See which languages and extensions I can search | [languages](../../schemas/languages.json)                 | None                                                                                                |
 | [Check or explain a query](#explain-a-query)                  | [query_validate](../../schemas/query_validate.json)       | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset.                          |
 | Learn the node types in a snippet or file       | [syntax_tree](../../schemas/syntax_tree.json)             | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
@@ -45,6 +45,7 @@ call is needed. A CLI example using JSON follows.
 | Operation | Inputs | Evidence |
 | --- | --- | --- |
 | `definitions` | One `file` or a `scope`, optional `kinds`, `name` and `details`. | [Per-kind status and matches](#find-definitions-by-name) in `evidence.items`. |
+| `references` | One `file` or a `scope` and an exact `name`. | [Syntactic occurrences and roles](#find-identifier-occurrences) in `evidence.references`. |
 | `node_at` | One `file` and a byte position. | [Named node, parents and optional children or text](#inspect-a-syntax-node). |
 | `metrics` | One `file` or a `scope`, optional `details` or scoped `totalsOnly`. | [Line counts, declarations and complexity](#measure-source-code) in `evidence.totals`, with file and function breakdowns. |
 | `outline` | One `file` or a list of `items` | [Signatures and lexical parents](#outline-a-file) in `evidence.entries` or grouped `evidence.results`. |
@@ -54,7 +55,7 @@ call is needed. A CLI example using JSON follows.
 | `callers` with `impact` | A single root or ordered `changes`, plus `scope` | [Minimum hops, example paths and affected files](#review-change-impact). |
 
 Specify `language` for scopes without a root file and for unknown extensions.
-All eight operations infer the grammar from an unambiguous file extension.
+All nine operations infer the grammar from an unambiguous file extension.
 C++ headers with `.hpp`, `.hh` and `.hxx` extensions need no language flag,
 even with a simple target name. For example, use
 `treemcp search callers --file lib/cache.hpp --scope lib --target clear`.
@@ -119,6 +120,7 @@ runtime callers.
 
 ```sh
 treemcp search metrics --file src/worker.py --details
+treemcp search metrics --file src/worker.py --min-complexity 1 --min-lines 2 --breakdown
 treemcp search metrics --scope src --language python --totals-only
 treemcp search metrics --language python --scope src --exclude 'src/generated/**' --max-files 50
 ```
@@ -141,6 +143,21 @@ For a review request `details` to list functions with path, qualified name, decl
 range, physical `lines`, `complexity` and `maxNesting`. Start with functions
 that combine deep nesting and many decisions. Use the ranges to inspect
 them before recommending changes.
+
+Use `minLines`, `minComplexity` and `minNesting` separately or together.
+Each threshold is inclusive. Functions must meet all supplied minimums.
+For example, `--min-complexity 5 --min-nesting 2` keeps functions scoring
+at least five with controls nested at least two levels deep. The scan
+keeps declaration order, including ties. Thresholds run before `maxEntries`
+and the function byte limit. The per-file counts and totals include every
+scanned function, even if the detail list is empty or clipped.
+
+Add `breakdown: true` to explain each score. The function's `breakdown`
+contains `base` (one) and `decisions`, a map from Tree-sitter node type
+to positive count. One `if_statement` and two `for_statement` nodes give
+a score of four. Nested callables have their own scores. Without this
+flag the map is omitted. Thresholds and breakdown enable `details` and
+conflict with explicit `details: false` or `totalsOnly: true`.
 
 - `totalLines` is the sum of `blankLines`, `codeLines` and `commentLines`.
   LF ends a line, including CRLF. Count a final unterminated line once.
@@ -202,11 +219,30 @@ conclusions about the whole scope.
 ```sh
 treemcp search definitions --language cpp --scope lib --kind method --name clear --details
 treemcp search definitions --file src/worker.py --kind variable --kind import
+treemcp search definitions --file src/worker.py --kind method --owner Worker --prefix ref
+treemcp search definitions --file src/worker.py --kind method --qualified-name Worker.refresh
 ```
 
 `name` compares the entire local spelling, case sensitively, before applying
 display limits. It is literal data, with no pattern syntax or normalization.
-Omit it to inventory names. Omit `kinds` for `function` plus `class` where
+Use `prefix` instead of `name` to match the start of a local spelling.
+Both work for every supported kind, including punctuation in imports
+and operators. To list an owner's immediate declarations use `owner`
+alone or combine it with `name` or `prefix`. Supply the entire owner
+as shown in an outline. For example, `A::Box` excludes `B::Box` and
+`A::Box::Inner`. For an exact full name use `qualifiedName` alone.
+All filters are literal and case sensitive. Duplicate owners and
+overloads keep separate matches. Use `details` to compare signatures.
+
+Owner and full-name filters follow outline qualification, using `::`
+for C, C++ and Rust and `.` elsewhere. They include `qualifiedName`
+on each hit. They apply to functions, methods, classes and types where
+supported, except Python type aliases. An incompatible selection,
+including a mixed request with variables or imports, returns
+`unsupported` before the scan. The same restrictions apply to
+[missing documentation](#inspect-documentation).
+
+Omit `kinds` for `function` plus `class` where
 available. With `--max-batch-queries 1`, select a single kind explicitly
 when both would apply and make a second request if you need the other kind.
 Function results include methods. To restrict the result
@@ -284,6 +320,89 @@ outline extractor even when signatures are omitted. Spelling-only
 matches such as imports have only `nameRange`. Anonymous outline entries
 have only `declarationRange`. Without the option, `range` still denotes
 the spelling in definitions and the declaration in outlines.
+
+## Find identifier occurrences
+
+```sh
+treemcp search references --file src/worker.py --name refresh
+treemcp search references --language python --scope src --name refresh
+```
+
+Choose `references` to locate an exact, case-sensitive identifier in one
+file or a scope. Use the spelling in the source, including the sigil
+for PHP variables. All sixteen grammars use syntax nodes. Comment text
+and literal string contents contribute no identifiers. Embedded code
+such as a Python f-string expression can contribute matches.
+
+Each `evidence.references` entry gives `path`, `name`, the spelling's
+UTF-8 byte `range` and, where available, the innermost enclosing
+declaration's qualified name in `enclosing`. A declaration name belongs
+to its surrounding scope. The `role` describes the syntax at the site.
+
+| Role | Typical site |
+| --- | --- |
+| `definition` | A declaration name, simple parameter or binding |
+| `import` | A name or alias in an import, use or using directive |
+| `call` | A directly invoked name, including a called member |
+| `member` | A selected member or qualified component |
+| `value` | Other identifier positions, including arguments and receivers |
+
+Every row has `resolution: "nameOnly"`. Shadowed bindings and unrelated
+homonyms remain separate hits. An alias has its own spelling. A call role
+identifies syntax only. Use [callers](#trace-callers-and-callees) for
+confirmed incoming edges. Roles are best effort for destructuring,
+operators, implicit calls and indirect dispatch. Quoted module paths
+are available through `definitions` with kind `import`.
+
+Results follow file traversal then source order. `maxMatches` defaults
+to 100 and caps the whole list at up to 200 matches or 160 KiB. A further
+match signals clipping. A depth limit of 256 or a parse or traversal
+failure gives partial coverage. Only a complete empty search supports
+absence of the spelling in the searched syntax.
+
+## Inspect documentation
+
+```sh
+treemcp search outline --file src/worker.py --documentation --max-doc-bytes 128
+treemcp search definitions --file src/worker.py --kind method --missing-docs
+```
+
+Use `documentation: true` with `outline` (including groups) or
+`definitions`. The optional `documentation` object records `status`.
+For `present`, `range` identifies the attached text, `summary` is its
+original source prefix with markers or quotes, and `summaryRange` and
+`summaryTruncated` describe that prefix. `maxDocBytes` takes 1 to 2,048
+bytes, default 256, and requires documentation. Truncation preserves
+UTF-8 characters and CRLF pairs and reports the `maxDocBytes` limit.
+Ordinary searches omit this evidence.
+
+Use `missingDocs: true` to return only `missing` entries before display
+limits. It enables documentation, excludes summaries and cannot take
+`maxDocBytes`. In a filtered outline a suppressed parent leaves a null
+parent index. Check `qualifiedName` for the full scope. Definition
+searches report `unsupported` documentation for variable and import
+bindings and Python type aliases. Selecting these kinds with
+`missingDocs` rejects the request. Syntax errors make supported
+attachments `incomplete` throughout that file. Check the overall scan
+status before drawing conclusions about missing documentation.
+
+| Grammar | Attachment rule |
+| --- | --- |
+| Python | The first statement in the class or function body must be a single string literal. Comments and decorators may precede it. Parentheses and raw strings work. Bytes, f-strings, concatenations and later literals do not qualify. |
+| C, C++ | Leading `///`, `//!`, `/**` or `/*!`, including before a template header. Trailing `<` forms are excluded. |
+| Rust | Outer `///`, `/**` or a leading `#[doc = "Summary"]` attribute. Other outer attributes may intervene. |
+| JavaScript, TypeScript, TSX | A leading `/**` block before the declaration, export or decorators. |
+| Java, Kotlin, PHP | A leading `/**` block before the declaration and its annotations or attributes. |
+| Go | A leading `//` group or `/*` block. A `//go:` directive is excluded. |
+| Ruby | Leading `#` lines, excluding a shebang. |
+| Swift, C# | Leading `///` or `/**` before attributes. |
+| Haskell | A leading Haddock `-- |` or `{-|` comment, including before a matching simple signature. |
+| Zig | Leading `///` lines. |
+
+Leading comments start on their own line after optional indentation.
+A blank line or an unrelated statement breaks attachment. Consecutive
+recognized line comments form one range. These rules detect the presence
+of documentation syntax and make no judgment about its content.
 
 ## Read a declaration
 

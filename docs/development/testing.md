@@ -329,6 +329,19 @@ distinct functions in one file. `search.symbols` includes the exact slice
 checks in `tests/source_cases.py` and the matrix of all advertised definition
 kinds.
 
+For stage 14 use `--inspection` with the paired collector and the runtime
+matrix. The [five tasks](../../tests/inspection_trials.py) include one
+direct-call control. Review all locations and roles, documentation status
+and the base plus each decision count. Each answer needs one request
+limited to the named file. A fallback can produce a correct answer while
+failing the route check. `search.inspection` exercises filters, references,
+documentation and metric thresholds through direct MCP and both CLI
+forms. To repeat the owner filter with fresh wording add
+`--variants tests/fixtures/inspection-variants.json` to the inspection
+collector. Keep earlier attempts in the comparison. `search.analysis` also verifies that breakdowns reconstruct all
+hand-counted scores. Compare the plain and detailed API, name and
+function requests over the same 160-function file.
+
 ## Sanitizers and fuzzing
 
 - **ASan/UBSan:** use the `linux-asan` configure, build and test presets. The vendored parsers are instrumented.

@@ -20,6 +20,22 @@ def grammar_scenarios(manifest, inventory):
         yield language, modes[index], index, prompt, sources
 
 
+def inspection_scenarios(manifest):
+    from inspection_trials import TASKS, cases
+    variants = manifest.get("variants")
+    if variants is None:
+        yield from cases()
+        return
+    if not isinstance(variants, dict) or not variants or not variants.keys() <= TASKS.keys():
+        raise ValueError("Expected inspection task names")
+    for task, mode, variant, prompt, sources in cases():
+        if task in variants:
+            pair = variants[task]
+            if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(q, str) and q.strip() for q in pair):
+                raise ValueError(f"Expected two prompts for {task}")
+            yield task, mode, variant, prompt.replace(TASKS[task].prompts[variant], pair[variant]), sources
+
+
 def scenarios(manifest):
     variants = manifest.get("variants")
     if variants is None:
@@ -91,7 +107,9 @@ def collect(args):
     args.output.mkdir(parents=True, exist_ok=False)
     manifest = dict(client=version, model=args.model, package=str(args.package.resolve()),
                     cases=sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest())
-    if args.source:
+    if args.inspection:
+        manifest["inspection"] = sha256(Path(__file__).with_name("inspection_trials.py").read_bytes()).hexdigest()
+    elif args.source:
         from source_trials import cases
         manifest["source"] = sha256(Path(__file__).with_name("source_trials.py").read_bytes()).hexdigest()
     elif args.impact:
@@ -107,7 +125,9 @@ def collect(args):
     if args.settings:
         manifest["settings"] = sha256(args.settings.read_bytes()).hexdigest()
     (args.output / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    if "impact" in manifest or "source" in manifest:
+    if "inspection" in manifest:
+        runs = inspection_scenarios(manifest)
+    elif "impact" in manifest or "source" in manifest:
         runs = cases()
     elif "grammars" in manifest:
         runs = grammar_scenarios(manifest, cases())
@@ -131,9 +151,13 @@ if __name__ == "__main__":
     parser.add_argument("--base-url", required=True, help="Local endpoint, optionally with a {variant} seed selector")
     parser.add_argument("--settings", type=Path, help="Private model and seed settings file to fingerprint")
     runs = parser.add_mutually_exclusive_group()
+    runs.add_argument("--inspection", action="store_true", help="Run stage 14 declaration and analysis questions")
     runs.add_argument("--source", action="store_true", help="Run the stage 13 declaration and read questions")
     runs.add_argument("--impact", action="store_true", help="Run the stage 12 call and impact questions")
-    runs.add_argument("--variants", type=Path, help="Follow-up JSON mapping selected tasks to two fresh prompts")
+    parser.add_argument("--variants", type=Path, help="Follow-up JSON mapping selected tasks to two fresh prompts")
     runs.add_argument("--grammars", action="store_true", help="Run stage 11 language tasks instead of shared controls")
     runs.add_argument("--swap-grammars", action="store_true", help="Use the other wording and directory for each transport")
-    collect(parser.parse_args())
+    options = parser.parse_args()
+    if options.variants and (options.source or options.impact or options.grammars or options.swap_grammars):
+        parser.error("--variants supports shared and inspection tasks only")
+    collect(options)

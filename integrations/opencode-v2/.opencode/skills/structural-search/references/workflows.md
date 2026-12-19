@@ -280,6 +280,30 @@ Check each ID and status in `evidence.results`. A shortened prefix has
 `textTruncated: true` and its own `textRange`. For overloads select a
 candidate by signature or declaration start only after resolving ambiguity.
 
+### Find methods without documentation
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"definitions","file":"src/worker.py","kinds":"method","owner":"Worker","prefix":"ref","missingDocs":true}}
+```
+
+Filter by the exact owner and local prefix before limiting results. Check for missing documentation only on supported kinds.
+
+### Locate every spelling
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"references","file":"src/worker.py","name":"refresh"}}
+```
+
+Cite each range and syntax role. A matching name can belong to a different binding. Use `callers` to trace confirmed calls.
+
+### Explain complexity
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"metrics","file":"src/worker.py","minComplexity":1,"breakdown":true}}
+```
+
+Add the base to all decision counts. Apply the inclusive threshold to functions and keep file totals unchanged.
+
 ## More calls in a POSIX shell
 
 Set `project_root` to the absolute editor root in each shell session as in
@@ -430,5 +454,19 @@ JSON
 JSON
 "${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
 {"operation":"source","items":[{"id":"1","file":"src/worker.py","target":"Worker.refresh"},{"id":"2","file":"src/task.py","target":"dispatch"}]}
+JSON
+```
+
+### Inspect declarations and decisions
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"definitions","file":"src/worker.py","kinds":"method","owner":"Worker","prefix":"ref","missingDocs":true}
+JSON
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"references","file":"src/worker.py","name":"refresh"}
+JSON
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"metrics","file":"src/worker.py","minComplexity":1,"breakdown":true}
 JSON
 ```

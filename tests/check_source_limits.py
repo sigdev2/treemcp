@@ -105,6 +105,10 @@ def check(program, root):
         outline = request("tools/call", plan())["structuredContent"]
         offset = outline["evidence"]["entries"][0]["range"]["startByte"]
         assert offset == len(prefix)
+        refs = request("tools/call", plan("references", name="target"))["structuredContent"]
+        sites = refs["evidence"]["references"]
+        assert [r["role"] for r in sites] == ["definition", "call"]
+        assert sites[0]["range"]["startByte"] == offset+4
         one = plan("source", target="target", startByte=offset)
         selected = request("tools/call", one)["structuredContent"]
         assert selected["evidence"]["source"]["text"] == "def target(): pass"

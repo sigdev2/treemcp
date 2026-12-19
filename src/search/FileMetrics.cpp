@@ -73,7 +73,11 @@ FileMetrics::FileMetrics(const QJsonObject& options, const SearchStop& observer)
         plan(options),
         stop(observer),
         maxEntries(options.value("maxEntries").toInt()),
-        perFile(options.contains("scope") && !options.value("totalsOnly").toBool())
+        perFile(options.contains("scope") && !options.value("totalsOnly").toBool()),
+        breakdown(options.value("breakdown").toBool()),
+        minComplexity(options.value("minComplexity").toInt()),
+        minLines(options.value("minLines").toInt()),
+        minNesting(options.value("minNesting").toInt())
 {
 }
 
@@ -159,6 +163,7 @@ QString FileMetrics::collect(TSNode root, const QByteArray& source, const QStrin
         const int lines = static_cast<int>(end.row - decl.range.start_point.row) + (end.column != 0);
         int complexity = 1;
         int nesting = 0;
+        QJsonObject decisions;
         QList<int> levels;
         const auto count = [&](TSNode node, int depth) {
             // A non-decision sibling also ends the preceding decision's subtree.
@@ -179,6 +184,10 @@ QString FileMetrics::collect(TSNode root, const QByteArray& source, const QStrin
             if (decision(type, language)) {
                 levels.append(depth);
                 ++complexity;
+                if (breakdown && !functionsFull) {
+                    const auto key = QString::fromLatin1(type.data(), static_cast<qsizetype>(type.size()));
+                    decisions.insert(key, decisions.value(key).toInt() + 1);
+                }
                 nesting = std::max(nesting, static_cast<int>(levels.size()));
             }
             return true;
@@ -196,17 +205,15 @@ QString FileMetrics::collect(TSNode root, const QByteArray& source, const QStrin
         counts.longestFunctionLines = std::max(counts.longestFunctionLines, lines);
         counts.maxComplexity = std::max(counts.maxComplexity, complexity);
         counts.maxNesting = std::max(counts.maxNesting, nesting);
-        if (maxEntries && !functionsFull) {
-            functionsFull = functions.size() == maxEntries ||
-                !SingleFile::appendEntry(
-                                functions,
-                                { { "path", path },
-                                  { "qualifiedName", decl.qualified },
-                                  { "range", nodeRange(decl.range) },
-                                  { "lines", lines },
-                                  { "complexity", complexity },
-                                  { "maxNesting", nesting } },
-                                functionBytes);
+        if (maxEntries && !functionsFull && complexity >= minComplexity && lines >= minLines && nesting >= minNesting) {
+            QJsonObject entry {
+                { "path", path },   { "qualifiedName", decl.qualified }, { "range", nodeRange(decl.range) },
+                { "lines", lines }, { "complexity", complexity },        { "maxNesting", nesting }
+            };
+            if (breakdown) {
+                entry.insert("breakdown", QJsonObject { { "base", 1 }, { "decisions", decisions } });
+            }
+            functionsFull = functions.size() == maxEntries || !SingleFile::appendEntry(functions, entry, functionBytes);
         }
         return !stop.requested();
     });

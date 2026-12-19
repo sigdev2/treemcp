@@ -66,8 +66,8 @@ def exercise(program, prefix=()):
                     continue
                 raise AssertionError(f"Fixture allows writing {probe}. Run with ordinary user permissions.")
             with wire_session(program, root, "--workers", "2", prefix=prefix, reply_sizes=sizes) as (_, _, request):
-                def call(name, **arguments):
-                    reply = request("tools/call", {"name": name, "arguments": arguments})
+                def call(tool_name, **arguments):
+                    reply = request("tools/call", {"name": tool_name, "arguments": arguments})
                     assert not reply.get("isError"), reply
                     return reply["structuredContent"]
 
@@ -98,16 +98,22 @@ def exercise(program, prefix=()):
                 selected_file = dict(projectRoot=str(root), file=source.name)
                 node = call("symbol_search", operation="node_at", language="python", startByte=4, **selected_file)
                 assert node["status"] == "complete", node
-                metrics = call("symbol_search", operation="metrics", details=True, **selected_file)
+                metrics = call("symbol_search", operation="metrics", breakdown=True, minComplexity=1,
+                               minNesting=0, minLines=1, **selected_file)
                 assert metrics["evidence"]["functions"][0]["qualifiedName"] == "expected"
-                outline = call("symbol_search", operation="outline", **selected_file)
+                refs = call("symbol_search", operation="references", name="expected", **selected_file)
+                assert refs["evidence"]["references"][0]["role"] == "definition"
+                outline = call("symbol_search", operation="outline", documentation=True, maxDocBytes=12, **selected_file)
                 assert outline["evidence"]["entries"][0]["name"] == "expected" and outline["status"] == "complete"
                 selected = call("symbol_search", operation="source", target="expected", kind="function", **selected_file)
                 assert selected["evidence"]["source"]["text"] == "def expected(): pass"
                 items = [dict(id=str(i), file=source.name, target="expected", startByte=0) for i in range(2)]
                 pair = call("symbol_search", operation="source", projectRoot=str(root), items=items, maxTextBytes=3)
                 assert [r["source"]["text"] for r in pair["evidence"]["results"]] == ["def", "def"]
-                planned = call("symbol_search", operation="definitions", **selected_file)
+                owned = call("symbol_search", operation="definitions", owner="C", prefix="ex", **selected_file)
+                assert owned["status"] == "empty"
+                planned = call("symbol_search", operation="definitions", qualifiedName="expected", missingDocs=True,
+                               **selected_file)
                 assert planned["status"] == "complete" and planned["scanned"]["treeBuilds"] == 1
                 for operation in ("callers", "callees", "tests"):
                     graph = call("symbol_search", operation=operation, scope=".", target="expected", **selected_file)

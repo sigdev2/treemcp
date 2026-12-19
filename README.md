@@ -3,7 +3,9 @@
 </h1>
 
 TreeMCP finds code by its syntax. From an MCP client or the terminal, you can
-[find definitions by name](docs/user/tools.md#find-definitions-by-name),
+[filter declarations](docs/user/tools.md#find-definitions-by-name),
+[locate identifier occurrences](docs/user/tools.md#find-identifier-occurrences),
+[find missing documentation](docs/user/tools.md#inspect-documentation),
 [inspect syntax at a byte position](docs/user/tools.md#inspect-a-syntax-node)
 or search for several patterns across the same files. [Outline a file](docs/user/tools.md#outline-a-file) to see signatures
 and locations, [read selected implementations](docs/user/tools.md#read-a-declaration)

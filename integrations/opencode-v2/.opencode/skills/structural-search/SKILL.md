@@ -1,6 +1,6 @@
 ---
 name: structural-search
-description: Read implementations, measure code, explain queries and find syntax nodes, imports, definitions, signatures and calls with TreeMCP via direct MCP or standalone CLI.
+description: Read implementations, measure code, explain queries and find syntax nodes, imports, definitions, identifier uses, documentation, signatures and calls with TreeMCP via direct MCP or standalone CLI.
 ---
 
 # TreeMCP source lookup
@@ -9,7 +9,7 @@ description: Read implementations, measure code, explain queries and find syntax
 
 If multiple editor projects fit and none is selected, ask which one and wait without calling tools.
 
-**All paths start at the editor project root.** Copy each supplied file or directory verbatim, even when the working directory is nested. A bare `api.py` means `file: "api.py"`. “Under review” selects the root directory `review` even if another directory with the same name exists under the shell directory. Skip all path probes.
+**Copy the user's file path exactly.** Every supplied path starts at the editor project root. From a nested working directory, `api.py` still means `file: "api.py"` or `--file api.py`. Never prepend the current directory. “Under review” selects the root directory `review` even if another directory with the same name exists under the shell directory. Skip all path probes.
 
 ## Make one search
 
@@ -73,9 +73,27 @@ Report both groups separately from `evidence.items` with paths and zero-based ro
 
 ## Code review and line counts
 
+For **every occurrence or use of a spelling**, including definitions, use one `references` with name. Give each role and range.startRow. These are syntax matches. For **confirmed callers** use `callers` directly.
+`{"projectRoot":"<root>","operation":"references","file":"lib/api.py","name":"save"}`
+`"<exe>" --workspace-root "<root>" search references --file lib/api.py --name save`
+
+For **undocumented functions** use one `definitions` with kinds function and missingDocs. For summaries use documentation instead. Both options also work with outline. Skip body reads.
+`{"projectRoot":"<root>","operation":"definitions","file":"lib/api.py","kinds":"function","missingDocs":true}`
+`"<exe>" --workspace-root "<root>" search definitions --file lib/api.py --kind function --missing-docs`
+
+For one named file, keep definitions, references and metrics on that exact file. Omit scope. Never broaden a failed lookup to the whole project.
+
+Filter declarations directly. Use owner with prefix or exact name. For an exact full name use qualifiedName alone (`--qualified-name`). Use `::` for C, C++ and Rust, dots elsewhere.
+`{"projectRoot":"<root>","operation":"definitions","file":"lib/api.py","kinds":"method","owner":"Cache","prefix":"load"}`
+`"<exe>" --workspace-root "<root>" search definitions --file lib/api.py --kind method --owner Cache --prefix load`
+
 For line counts, complexity, nesting or function sizes, use one `metrics` search. Use details for per-function comparisons. Cite qualifiedName and range.startRow, rank by complexity then nesting. No source reads.
 `{"projectRoot":"<root>","operation":"metrics","file":"lib/api.py","details":true}`
 `"<exe>" --workspace-root "<root>" search metrics --file lib/api.py --details`
+
+Apply requested minimums with minComplexity, minLines or minNesting. To explain scores add breakdown in that same call. Sum base and decisions for each function. Totals still cover all scanned code.
+`{"projectRoot":"<root>","operation":"metrics","file":"lib/api.py","minComplexity":4,"breakdown":true}`
+`"<exe>" --workspace-root "<root>" search metrics --file lib/api.py --min-complexity 4 --breakdown`
 
 **Overall line counts across files** need one `metrics` call. Include language, scope, totalsOnly and any requested file budget together on the first call. “Under lib” means `lib` at the editor root. Only a whole-project question uses `.`. This example limits Python to two files. Replace the scope and budget with the requested values. Omit maxFiles for the default budget.
 `{"projectRoot":"<root>","operation":"metrics","language":"python","scope":"lib","totalsOnly":true,"maxFiles":2}`
@@ -93,7 +111,7 @@ Report every requested category alongside the total, even for combined counts. C
 `{"projectRoot":"<root>","operation":"outline","file":"lib/api.py"}`
 `"<exe>" --workspace-root "<root>" search outline --file lib/api.py`
 
-A complete outline covers supported declarations through EOF, even with one entry. Give only typed signatures, paths and zero-based `range.startRow`. Omit bodies and return statements. Python public module functions have `parent: null` and no leading `_`. Check `__all__` only for explicit export questions.
+A complete outline covers supported declarations through EOF, even with one entry. Give only typed signatures, paths and zero-based `range.startRow`. Omit bodies and return statements. In unfiltered outlines Python public module functions have `parent: null` and no leading `_`. Check `__all__` only for explicit export questions.
 
 If explicitly asked to read the whole file use one read with the absolute path (`<editor root>/<supplied filename>`). Skip directory checks. For signatures, even after a full read, give one line per public function in the form `path:row signature` and stop. Omit file lengths, bodies, return statements and notes.
 

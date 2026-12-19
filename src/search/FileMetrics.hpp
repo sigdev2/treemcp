@@ -41,6 +41,10 @@ private:
     const SearchStop& stop;
     const int maxEntries;
     const bool perFile;
+    const bool breakdown;
+    const int minComplexity;
+    const int minLines;
+    const int minNesting;
     Counts totals;
     QJsonArray files;
     QJsonArray functions;

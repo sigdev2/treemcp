@@ -9,6 +9,7 @@
 | Review the sixteen grammars and their runtime cost | [Stage 11 verification](grammar-trials.md) |
 | Review test paths, change impact and model results | [Stage 12 verification](impact-trials.md) |
 | Compare declaration reads, grouped requests and model costs | [Stage 13 verification](source-trials.md) |
+| Check declaration filters, references, documentation and decision counts | [Stage 14 verification](inspection-trials.md) |
 | Choose checks, reproduce failures or qualify a release | [Testing and acceptance](testing.md) · [Release evidence](release-evidence.md) |
 | Measure performance or calibrate regression thresholds | [Benchmarks](search-performance.md) |
 | Promote a branch, sign and publish a version | [Publication](publication.md) |

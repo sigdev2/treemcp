@@ -16,7 +16,8 @@ enum class Operation {
     NodeAt = 16,
     Metrics = 32,
     Tests = 64,
-    Source = 128
+    Source = 128,
+    References = 256
 };
 using Operations = QFlags<Operation>;
 

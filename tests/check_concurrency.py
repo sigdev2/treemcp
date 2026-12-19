@@ -35,7 +35,9 @@ def check_deadlines(executable, root):
         def plan(operation, **args):
             return dict(name="symbol_search", arguments=dict(operation=operation, projectRoot=str(root), **args))
 
-        for timed_request in [plan("metrics", file="big.py", details=True),
+        for timed_request in [plan("metrics", file="big.py", breakdown=True, minLines=1),
+                              plan("references", file="big.py", name="missing"),
+                              plan("outline", file="big.py", missingDocs=True),
                               plan("node_at", file="big.py", language="python", startByte=0),
                               plan("definitions", file="big.py"),
                               plan("definitions", file="big.py", kinds=["method", "variable", "import"]),
@@ -49,7 +51,9 @@ def check_deadlines(executable, root):
             timed_request["arguments"]["deadlineMs"] = 5
             expired = request("tools/call", timed_request)["structuredContent"]
             assert expired["status"] == "failed" and expired["limitsReached"] == ["deadlineMs"]
-        for spec in (plan("metrics", scope=".", language="python"),
+        for spec in (plan("metrics", scope=".", language="python", breakdown=True),
+                     plan("references", scope=".", language="python", name="missing"),
+                     plan("definitions", file="big.py", prefix="f", missingDocs=True),
                      plan("source", items=[dict(id=str(i), file="big.py", target="root") for i in range(16)]),
                      plan("node_at", language="python", file="big.py", startByte=0),
                      plan("definitions", file="big.py"),

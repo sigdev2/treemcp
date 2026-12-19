@@ -107,6 +107,14 @@ For imported names or include paths use `search definitions --file navigation/jo
 Keep the spelling returned by the grammar, including any quotes. See the
 [paired import example](workflows.md#which-headers-does-a-file-include).
 
+For methods under a known owner, add `--owner Worker --prefix ref` or
+use `--qualified-name Worker.refresh` alone. Use `--missing-docs` to filter
+and `--documentation --max-doc-bytes 128` for summaries. For every syntax
+occurrence run `search references --file src/worker.py --name refresh`.
+Use `callers` for verified incoming edges. For per-function scores use
+`search metrics --file src/worker.py --min-complexity 1 --breakdown`.
+The thresholds `--min-lines` and `--min-nesting` also include ties.
+
 See [more CLI examples](workflows.md#more-calls-in-a-posix-shell).
 
 Exit 0 returns one UTF-8 JSON object. Check status, coverage, diagnostics and
