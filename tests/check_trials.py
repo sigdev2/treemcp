@@ -9,7 +9,8 @@ import tempfile
 
 from check_workspace import wire_session
 from paired_trials import grammar_scenarios, scenarios
-from score_trials import accepted, compare, expected_results, grammar_results, include_original, overview_costs, score
+from score_trials import (accepted, compare, expected_results, grammar_results, impact_results, include_original,
+                          overview_costs, score)
 from trial_cases import SOURCES, TASKS, trials
 from grammar_trials import LANGUAGES, cases
 
@@ -17,8 +18,21 @@ from grammar_trials import LANGUAGES, cases
 def check(binary, root):
     expected = expected_results(binary, root, Path(__file__).parent / "fixtures/opencode")
     grammars = grammar_results(binary, root, cases())
+    impact = impact_results(binary, root)
+    direct = impact["direct"][0][1]["evidence"]
+    assert "impact" not in direct
+    related = impact["related"][0][1]["evidence"]
+    assert direct["edges"] == related["edges"][:2]
+    assert [(e["caller"], e["callee"], e["range"]["startRow"]) for e in related["edges"]] == [
+        (1, 0, 1), (2, 0, 3), (3, 1, 2)]
+    assert [n["qualifiedName"] for n in related["nodes"]] == ["charge", "submit", "test_cash", "test_cart"]
+    assert [(t["reason"], t["edgePath"]) for t in related["tests"]] == [("direct", [1]), ("helper", [2, 0])]
+    for _, change in impact["change"]:
+        assert change["limitsReached"] == ["maxFiles"] and not change["absenceSupported"]
+        assert change["evidence"]["affectedFiles"] == ["billing/api.py", "billing/bridge.py"]
+        assert [i["edgePath"] for i in change["evidence"]["impact"]] == [[], [0]]
     with wire_session(binary, root, cwd=root / "modules") as (_, _, request):
-        for alternatives in expected.values():
+        for alternatives in (*expected.values(), *impact.values()):
             for args, result in alternatives:
                 call = dict(name="symbol_search", arguments=dict(args, projectRoot=str(root)))
                 assert request("tools/call", call)["structuredContent"] == result

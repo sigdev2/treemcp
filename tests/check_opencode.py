@@ -126,11 +126,12 @@ def import_scenarios(cli, workspace, env, config, check_case):
                       "List only their names, files and zero-based call site rows.")
             steps, answer = scenario(cli, workspace, env, config, instruction + prompt)
             step, = steps
-            data = search_result(step, workspace, executable, operation="callers")
+            data = search_result(step, workspace, executable, operation="tests")
             plan = data["plan"]
             assert data["status"] == "complete" and plan["file"] == "calc.py" and plan["scope"] == ["."]
             assert plan["depth"] == 1 and not data["clipped"] and not data["absenceSupported"]
             graph = data["evidence"]
+            assert [(t["reason"], t["edgePath"]) for t in graph["tests"]] == [("direct", [0]), ("direct", [1])]
             assert [(graph["nodes"][e["caller"]]["qualifiedName"], e["spelling"], e["range"]["startRow"])
                     for e in graph["edges"]] == [("test_sum", "plus", 1), ("test_check", "add", 2)]
             assert all(s in answer for s in ("test_sum", "test_check", "test_alias.py", "test_calc.py", "1", "2")), answer

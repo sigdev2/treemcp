@@ -4,6 +4,7 @@
 #include "Matches.hpp"
 #include "SingleFile.hpp"
 #include "Syntax.hpp"
+#include "TestDiscovery.hpp"
 
 #include <QJsonArray>
 
@@ -120,6 +121,9 @@ public:
             python(language == "python"),
             native(language == "cpp" || language == "c"),
             useHeaders(GrammarRules::handles(language)),
+            testCallbacks(
+                (language == "javascript" || language == "typescript" || language == "tsx") &&
+                (options.value("operation") == "tests" || options.value("impact").toBool())),
             bindings(options.contains("kinds")),
             separator(native || language == "rust" ? "::" : "."),
             explicitRanges(options.value("explicitRanges").toBool()),
@@ -167,6 +171,7 @@ private:
     const bool python;
     const bool native;
     const bool useHeaders;
+    const bool testCallbacks;
     const bool bindings;
     const QString separator;
     const bool explicitRanges;
@@ -527,6 +532,15 @@ private:
                 if (scope) {
                     walk(body, *scope, depth + 1);
                 }
+            }
+            return;
+        }
+        // Only graph requests that enter test callbacks need their local
+        // helpers. Keep the enclosing scope for lexical name resolution.
+        if (testCallbacks && type == "call_expression") {
+            const auto callback = TestDiscovery::callback(node, true, source);
+            if (!ts_node_is_null(callback.body)) {
+                walk(callback.body, parent, depth + 1);
             }
             return;
         }

@@ -32,7 +32,7 @@ def fixtures(root, holdout):
     return count
 
 
-def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=False, analysis=False):
+def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=False, analysis=False, impact=False):
     def plan(operation, **kw):
         return dict(name="symbol_search", arguments=dict(projectRoot=str(root), operation=operation, **kw))
 
@@ -57,6 +57,11 @@ def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=Fals
         cases.update(
             explain=dict(name="query_validate", arguments=dict(validate["arguments"], explain=True)),
             metrics=plan("metrics", language="python", scope=["src", "src/f000.py"], details=True))
+    if impact:
+        change = dict(file="api.py", target="target")
+        cases.update(
+            impact=plan("callers", impact=True, scope=["graph", "api.py"], changes=[change, change], depth=3),
+            tests=plan("tests", scope=["graph", "api.py"], **change))
     flags = ["--workers", str(workers), "--max-batch-queries", "64"]
     if cap:
         flags += ["--max-file-size", str(cap*MIB)]
@@ -116,9 +121,14 @@ def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=Fals
                     else:
                         items = data["evidence"]["items"]
                         assert len(items) == 5 and sum(len(i["matches"]) for i in items) == count
-                elif name == "graph":
+                elif name in ("graph", "impact", "tests"):
                     assert data["status"] == "clipped" and data["scanned"]["treeBuilds"] == count+1
                     assert len(data["evidence"]["edges"]) == 127
+                    if name == "impact":
+                        assert len(data["evidence"]["impact"]) == 128
+                        assert data["evidence"]["changes"] == [dict(status="mapped", node=0)]*2
+                    if name == "tests":
+                        assert data["evidence"]["tests"] == [] and not data["absenceSupported"]
                 else:
                     assert data["status"] == "complete", (name, str(data)[:200])
             if cap:
@@ -236,12 +246,13 @@ def main():
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--analysis", action="store_true", help="Measure metrics and query explanation")
     parser.add_argument("--symbols", action="store_true", help="Exercise stage 9 on a candidate build")
+    parser.add_argument("--impact", action="store_true", help="Measure related tests and multi-root impact")
     parser.add_argument("--sizes", action="store_true")
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 2, 4, 8])
     args = parser.parse_args()
-    if (args.analysis or args.symbols) and (args.sizes or args.reference):
-        parser.error("--analysis and --symbols require a candidate without --sizes or --reference")
+    if (args.analysis or args.symbols or args.impact) and (args.sizes or args.reference):
+        parser.error("--analysis, --symbols and --impact require a candidate without --sizes or --reference")
     if args.repeats < 1 or args.reference and (args.sizes or args.profile):
         parser.error("Use positive repeats and compare reference builds only in the default Release matrix")
     runs = []
@@ -258,7 +269,7 @@ def main():
                         continue
                     print(label, workers, cap, flush=True)
                     run = exercise(program.resolve(), workers, root, count, args.repeats, args.profile, cap, args.symbols,
-                                   args.analysis)
+                                   args.analysis, args.impact)
                     runs.append(dict(build=label, sha256=hashlib.sha256(program.read_bytes()).hexdigest(), **run))
                     args.output.write_text(json.dumps(dict(files=count, runs=runs))+"\n")
     check(runs)

@@ -27,8 +27,8 @@ const QList<LanguageDefinition>& getLanguages()
 {
     using Op = SearchCatalog::Operation;
     // Capabilities are opt-in. Adding a grammar or operation cannot enable an untested pair.
-    constexpr SearchCatalog::Operations navigation { Op::Outline,     Op::Callers, Op::Callees,
-                                                     Op::Definitions, Op::NodeAt,  Op::Metrics };
+    constexpr SearchCatalog::Operations navigation { Op::Outline, Op::Callers, Op::Callees, Op::Definitions,
+                                                     Op::NodeAt,  Op::Metrics, Op::Tests };
     static const QStringList classes { "class", "function", "method", "type", "variable", "import" };
     static const QStringList functions { "function", "method", "type", "variable", "import" };
     static const QList<LanguageDefinition> LANGUAGES {

@@ -45,6 +45,8 @@ struct Function {
     QString selfName {};
     bool instanceOnly = false;
     bool singleton = false;
+    QString testKind {};
+    bool synthetic = false;
 };
 
 struct Site {
@@ -74,6 +76,7 @@ struct Index {
     const bool native;
     const bool script;
     const bool useHeaders;
+    const bool includeTests;
     const QString separator;
     QList<Bindings> scopes;
     QList<File> files;

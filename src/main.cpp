@@ -96,7 +96,18 @@ bool searchOptions(const QCommandLineParser& parser, QJsonObject& request, QText
         }
         const auto values = parser.values(flag);
         const auto key = QString::fromLatin1(option.field);
-        if (option.value == Value::Item) {
+        if (option.value == Value::Change) {
+            QJsonArray changes;
+            for (const auto& input : values) {
+                const auto change = QJsonDocument::fromJson(input.toUtf8());
+                if (!change.isObject()) {
+                    diagnostics << "Expected a JSON object for --change.\n";
+                    return false;
+                }
+                changes.append(change.object());
+            }
+            request.insert(key, changes);
+        } else if (option.value == Value::Item) {
             QJsonArray items;
             for (const auto& file : values) {
                 items.append(QJsonObject { { "id", QString::number(items.size() + 1) }, { "file", file } });
@@ -248,11 +259,14 @@ int main(int argc, char* argv[])
         QStringLiteral("[call TOOL]"));
     arguments.addPositionalArgument(
         QStringLiteral("search"),
-        QStringLiteral("Find definitions or syntax nodes, measure or outline code, or trace calls."),
+        QStringLiteral(
+            "Find definitions or syntax nodes, measure or outline code, trace calls, find tests or review impact."),
         QStringLiteral("[search %1]").arg(treemcp::SearchCatalog::names().join('|')));
     QStringList textFlags { "--workspace-root" };
     for (const auto& option : treemcp::SearchCatalog::options()) {
-        if (option.value == Value::Text || option.value == Value::List || option.value == Value::Item) {
+        if (option.value == Value::Text || option.value == Value::List || option.value == Value::Item ||
+            option.value == Value::Change)
+        {
             textFlags.append("--" + QString::fromLatin1(option.flag));
         }
         arguments.addOption(QCommandLineOption(

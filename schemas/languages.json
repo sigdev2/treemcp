@@ -18,7 +18,7 @@
             "id": { "type": "string" },
             "operations": {
               "type": "array",
-              "items": {"type": "string", "enum": ["definitions", "outline", "callers", "callees", "node_at", "metrics"]}
+              "items": {"type": "string", "enum": ["definitions", "outline", "callers", "callees", "tests", "node_at", "metrics"]}
             },
             "templateVersion": {"const": 1},
             "definitionKinds": {

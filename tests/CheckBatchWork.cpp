@@ -394,5 +394,24 @@ int main()
     if (!cancelled || !abandoned.isEmpty() || reads != 3 || builds != 3 || liveTrees != 0 || ownershipError) {
         return 1;
     }
+    cancelled = false;
+    cancelOnTreeRelease = nullptr;
+    reads = builds = 0;
+    args.insert("operation", "tests");
+    if (search().value("status") != "empty" || reads != 2 || builds != 2 || liveTrees || ownershipError) {
+        return 1;
+    }
+    const QJsonObject change { { "file", "a.py" }, { "target", "leaf" } };
+    args = { { "operation", "callers" }, { "impact", true }, { "scope", scope },
+             { "changes", QJsonArray { change, change } }, { "projectRoot", directory.path() } };
+    const auto impact = search().value("evidence").toObject();
+    if (impact.value("changes").toArray().size() != 2 || impact.value("impact").toArray().size() != 2 ||
+        reads != 4 || builds != 4 || liveTrees || ownershipError) {
+        return 1;
+    }
+    cancelOnTreeRelease = &cancelled;
+    if (!call("symbol_search").isEmpty() || !cancelled || reads != 5 || builds != 5 || liveTrees || ownershipError) {
+        return 1;
+    }
     return 0;
 }

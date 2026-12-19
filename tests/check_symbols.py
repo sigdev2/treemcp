@@ -254,7 +254,7 @@ def check_discovery(binary, root, request, entries):
         missing = "absent." + ext
         for operation in entry["operations"]:
             args = dict(file=missing, language=language, operation=operation, projectRoot=str(root), dryRun=True)
-            if operation in ("callers", "callees"):
+            if operation in ("callers", "callees", "tests"):
                 args.update(scope=missing, target=qualified)
             elif operation == "node_at":
                 args.update(startByte=0)
@@ -274,7 +274,7 @@ def check_languages(root, call, entries):
         file = "source." + ext
         write(root, file, source)
         assert entry["templateVersion"] == 1
-        assert set(entry["operations"]) == {"definitions", "outline", "node_at", "callers", "callees", "metrics"}
+        assert set(entry["operations"]) == {"definitions", "outline", "node_at", "callers", "callees", "tests", "metrics"}
         assert set(entry["definitionKinds"]) == set(expected)
         for kind in {"class", "function", "method", "type", "variable", "import"} - set(expected):
             invalid = dict(operation="definitions", language=language, file="absent." + ext, kinds=kind)

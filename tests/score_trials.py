@@ -67,7 +67,9 @@ def arguments(call, record, cli):
             key = "kinds"
         if key in args:
             raise ValueError("Repeated argument")
-        if key in ("details", "totalsOnly") and not sep:
+        if key == "change":
+            args.setdefault("changes", []).append(json.loads(value if sep else options.pop(0)))
+        elif key in ("details", "totalsOnly", "impact") and not sep:
             args[key] = True
         else:
             raw = value if sep else options.pop(0)
@@ -196,6 +198,29 @@ def include_original(manifest, groups, directory):
     manifest["includesOriginal"] = True
 
 
+def impact_results(server, root):
+    from impact_trials import TASKS, SOURCES
+    for file, source in SOURCES.items():
+        path = root / file
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(source.encode())
+    catalog = json.loads(subprocess.check_output([server, "call", "languages"], timeout=10))
+    supported = next(g["operations"] for g in catalog["languages"] if g["id"] == "python")
+    results = {}
+    for task, case in TASKS.items():
+        results[task] = []
+        if "tests" not in supported and task != "direct":
+            continue
+        for args in case.requests:
+            output = subprocess.check_output([server, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
+                                             input=json.dumps(args).encode(), timeout=10)
+            data = json.loads(output)
+            if data["status"] != ("partial" if task == "change" else "complete") or data["clipped"]:
+                raise ValueError((task, data))
+            results[task].append((args, data))
+    return results
+
+
 def grammar_results(server, root, inventory):
     """Check the pinned requests, including their results, against the installed server."""
     results = {}
@@ -240,7 +265,13 @@ def main():
     if manifest["cases"] != sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest():
         parser.error("Task or fixture changed")
     grammar_cases = []
-    if "grammars" in manifest:
+    if "impact" in manifest:
+        import impact_trials
+        if manifest["impact"] != sha256(Path(impact_trials.__file__).read_bytes()).hexdigest():
+            parser.error("Impact task or fixture changed")
+        runs = [trial[:4] for trial in impact_trials.cases()]
+        answers = {task: case.answer for task, case in impact_trials.TASKS.items()}
+    elif "grammars" in manifest:
         from grammar_trials import cases
         if manifest["grammars"] != sha256(Path(__file__).with_name("grammar_trials.py").read_bytes()).hexdigest():
             parser.error("Grammar task or fixture changed")
@@ -262,8 +293,12 @@ def main():
     server = args.package.resolve() / "bin" / ("treemcp.exe" if os.name == "nt" else "treemcp")
     labels = json.loads(args.answers.read_bytes())
     with tempfile.TemporaryDirectory() as directory:
-        expected = (grammar_results(server, Path(directory), grammar_cases) if grammar_cases else
-                    expected_results(server, Path(directory), args.package / "share/doc/treemcp/tests/fixtures/opencode"))
+        if "impact" in manifest:
+            expected = impact_results(server, Path(directory))
+        elif grammar_cases:
+            expected = grammar_results(server, Path(directory), grammar_cases)
+        else:
+            expected = expected_results(server, Path(directory), args.package / "share/doc/treemcp/tests/fixtures/opencode")
     groups = {}
     for task, mode, variant, prompt in runs:
         key = f"{task}-{mode}-{variant}"

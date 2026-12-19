@@ -8,7 +8,7 @@ workspace mode's requirements and the active batch limit.
 
 | I want to…                                      | Tool                                                      | Arguments                                                                                           |
 | ----------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Ask for definitions, a syntax node, a file API, metrics or calls | [symbol_search](../../schemas/symbol_search.json) | `operation`, `file` or `scope`, and `target` for calls. [Examples](#plan-a-search) |
+| Find definitions, syntax nodes, file APIs, metrics, calls, related tests or affected files | [symbol_search](../../schemas/symbol_search.json) | `operation`, `file` or `scope`, and `target` or `changes` for graphs. [Examples](#plan-a-search) |
 | See which languages and extensions I can search | [languages](../../schemas/languages.json)                 | None                                                                                                |
 | [Check or explain a query](#explain-a-query)                  | [query_validate](../../schemas/query_validate.json)       | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset.                          |
 | Learn the node types in a snippet or file       | [syntax_tree](../../schemas/syntax_tree.json)             | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
@@ -49,9 +49,11 @@ call is needed. A CLI example using JSON follows.
 | `metrics` | One `file` or a `scope`, optional `details` or scoped `totalsOnly`. | [Line counts, declarations and complexity](#measure-source-code) in `evidence.totals`, with file and function breakdowns. |
 | `outline` | One `file` or a list of `items` | [Signatures and lexical parents](#outline-a-file) in `evidence.entries` or grouped `evidence.results`. |
 | `callers`, `callees` | Definition `file`, search `scope` and `target` | [Calls](#trace-callers-and-callees) in `evidence.nodes` and `evidence.edges`, plus ambiguous and unresolved sites. |
+| `tests` | Same root and scope as `callers` | [Related tests](#find-related-tests), call paths and separate hints. |
+| `callers` with `impact` | A single root or ordered `changes`, plus `scope` | [Minimum hops, example paths and affected files](#review-change-impact). |
 
-Specify `language` for any `scope` without a `file` and unknown extensions.
-All six operations infer the grammar from an unambiguous file extension.
+Specify `language` for scopes without a root file and for unknown extensions.
+All seven operations infer the grammar from an unambiguous file extension.
 C++ headers with `.hpp`, `.hh` and `.hxx` extensions need no language flag,
 even with a simple target name. For example, use
 `treemcp search callers --file lib/cache.hpp --scope lib --target clear`.
@@ -523,7 +525,7 @@ finished with no matches in eligible inputs. For a batch, check each item's flag
 
 Use `treemcp call languages` or MCP `languages` to check the installed
 IDs, case-sensitive extensions, operations and definition kinds. For a
-file with one matching grammar, all six built-in searches infer the ID.
+file with one matching grammar, all seven built-in searches infer the ID.
 Set it explicitly for a directory alone, an unfamiliar suffix or a shared
 header such as `.h`. Custom queries always take a grammar.
 
@@ -628,6 +630,98 @@ The whole call shares one deadline and a 16 KiB normalized plan limit.
 The item limit is independent of `--max-batch-queries`. For several
 custom patterns over shared paths use [batch search](#batch-search).
 
+## Find related tests
+
+Use one reverse search from the implementation. Include production files,
+helpers and tests in the scope. Filtering the input down to test files can
+remove intermediate calls. The default depth is three. Set it to one for
+direct tests only. For all immediate callers use ordinary `callers`.
+
+```sh
+treemcp search tests --file checks/api.py --scope checks --target refresh --depth 2
+```
+
+Read `evidence.tests` for confirmed static paths. Each entry's `node` indexes
+`evidence.nodes` for the test name, path and declaration range. Its `reason`
+is `direct` or `helper`, and `detection` records how the test was recognized.
+Each number in `edgePath` indexes `evidence.edges`, in order from test to
+target. For example, `[1, 0]` means the test calls a helper at edge 1 and
+the helper calls the target at edge 0. Cite the caller's file and the
+edge's zero-based `range.startRow` for each step. The graph retains
+alternative paths and repeated sites within the depth and output limits.
+
+| Language | Recognized test syntax |
+| --- | --- |
+| Python, Ruby, C, C++ | Functions or methods starting with `test_`. C and C++ also recognize function bodies headed by `TEST`, `TEST_F` or `TEST_P`. |
+| Go | `Test` followed by a non-lowercase character or the end of the function name in `_test.go`. |
+| Rust | A preceding `#[test]` or qualified test attribute. |
+| Java, Kotlin | `@Test`, `@ParameterizedTest` or `@RepeatedTest`, including qualified names. |
+| Swift, PHP | `@Test` in Swift, `#[Test]` in PHP, or member names starting with `test`. |
+| C# | `[Test]`, `[TestCase]`, `[TestMethod]`, `[Fact]` and `[Theory]`, including the `Attribute` suffix. |
+| Haskell | Functions starting with `test_` or `prop_`. |
+| Zig | `test` blocks with a string label, an identifier or no label. |
+| JavaScript, TypeScript, TSX | `it` or `test` with a string literal and an inline arrow or function callback, including inside `describe` or `suite`. |
+| Ruby blocks | `it`, `test` or `specify` with a literal label and a block without parameters, including in `describe`, `context` or `suite`. |
+
+These are syntax conventions. TreeMCP does not check runner configuration,
+framework identity, parameter types or whether a runner skips a test.
+Computed labels, chained registrations like `it.skip`, named callbacks
+and arbitrary closures can be missed. Annotations must belong to the
+declaration in the syntax tree. For example, at the start of a Kotlin file
+the parser can treat `@RepeatedTest(2)` as a separate expression and miss
+the following test. Use a custom structural query for
+other framework syntax. A matching import alone supplies no call edge.
+
+`evidence.hints` contains weaker leads without a confirmed path. A name
+hint matches `test_<target>` or case-insensitive `test<target>`. A file hint
+points only to a file containing recognized tests with a matching stem,
+such as `test_api.py`, `api_test.go`, `api.test.ts`, `api.spec.js` or
+`ApiTest.java`. It never identifies a particular test. Hints share the
+node budget and follow confirmed results. Keep them separate from paths.
+
+## Review change impact
+
+```sh
+treemcp search callers --impact --file checks/api.py --target refresh --scope checks --depth 2
+treemcp search callers --impact --scope checks --depth 2 --change '{"file":"checks/api.py","target":"refresh"}' --change '{"file":"checks/api.py","startByte":4,"endByte":11}'
+```
+
+Use a single search for up to 16 changes in the same grammar. The CLI
+accepts one JSON object per `--change`. With `call symbol_search --args -`
+send the equivalent object on stdin. Add `projectRoot` for MCP.
+
+```json
+{"operation":"callers","impact":true,"scope":"checks","depth":2,"changes":[{"file":"checks/api.py","target":"refresh"},{"file":"checks/api.py","startByte":4,"endByte":11}]}
+```
+
+- Supply either one ordinary call root or `changes`. Each change needs a
+  project-relative `file`. Use a `target` with an optional `signature` or
+  declaration `startByte`, or an exact declaration `startByte` alone.
+  Give the grammar explicitly if the first file is ambiguous.
+- For a changed range supply `startByte` and exclusive `endByte` in the
+  current file. Both must be UTF-8 boundaries. A nonempty interval maps
+  to the smallest indexed callable enclosing the entire interval. Split
+  edits that cross declarations. For a deletion, set `deleted: true` on
+  the old selector or interval to prevent matching replacement code.
+- `evidence.changes` follows input order. A `mapped` result identifies a
+  graph node. Repeated changes can point to the same node. Report
+  `unmapped`, `deleted`, `stale`, `ambiguous`, `partial` and `skipped` entries
+  as gaps in the review. `clipped` identifies roots lost to output limits.
+  Check diagnostics for unreadable files. Offsets alone cannot detect a
+  replacement at the same position.
+- `evidence.impact` contains a `node`, minimum `hops`, `reason` and
+  `edgePath` for each returned definition. A root has zero hops. A direct
+  or transitive caller has one example shortest path to its nearest root.
+  Ties follow graph order. `affectedFiles` lists distinct node files in
+  first discovery order, including root files. Each unique root file
+  consumes one slot before the additional scope is scanned.
+
+Both searches use the [graph rules](#trace-callers-and-callees) below.
+Inspect partial scans, clipping, unresolved calls and ambiguities separately.
+An empty result concerns only supported static paths in the selected
+scope and depth. TreeMCP does not read a diff or run tests. Runtime
+coverage and the safety of a change remain unknown.
+
 ## Trace callers and callees
 
 For a known target go straight to the graph. From the checkout run
@@ -728,7 +822,7 @@ Ruby blocks are counted within the owning method.
 
 | Argument | Default | Range |
 | --- | ---: | ---: |
-| `depth` in hops | 1 | 1–8 |
+| `depth` in hops | 1 for calls, 3 for tests | 1–8 |
 | `maxFiles` including the root | 256 | 1–2,048 |
 | `maxNodes` including the root | 128 | 1–512 |
 | `maxEdges` across resolved, ambiguous and unresolved sites | 256 | 1–1,024 |

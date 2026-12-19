@@ -5,6 +5,7 @@
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
 #include "Syntax.hpp"
+#include "TestDiscovery.hpp"
 
 #include <QDir>
 
@@ -144,6 +145,10 @@ public:
                                          dynamic,
                                          internal || name.contains("(anonymous)") });
                 auto& function = index.functions.last();
+                if (index.includeTests) {
+                    function.testKind =
+                        TestDiscovery::classify(declaration, index.language, file.path, source, index.stop);
+                }
                 function.instanceOnly = (index.language == "ruby" && typeOf(node) == "method" && member) ||
                     (index.language == "php" && member && !fixed);
                 function.singleton = typeOf(node) == "singleton_method" || (index.language == "php" && member && fixed);
@@ -170,6 +175,44 @@ private:
     QHash<const void*, Definition> definitions;
     QString walkIssue;
     qsizetype visited = 0;
+
+    // Anonymous framework callbacks and Zig blocks can own sites, but they
+    // do not introduce callable names in the module's symbol table.
+    bool testBody(TSNode node, qsizetype scope, int depth)
+    {
+        const bool zig = index.language == "zig";
+        TestDiscovery::Callback callback;
+        if (zig) {
+            callback.body = firstNamed(node, "block");
+            const auto label = firstNamed(node);
+            callback.name = "test";
+            if (typeOf(label) == "identifier" || typeOf(label) == "string") {
+                callback.name += " " + text(label);
+            }
+        } else {
+            callback = TestDiscovery::callback(node, index.script, source);
+        }
+        if (ts_node_is_null(callback.body)) {
+            return false;
+        }
+        if (index.functions.size() == MAX_FUNCTIONS || !index.charge(callback.name.size())) {
+            index.full = true;
+            return true;
+        }
+        const auto inner = childScope(scope);
+        qsizetype owner = -1;
+        if (!callback.suite) {
+            owner = index.functions.size();
+            auto& fn = index.functions.emplaceBack(
+                Function { index.files.size() - 1, callback.name, sourceRange(node), false, true });
+            fn.synthetic = true;
+            fn.testKind = zig ? "block" : "callback";
+            fn.bodyScope = inner;
+        }
+        names(callback.parameters, index.scopes[inner]);
+        walk(callback.body, owner, inner, depth + 1);
+        return true;
+    }
 
     qsizetype childScope(qsizetype parent)
     {
@@ -621,6 +664,12 @@ private:
             return;
         }
         const auto type = typeOf(node);
+        if (index.includeTests &&
+            ((type == "test_declaration" && index.language == "zig") || (type == "call" && index.language == "ruby")) &&
+            testBody(node, scope, depth))
+        {
+            return;
+        }
         if (GrammarRules::closure(type)) {
             return;
         }
@@ -748,6 +797,9 @@ private:
         const auto type = typeOf(node);
         if (index.useHeaders) {
             inspect(node, owner, scope, depth);
+            return;
+        }
+        if (index.includeTests && index.script && type == "call_expression" && testBody(node, scope, depth)) {
             return;
         }
         if (callable(type)) {
@@ -979,6 +1031,7 @@ Index::Index(const QJsonObject& options, const SearchStop& observer) :
         native(language == "c" || language == "cpp"),
         script(scriptLanguage(language)),
         useHeaders(GrammarRules::handles(language)),
+        includeTests(options.value("operation") == "tests" || options.value("impact").toBool()),
         separator(native || language == "rust" ? "::" : ".")
 {
 }
@@ -1029,6 +1082,9 @@ void Index::resolve()
     QHash<std::pair<qsizetype, QString>, Candidates> nested;
     for (qsizetype i = 0; i < functions.size() && !stop.requested(); ++i) {
         const auto& fn = functions.at(i);
+        if (fn.synthetic) {
+            continue;
+        }
         const auto& file = files.at(fn.file);
         if (!fn.selfName.isEmpty()) {
             nested[{ fn.bodyScope, fn.selfName }].append(i);

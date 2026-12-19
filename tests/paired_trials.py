@@ -91,7 +91,10 @@ def collect(args):
     args.output.mkdir(parents=True, exist_ok=False)
     manifest = dict(client=version, model=args.model, package=str(args.package.resolve()),
                     cases=sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest())
-    if args.grammars or args.swap_grammars:
+    if args.impact:
+        from impact_trials import cases
+        manifest["impact"] = sha256(Path(__file__).with_name("impact_trials.py").read_bytes()).hexdigest()
+    elif args.grammars or args.swap_grammars:
         from grammar_trials import cases
         manifest["grammars"] = sha256(Path(__file__).with_name("grammar_trials.py").read_bytes()).hexdigest()
         if args.swap_grammars:
@@ -101,7 +104,9 @@ def collect(args):
     if args.settings:
         manifest["settings"] = sha256(args.settings.read_bytes()).hexdigest()
     (args.output / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    if "grammars" in manifest:
+    if "impact" in manifest:
+        runs = cases()
+    elif "grammars" in manifest:
         runs = grammar_scenarios(manifest, cases())
     else:
         runs = ((*trial, None) for trial in scenarios(manifest))
@@ -123,6 +128,7 @@ if __name__ == "__main__":
     parser.add_argument("--base-url", required=True, help="Local endpoint, optionally with a {variant} seed selector")
     parser.add_argument("--settings", type=Path, help="Private model and seed settings file to fingerprint")
     runs = parser.add_mutually_exclusive_group()
+    runs.add_argument("--impact", action="store_true", help="Run the stage 12 call and impact questions")
     runs.add_argument("--variants", type=Path, help="Follow-up JSON mapping selected tasks to two fresh prompts")
     runs.add_argument("--grammars", action="store_true", help="Run stage 11 language tasks instead of shared controls")
     runs.add_argument("--swap-grammars", action="store_true", help="Use the other wording and directory for each transport")

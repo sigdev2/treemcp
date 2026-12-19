@@ -64,6 +64,8 @@ Report both groups separately from `evidence.items` with paths and zero-based ro
 | One custom pattern | `structural_search` with a narrow capture | For uncertain syntax, inspect a shallow `syntax_tree` and use `query_validate` first. |
 | Independent custom patterns in the same files | One `batch_search` | Check each ID and retry only failed items. |
 | Callers or callees | One `callers` or `callees` at depth one | Ask for a choice on an ambiguous root. |
+| Related tests | One `tests` search through helpers | Cite each confirmed path. |
+| Change impact | One bounded `callers` with `impact: true` or `--impact` | Report affected files and scan limits. |
 | Execution path | One bounded multi-hop search | Expand only at a relevant boundary. |
 
 ## Code review and line counts
@@ -137,12 +139,19 @@ For coordinates shared between outlines and definitions request `explicitRanges:
 
 **Across files** keep `file` as the specified defining file and `scope` as the requested search area, even for a one-file budget. Use `.` only for the entire project. For .h always pass `language` or `--language` (`c` or `cpp`) with a local name. Only qualified targets like `Type::method` imply C++.
 
-**Which tests directly call a known function in this project?** Use one project-wide `callers` search. Skip test discovery and name lookups.
+**Direct callers** need one ordinary `callers` search at depth 1. Include all resolved call sites, including aliases.
 
-`{"projectRoot":"<root>","operation":"callers","file":"lib/api.py","scope":".","target":"refresh"}`
-`"<exe>" --workspace-root "<root>" search callers --file lib/api.py --scope . --target refresh`
+**Related tests** need one `tests` search. Keep production files and helpers in scope. Use depth 1 for direct tests only, otherwise the requested depth (default 3).
 
-Give confirmed test callers, paths and call-site rows, including aliases. Report clipping or partial coverage. Never infer exhaustiveness or other files from `scanned.files`.
+`{"projectRoot":"<root>","operation":"tests","file":"lib/api.py","scope":".","target":"refresh","depth":2}`
+`"<exe>" --workspace-root "<root>" search tests --file lib/api.py --scope . --target refresh --depth 2`
+
+**Change review** needs one `callers` with `impact: true`. Set the depth and file budget in that request. Include the changed file in the count. Stop at the budget.
+
+`{"projectRoot":"<root>","operation":"callers","impact":true,"file":"lib/api.py","scope":"lib","target":"refresh","depth":2,"maxFiles":2}`
+`"<exe>" --workspace-root "<root>" search callers --impact --file lib/api.py --scope lib --target refresh --depth 2 --max-files 2`
+
+For multiple changes or supplied byte ranges replace file and target with `changes` (repeat `--change` with one JSON object per change). Report each unmapped change. Use `evidence.affectedFiles` for impact. For each confirmed entry in `evidence.tests` or `evidence.impact`, follow `edgePath` indices through `edges` in order. Cite every call site with the caller's path and zero-based edge row. Separate hints and uncertain sites. State any file cap, partial scan or clipping. Static paths cannot establish runtime coverage or safety.
 
 For ambiguous targets present candidates and rows and ask for a choice.
 

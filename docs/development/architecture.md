@@ -119,7 +119,7 @@ wire check. Cancellation and deadline expiry follow the single-call policy.
 
 ## Call graphs
 
-A `callers` or `callees` search occupies one worker and one graph slot until publication or
+A `callers`, `callees` or `tests` search occupies one worker and one graph slot until publication or
 cleanup. It uses the same deadline, cancellation and wire checks as a single
 search. The scanner orders directory entries for graphs, definitions and metrics
 within the existing scan-wide entry limit. Read the root first and skip that exact
@@ -147,6 +147,20 @@ in separate lookup tables. Resolve once, then scan sites in stable order
 for each breadth-first level. A node index
 also marks a visited definition. Incoming and outgoing traversals share
 the same directed edges and never follow unresolved or ambiguous sites.
+
+For a change review, validate the entire list before opening the project.
+Map selectors and byte intervals while their defining file's tree is
+alive. Seed one reverse breadth-first search with the distinct mapped
+definitions in input order. Store the first incoming edge for each newly
+discovered definition. Charge the node, its route, a new affected path
+and the edge against the same output budget before exposing them.
+
+Test and impact searches give recognized framework callbacks and Zig test
+blocks their own caller nodes. These nodes cannot resolve as named callees.
+Keep the production graph intact, then select tests with a path to the root.
+Name and file hints consume remaining space after traversal and cannot
+extend a path. Ordinary calls keep their original closure boundaries.
+
 All analysis data belongs to this request. [Resolution and limits](../user/tools.md#trace-callers-and-callees)
 
 ## Planned search

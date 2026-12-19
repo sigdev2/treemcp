@@ -61,14 +61,17 @@ int main()
                               QStringLiteral("query_validate"),
                               QStringLiteral("node_at"),
                               QStringLiteral("outline"),
+                              QStringLiteral("tests"),
+                              QStringLiteral("callers"),
                               QStringLiteral("callees") })
     {
+        const bool graph = name == "tests" || name == "callers" || name == "callees";
         // Warm Qt resource and thread-local initialization before observing the next request.
         for (const bool measure : { false, true }) {
             const QByteArray identifier = measure ? "expected" : "warmup";
             const QByteArray source =
-                (name == "outline" || name == "callees" || name == "definitions" || name == "metrics")
-                ? "def " + identifier + "(): " + identifier + "()"
+                (name == "outline" || graph || name == "definitions" || name == "metrics")
+                ? "def " + identifier + "(): " + identifier + "()\ndef test_run(): " + identifier + "()"
                 : identifier;
             if (!file.open(QIODevice::WriteOnly) || file.write(source) != source.size()) {
                 return 1;
@@ -83,7 +86,7 @@ int main()
             } else {
                 args = query;
             }
-            const bool planned = name == "callees" || name == "outline" || name == "definitions" || name == "node_at" ||
+            const bool planned = graph || name == "outline" || name == "definitions" || name == "node_at" ||
                 name == "metrics";
             if (planned) {
                 args = { { "operation", name }, { "file", "source.py" }, { "projectRoot", directory.path() } };
@@ -96,9 +99,12 @@ int main()
                 } else if (name == "definitions") {
                     args.insert("details", true);
                     args.insert("kinds", QJsonArray { "class", "function", "variable" });
-                } else if (name == "callees") {
+                } else if (graph) {
                     args.insert("scope", ".");
                     args.insert("target", QString::fromLatin1(identifier));
+                    if (name == "callers") {
+                        args.insert("impact", true);
+                    }
                 }
             } else if (name == "query_validate") {
                 args.insert("explain", true);
@@ -137,7 +143,7 @@ int main()
                     data = data.value("evidence").toObject();
                 }
                 QJsonValue actual;
-                if (name == "callees") {
+                if (graph) {
                     actual = data.value("edges").toArray().at(0).toObject().value("spelling");
                 } else if (name == "definitions") {
                     const auto items = data.value("items").toArray();

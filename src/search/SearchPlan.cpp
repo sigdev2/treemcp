@@ -230,6 +230,42 @@ QJsonObject selectLanguage(QJsonObject& args, const SearchCatalog::Spec& spec)
     return {};
 }
 
+QJsonObject selectChanges(QJsonObject& args, const SearchCatalog::Spec& spec)
+{
+    if (!args.value("impact").toBool() || !args.contains("scope") || args.contains("file") || args.contains("target") ||
+        args.contains("signature") || args.contains("startByte"))
+    {
+        return failure("invalid", "changes requires impact and scope instead of a single call root");
+    }
+    QJsonArray changes;
+    for (const auto value : args.value("changes").toArray()) {
+        auto change = value.toObject();
+        const bool target = change.contains("target");
+        const bool range = change.contains("endByte");
+        if ((range &&
+             (target || !change.contains("startByte") ||
+              change.value("startByte").toInt() >= change.value("endByte").toInt())) ||
+            (!target && (change.contains("signature") || !change.contains("startByte"))))
+        {
+            return failure("invalid", "Expected a declaration selector or a nonempty startByte/endByte range");
+        }
+        if (const auto error = DeclarationSelector::normalize(change); !error.isEmpty()) {
+            return failure("invalid", error);
+        }
+        auto selection = change;
+        if (args.contains("language")) {
+            selection.insert("language", args.value("language"));
+        }
+        if (const auto error = selectLanguage(selection, spec); !error.isEmpty()) {
+            return error;
+        }
+        args.insert("language", selection.value("language"));
+        changes.append(change);
+    }
+    args.insert("changes", changes);
+    return {};
+}
+
 QJsonObject selectInputs(QJsonObject& args, const SearchCatalog::Spec& spec)
 {
     using SearchCatalog::Input;
@@ -237,6 +273,12 @@ QJsonObject selectInputs(QJsonObject& args, const SearchCatalog::Spec& spec)
     const bool scope = args.contains("scope");
     switch (spec.input) {
     case Input::CallRoot:
+        if (args.contains("changes")) {
+            if (const auto error = selectChanges(args, spec); !error.isEmpty()) {
+                return error;
+            }
+            break;
+        }
         if (!file || !scope || !args.contains("target")) {
             return failure("invalid", "Calls require file, scope and target");
         }
@@ -310,6 +352,9 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
     const auto op = spec->operation;
     const bool scope = args.contains("scope");
     const bool details = args.value("details").toBool();
+    if (op == Op::Tests && !args.contains("depth")) {
+        args.insert("depth", 3);
+    }
     const auto invalid = [](const QString& message) { return failure("invalid", message); };
     for (const auto& field : SearchCatalog::options()) {
         const auto key = QString::fromLatin1(field.field);
@@ -328,6 +373,9 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
     }
     args.insert("strategy", QString::fromLatin1(spec->strategy));
     args.insert("fields", QString::fromLatin1(spec->fields));
+    if (args.value("impact").toBool()) {
+        args.insert("fields", "impact");
+    }
     if (op == Op::NodeAt) {
         if (args.contains("row") != args.contains("column") || args.contains("row") == args.contains("startByte")) {
             return invalid("node_at requires either startByte or both row and column");

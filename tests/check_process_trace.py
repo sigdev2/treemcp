@@ -8,7 +8,7 @@ import re
 from check_read_only import drop_write_override, exercise
 
 
-EXPECTED_READS = 11  # Six symbol searches, one syntax tree and two pairs of single and batch searches.
+EXPECTED_READS = 13  # Eight symbol searches, one syntax tree and two pairs of single and batch searches.
 WRITE_CHUNK = 16 * 1024  # StdioServer::writeChunk splits large replies such as tools/list.
 
 

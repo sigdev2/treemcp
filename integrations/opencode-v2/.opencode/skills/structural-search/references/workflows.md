@@ -239,6 +239,25 @@ scope, filters and supported syntax.
 {"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"definitions","language":"python","scope":"src","kinds":"function","maxMatches":1}}
 ```
 
+### Find related tests or review a change
+
+Search both implementation and test files. For related tests follow
+`evidence.tests[].edgePath` from test to target and cite the caller file
+and edge row at every step. In this example `other.clear` is unresolved.
+There is no confirmed test path. Leave coverage open.
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"tests","file":"navigation/cache.h","target":"Cache::clear","scope":"navigation","depth":2}}
+```
+
+For impact, the two paths are `reset` to `Cache::clear` and `main` via
+`reset`. Both calls start on row 4 of their respective caller files.
+Match changes in input order and flag any that could not be mapped.
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"callers","impact":true,"scope":"navigation","changes":[{"file":"navigation/cache.h","target":"Cache::clear","startByte":79}],"depth":2}}
+```
+
 ## More calls in a POSIX shell
 
 Set `project_root` to the absolute editor root in each shell session as in
@@ -367,5 +386,16 @@ JSON
 JSON
 "${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
 {"operation":"definitions","language":"python","scope":"src","kinds":"function","maxMatches":1}
+JSON
+```
+
+### Test paths and affected files
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"tests","file":"navigation/cache.h","target":"Cache::clear","scope":"navigation","depth":2}
+JSON
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"callers","impact":true,"scope":"navigation","changes":[{"file":"navigation/cache.h","target":"Cache::clear","startByte":79}],"depth":2}
 JSON
 ```

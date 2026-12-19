@@ -45,6 +45,9 @@ def check(package, tmp):
     api = project / "api.py"
     api.write_text("def target(): pass\n")
     api.chmod(0o666)
+    test = project / "test_api.py"
+    test.write_text("from api import target\ndef test_one(): target()\n")
+    test.chmod(0o644)
     for ext, source, *_ in LANGUAGES.values():
         fixture = project / f"api.{ext}"
         fixture.write_bytes(source.encode())
@@ -82,6 +85,13 @@ def check(package, tmp):
         result = call(2, "tools/call", dict(name="symbol_search", arguments=dict(
             projectRoot="/work", operation="outline", file="api.py")))["structuredContent"]
         assert result["status"] == "complete" and result["evidence"]["entries"][0]["name"] == "target", result
+        for ident, args in [(20, dict(operation="tests", file="api.py", target="target")),
+                            (21, dict(operation="callers", impact=True,
+                                      changes=[dict(file="api.py", startByte=4, endByte=10)]))]:
+            data = call(ident, "tools/call", dict(name="symbol_search", arguments=dict(
+                projectRoot="/work", scope="test_api.py", **args)))["structuredContent"]
+            assert data["status"] == "complete" and data["scanned"]["treeBuilds"] == 2
+            assert data["evidence"]["tests" if ident == 20 else "impact"][-1]["edgePath"] == [0]
         for ident, (ext, _, leaf, run, _) in enumerate(LANGUAGES.values(), 10):
             result = call(ident, "tools/call", dict(name="symbol_search", arguments=dict(
                 projectRoot="/work", operation="outline", file=f"api.{ext}")))["structuredContent"]

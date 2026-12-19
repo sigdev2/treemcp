@@ -55,6 +55,10 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                                   {"operation": "metrics", "scope": ".", "language": "python", "totalsOnly": True},
                                   {"operation": "outline", "language": "cpp", "file": "example.h"},
                                   {"operation": "callers", "target": "answer", "file": "example.py", "scope": ["."]},
+                                  {"operation": "tests", "target": "answer", "file": "example.py", "scope": "."},
+                                  {"operation": "callers", "impact": True, "scope": ".",
+                                   "changes": [{"file": "example.py", "target": "answer"},
+                                               {"file": "example.py", "startByte": 0, "endByte": 3}]},
                                   {"operation": "callees", "target": "answer", "file": "example.py", "scope": ["."]}],
                 "structural_search": [
                     {"language": "python", "source": source, "query": query},
@@ -101,7 +105,7 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                     assert json.loads(result.content[0].text) == result.structuredContent
                     if tool.name == "symbol_search":
                         # The sole function returns a literal and has no callers.
-                        empty = args["operation"] in ("callers", "callees")
+                        empty = args["operation"] in ("callers", "callees", "tests")
                         assert result.structuredContent["status"] == ("empty" if empty else "complete"), args
                         assert result.structuredContent["absenceSupported"] == empty
                         other = dict(args, projectRoot=str(root.parent))
@@ -143,6 +147,22 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                         assert result.structuredContent == expected, result
                         assert not outputs.is_valid({"matches": False, "workspaceId": identifier})
                         assert not outputs.is_valid({"matches": True})
+                if tool.name == "symbol_search":
+                    args = dict(operation="tests", file="spec.js", target="answer", scope="spec.js",
+                                projectRoot=str(workspace))
+                    inputs.validate(args)
+                    paths = (await client.call_tool(tool.name, args)).structuredContent
+                    outputs.validate(paths)
+                    assert paths["evidence"]["tests"] == [
+                        dict(reason="helper", node=2, edgePath=[1, 0], hops=2, detection="callback")]
+                    args = dict(operation="callers", impact=True, scope="spec.js", projectRoot=str(workspace),
+                                changes=[dict(file="spec.js", target="answer"),
+                                         dict(file="spec.js", startByte=0, endByte=1, deleted=True)])
+                    inputs.validate(args)
+                    review = (await client.call_tool(tool.name, args)).structuredContent
+                    outputs.validate(review)
+                    assert review["status"] == "partial" and not review["absenceSupported"]
+                    assert review["evidence"]["changes"] == [dict(status="mapped", node=0), dict(status="deleted")]
                 if tool.name == "batch_search":
                     batch = examples[tool.name][0]
                     bad = dict(batch, workspaceId=identifier, queries=[dict(batch["queries"][0], workspaceId=identifier)])
@@ -164,6 +184,8 @@ if __name__ == "__main__":
         workspace.mkdir()
         (workspace / "example.py").write_text("def answer():\n    return 42\n", encoding="utf-8")
         (workspace / "example.h").write_text("struct Box { int get() const; };\n", encoding="utf-8")
+        (workspace / "spec.js").write_text('function answer() {}\nfunction helper() { answer(); }\n'
+                                           'test("via", () => helper());\n', encoding="utf-8")
         for mode in ("project", "multi-project"):
             asyncio.run(check(Path(sys.argv[1]), workspace, mode))
     print(f"MCP Python SDK {version('mcp')}: discovery and schemas for all tools in both workspace modes passed")

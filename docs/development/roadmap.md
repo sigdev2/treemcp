@@ -301,7 +301,7 @@ use fell 12.0% overall, with most savings on scoped line counts.
 
 The checkboxes here track the [shared checks](testing.md#shared-checks-for-stages-1115)
 and their [initial results](shared-trials.md) on the current API. Stages
-12–15 remain planned. Repeat these checks and the
+13–15 remain planned. Repeat these checks and the
 [post-MVP checks](testing.md#post-mvp-acceptance) for each stage with its
 own fixtures before marking it complete. The [user guide](../user/tools.md)
 and runtime discovery describe the shipped API.
@@ -429,28 +429,33 @@ results and local model tasks. These are the minimum language-specific cases.
 
 ## 12. Find related tests and assess change impact
 
-- [ ] Extend `callers` with optional impact details. Reuse `file`, `scope`,
+The [search reference](../user/tools.md#find-related-tests) describes the
+supported test syntax and the limits of static paths. [Stage 12 verification](impact-trials.md)
+covers all sixteen grammars. Both the answer and the route passed for all
+12 new tasks and all 30 shared controls on the candidate.
+
+- [x] Extend `callers` with optional impact details. Reuse `file`, `scope`,
   `target`, `signature` or `startByte`, `depth` and existing graph budgets.
   Return direct and transitive callers with minimum hop counts, an example
   shortest path through the returned edges and affected files. Keep each
   call site and expand a definition once, including cycles and diamonds.
-- [ ] Add a `tests` operation using the same root selection and reverse
+- [x] Add a `tests` operation using the same root selection and reverse
   traversal. Search production and test files in the requested scope before
   filtering test candidates. Recognize documented language-specific test
   functions, attributes, annotations, test blocks and framework callbacks.
   Report the test location, path to the target and reason for selection.
   Distinguish direct calls, paths through helpers and weaker name or file
   hints. Keep unresolved or ambiguous sites out of confirmed paths.
-- [ ] Accept explicit changed declaration locations or caller-supplied
+- [x] Accept explicit changed declaration locations or caller-supplied
   changed ranges for a bounded impact request. Match ranges to enclosing
   declarations. Report unmapped or stale locations, including deleted code
   absent from current files. Leave version control and test execution to
   the client. Do not infer runtime coverage or safety from an empty graph.
-- [ ] Test homonyms, aliases, unused imports, unrelated tests in matching
+- [x] Test homonyms, aliases, unused imports, unrelated tests in matching
   files, test helpers, anonymous callbacks, recursion, ignored tests,
   repeated changes and budget exhaustion. Check both missed tests and
   false positives against hand-labelled candidates.
-- [ ] Teach and verify three routes on the local model. Use ordinary
+- [x] Teach and verify three routes on the local model. Use ordinary
   `callers` for direct callers, `tests` for related tests and one bounded
   impact request for a change review. Require evidence for every confirmed
   path and an explicit qualification for incomplete scans.

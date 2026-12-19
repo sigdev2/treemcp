@@ -257,6 +257,7 @@ def check(binary, root, request):
         "node_at": (dict(startByte=4), ["--start-byte", "4"]),
         "metrics": (dict(details=True), ["--details"]),
         "callers": (dict(scope="src", target="dispatch"), ["--scope", "src", "--target", "dispatch"]),
+        "tests": (dict(scope="src", target="dispatch"), ["--scope", "src", "--target", "dispatch"]),
         "callees": (dict(scope="src", target="dispatch"), ["--scope", "src", "--target", "dispatch"]),
     }
     assert all(set(entry["operations"]) == previews.keys() for entry in languages)
@@ -265,7 +266,7 @@ def check(binary, root, request):
         options = [operation, "--file", "src/b.py", "--language", "python", *flags]
         preview = call(dict(args, dryRun=True), "planned")
         assert search(*options, "--dry-run") == preview
-        actual = call(args, "empty" if operation in ("callers", "callees") else "complete")
+        actual = call(args, "empty" if operation in ("callers", "callees", "tests") else "complete")
         assert search(*options) == actual and preview["plan"] == actual["plan"]
     unsupported = dict(operation="definitions", language="c", file="absent.h", kinds="method")
     for dry in (True, False):

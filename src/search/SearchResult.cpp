@@ -33,12 +33,16 @@ QJsonObject finish(const QJsonObject& plan, QJsonObject data, SearchCatalog::Ope
     using Op = SearchCatalog::Operation;
     if (plan.contains("items") || operation == Op::Metrics) {
         evidence = data.value("evidence").toObject();
-    } else if (operation == Op::Callers || operation == Op::Callees) {
-        for (const auto* key : { "nodes", "edges", "ambiguous", "unresolved" }) {
+    } else if (operation == Op::Callers || operation == Op::Callees || operation == Op::Tests) {
+        for (const auto* key :
+             { "nodes", "edges", "ambiguous", "unresolved", "impact", "affectedFiles", "tests", "hints", "changes" })
+        {
             evidence.insert(key, data.value(key));
         }
         unresolved = !data.value("unresolved").toArray().isEmpty() || !data.value("ambiguous").toArray().isEmpty();
-        empty = data.value("edges").toArray().isEmpty() && !unresolved;
+        empty = !unresolved &&
+            (operation == Op::Tests ? data.value("tests").toArray().isEmpty() && data.value("hints").toArray().isEmpty()
+                                    : data.value("edges").toArray().isEmpty());
     } else if (operation == Op::Outline || operation == Op::NodeAt) {
         data.insert(
             "scope",

@@ -69,12 +69,19 @@ treemcp --workspace-root "$project_root" search outline --file src/worker.py
 treemcp --workspace-root "$project_root" search outline --item src/worker.py --item src/task.py --explicit-ranges
 treemcp --workspace-root "$project_root" search callers --language cpp --file navigation/cache.h --scope navigation --target Cache::clear
 treemcp --workspace-root "$project_root" search callees --file navigation/start.cpp --scope navigation --target main --depth 2
+treemcp --workspace-root "$project_root" search tests --file checks/api.py --scope checks --target refresh --depth 2
+treemcp --workspace-root "$project_root" search callers --impact --scope navigation --depth 2 --change '{"file":"navigation/cache.h","target":"Cache::clear"}'
 ```
 
 Use the second result's path and byte position for the third command if
 the question requires syntax context. Alternatively pass `--start-byte`
 from the hit in place of both `--row` and `--column`. For unsupported kinds
 check `treemcp call languages`. A partial scan may have missed definitions.
+
+For related tests keep helper modules in scope. Report the test and each
+call site in its `edgePath`. For impact, repeat `--change` for other
+declarations or current UTF-8 byte ranges. A partial result may omit
+affected files. Leave version control and execution to the client.
 
 The grouped outline returns IDs `"1"` and `"2"` in `evidence.results`.
 With `--explicit-ranges` select a call target by `declarationRange.startByte`

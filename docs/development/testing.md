@@ -80,8 +80,9 @@ plan boundary, the 16-entry diagnostic limit and evidence from files beyond
 the displayed path list. `search.queries` checks the shipped examples, including
 the method-to-node sequence. `scheduler.stdio-gates` fills the admission
 budget with a node lookup, six definition kinds and competing work.
-The read-only trace checks the advertised hints and expects eleven source
-reads, including one for each of the six `symbol_search` operations.
+The read-only trace checks the advertised hints and expects thirteen source
+reads, including one for each of the seven `symbol_search` operations and
+one for an impact request with overlapping changes.
 On a [profiling build](search-performance.md#profile-a-test-build),
 `benchmark.serialization` verifies that recording suppresses the hints
 and `package.reject-profile` checks the CPack refusal.
@@ -301,6 +302,17 @@ baseline scores for that comparison. Freeze both baseline sets before
 testing a revised skill. Keep earlier failures in the report and show
 which wording caused them. Publish only sanitized counts, costs, timings
 and limitations.
+
+For stage 12, repeat the paired collection with `--impact` on both packages
+and new output directories. The [task inventory](../../tests/impact_trials.py)
+specifies the answers and the accepted one-call plans. For each prompt
+verify caller files, zero-based edge rows, every intermediate function and
+the two-file limit where requested. The original installation lacks test
+selection and impact details. Score its answers independently and count
+only a verified operation as an accepted route. The offline graph fixtures
+in `search.graph` exercise all sixteen grammars.
+Add `--impact` to the candidate runtime matrix for repeated changes and
+test searches under graph pressure.
 
 ## Sanitizers and fuzzing
 

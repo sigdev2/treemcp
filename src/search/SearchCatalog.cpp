@@ -8,12 +8,13 @@
 namespace treemcp::SearchCatalog {
 namespace {
 using Op = Operation;
-constexpr Operations GRAPH { Op::Callers, Op::Callees };
+constexpr Operations GRAPH { Op::Callers, Op::Callees, Op::Tests };
 constexpr auto SCOPED = GRAPH | Op::Definitions | Op::Metrics;
 constexpr auto ALL = SCOPED | Op::Outline | Op::NodeAt;
 constexpr Spec SPECS[] = { { Op::Outline, "outline", Input::FileOrItems, "file_skeleton", "signatures" },
                            { Op::Callers, "callers", Input::CallRoot, "call_graph", "calls" },
                            { Op::Callees, "callees", Input::CallRoot, "call_graph", "calls" },
+                           { Op::Tests, "tests", Input::CallRoot, "call_graph", "tests" },
                            { Op::Definitions, "definitions", Input::FileOrScope, "structural_search", "names" },
                            { Op::NodeAt, "node_at", Input::File, "node_at", "syntax" },
                            { Op::Metrics, "metrics", Input::FileOrScope, "file_metrics", "summary" } };
@@ -93,13 +94,19 @@ const QList<SearchOption>& options()
           Value::Number,
           0 },
         { "target", "target", "Name of the caller or callee to start from.", GRAPH },
+        { "impact", "impact", "Show shortest paths and affected files for callers.", Op::Callers, Value::Flag },
+        { "change",
+          "changes",
+          "Changed declaration or range as a JSON object. Repeat for callers --impact instead of --file and --target.",
+          Op::Callers,
+          Value::Change },
         { "signature", "signature", "Select an overload by signature.", GRAPH },
         { "start-byte",
           "startByte",
           "UTF-8 byte offset for node_at or declaration start for calls.",
           GRAPH | Op::NodeAt,
           Value::Number },
-        { "depth", "depth", "Call depth (default: 1).", GRAPH, Value::Number, 1 },
+        { "depth", "depth", "Call depth (tests default to 3, other calls to 1).", GRAPH, Value::Number, 1 },
         { "include",
           "include",
           "Include matching files. Repeat for more patterns.",
@@ -185,6 +192,7 @@ bool matchesSchema(const QJsonObject& properties)
                 return false;
             }
             break;
+        case Value::Change:
         case Value::Item:
             if (type != "array" || field.value("items").toObject().value("type") != "object") {
                 return false;

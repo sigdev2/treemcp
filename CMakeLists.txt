@@ -58,6 +58,7 @@ add_library(treemcp_core STATIC
     src/search/FileGroup.cpp
     src/search/CallGraph.cpp
     src/search/GraphIndex.cpp
+    src/search/TestDiscovery.cpp
     src/search/FileSkeleton.cpp
     src/search/GrammarRules.cpp
     src/search/Matches.cpp
@@ -111,7 +112,8 @@ install(FILES assets/TreeMCP-logo.png DESTINATION "${CMAKE_INSTALL_DOCDIR}/asset
 install(FILES docs/README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
 install(DIRECTORY docs/user docs/development DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
 install(DIRECTORY tests/fixtures/opencode DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")
-install(FILES tests/check_opencode.py tests/paired_trials.py tests/score_trials.py tests/trial_cases.py tests/grammar_trials.py
+install(FILES tests/check_opencode.py tests/paired_trials.py tests/score_trials.py tests/trial_cases.py
+              tests/grammar_trials.py tests/impact_trials.py
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests")
 install(FILES tests/fixtures/workspace-ignore.json tests/fixtures/trial-variants.json
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")

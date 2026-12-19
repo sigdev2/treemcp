@@ -242,6 +242,17 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode, qsizety
                     offset.insert("maximum", maxFileBytes);
                     fields.insert(key, offset);
                 }
+                auto changes = fields.value("changes").toObject();
+                auto item = changes.value("items").toObject();
+                auto selectors = item.value("properties").toObject();
+                for (const auto* key : { "startByte", "endByte" }) {
+                    auto offset = selectors.value(key).toObject();
+                    offset.insert("maximum", maxFileBytes);
+                    selectors.insert(key, offset);
+                }
+                item.insert("properties", selectors);
+                changes.insert("items", item);
+                fields.insert("changes", changes);
             };
             setOffsetLimit(properties);
             auto kinds = properties.value("kinds").toObject();

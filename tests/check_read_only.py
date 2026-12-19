@@ -104,10 +104,14 @@ def exercise(program, prefix=()):
                 assert outline["evidence"]["entries"][0]["name"] == "expected" and outline["status"] == "complete"
                 planned = call("symbol_search", operation="definitions", **selected_file)
                 assert planned["status"] == "complete" and planned["scanned"]["treeBuilds"] == 1
-                for operation in ("callers", "callees"):
+                for operation in ("callers", "callees", "tests"):
                     graph = call("symbol_search", operation=operation, scope=".", target="expected", **selected_file)
                     assert graph["scanned"]["filesRead"] == 1
                     assert graph["evidence"]["edges"] == [] and graph["status"] == "empty"
+                impact = call("symbol_search", operation="callers", impact=True, scope=".", projectRoot=str(root),
+                              changes=[dict(file=source.name, target="expected"), dict(file=source.name, startByte=0, endByte=1)])
+                assert impact["scanned"]["filesRead"] == 1 and impact["evidence"]["affectedFiles"] == [source.name]
+                assert impact["evidence"]["changes"] == [dict(status="mapped", node=0)] * 2
                 mismatch = call("symbol_search", operation="outline", projectRoot=str(outside), file=source.name)
                 assert mismatch["status"] == "projectMismatch" and "scanned" not in mismatch
                 tree = call("syntax_tree", language="python", path=source.name, **selection)

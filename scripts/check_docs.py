@@ -42,6 +42,8 @@ def check_examples(root, binary, project):
         "lib/reset.cpp": "void reset() { Cache::clear(); }",
         "app/main.cpp": "int leaf(){ return 0; } int run(){ return leaf(); } int main(){ return run(); }",
         "src/api.py": "from src.worker import Worker\ndef answer(): Worker.refresh(None)\n",
+        "checks/api.py": "def refresh(): pass\n",
+        "checks/test_api.py": "from checks.api import refresh\ndef helper(): refresh()\ndef test_ui(): helper()\n",
         "docs/example.py": "example = 1",
     }.items():
         file = project / path
@@ -128,6 +130,14 @@ def check_examples(root, binary, project):
             if {item["kind"]: {(m["path"], m["name"]) for m in item["matches"]}
                     for item in evidence["items"]} != expected:
                 raise ValueError(data)
+        elif operation == "tests":
+            test, = evidence["tests"]
+            if test["edgePath"] != [1, 0] or evidence["nodes"][test["node"]]["qualifiedName"] != "test_ui":
+                raise ValueError(data)
+        elif data["plan"].get("impact"):
+            if ([r["hops"] for r in evidence["impact"]] != [0, 1, 2]
+                    or evidence.get("changes", []) != [dict(node=0, status="mapped")]*len(data["plan"].get("changes", []))):
+                raise ValueError(data)
         elif operation in ("callers", "callees"):
             path = data["plan"]["file"]
             expected = {
@@ -148,7 +158,7 @@ def check_examples(root, binary, project):
 
     user = root / "docs/user"
     cli = root / "integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md"
-    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (18, 7)), (cli, (10, 0))]:
+    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (21, 8)), (cli, (12, 0))]:
         text = page.read_text(encoding="utf-8")
         commands = [line for block in re.findall(r"^```sh\n(.*?)^```$", text, re.M | re.S)
                     for line in block.splitlines() if line.startswith(("treemcp ", "echo "))]

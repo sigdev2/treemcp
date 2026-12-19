@@ -115,6 +115,12 @@ def check(program, root):
                               "--start-byte", str(offset)], capture_output=True, check=True, timeout=30)
         assert result == json.loads(cli.stdout) and result["status"] == "complete"
         assert result["evidence"]["nodes"][1]["qualifiedName"] == "caller"
+        impact = dict(graph["arguments"], impact=True, changes=[
+            dict(file="large.py", startByte=offset, endByte=offset+3)])
+        for key in ("file", "target", "startByte"):
+            del impact[key]
+        review = request("tools/call", dict(name="symbol_search", arguments=impact))["structuredContent"]
+        assert review["evidence"]["impact"][1]["edgePath"] == [0], review
         write(root, "large.py", b"a=b\n" * (8*MIB))
         write(root, "root.py", "def run(): pass\n")
         trace = dict(operation="callees", file="root.py", target="run", scope="large.py", projectRoot=str(root))

@@ -14,7 +14,8 @@ enum class Operation {
     Callees = 4,
     Definitions = 8,
     NodeAt = 16,
-    Metrics = 32
+    Metrics = 32,
+    Tests = 64
 };
 using Operations = QFlags<Operation>;
 
@@ -38,7 +39,8 @@ enum class Value {
     List,
     Number,
     Flag,
-    Item
+    Item,
+    Change
 };
 enum class Requirement {
     None,

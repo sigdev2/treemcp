@@ -72,6 +72,8 @@ def check(root, image):
         "metrics": (dict(file=worker, details=True), ["--file", worker, "--details"]),
         "callers": (dict(file="navigation/cache.h", target="Cache::clear", scope="navigation"),
                     ["--file", "navigation/cache.h", "--target", "Cache::clear", "--scope", "navigation"]),
+        "tests": (dict(file=worker, target="Worker.refresh", scope="src"),
+                  ["--file", worker, "--target", "Worker.refresh", "--scope", "src"]),
         "callees": (dict(file=worker, target="Worker.refresh", scope="."),
                     ["--file", worker, "--target", "Worker.refresh", "--scope", "."]),
     }
@@ -129,13 +131,18 @@ def check(root, image):
                 result = call(2 * index + 1, "symbol_search", request)
                 if (preview != dict(plan=result["plan"], status="planned", next="execute", absenceSupported=False)
                         or result["plan"]["operation"] != operation
-                        or result["status"] != ("empty" if operation == "callees" else "complete")
+                        or result["status"] != ("empty" if operation in ("callees", "tests") else "complete")
                         or result["absenceSupported"] != (result["status"] == "empty")):
                     raise ValueError(f"Unexpected packaged plan or status: {preview}, {result}")
                 results[operation] = result
             group = dict(operation="outline", items=[dict(id="1", file=worker), dict(id="2", file="src/task.py")],
                          explicitRanges=True)
             totals = dict(operation="metrics", language="python", scope="src", totalsOnly=True)
+            change = dict(file="navigation/cache.h", target="Cache::clear", startByte=79)
+            impact = dict(operation="callers", scope="navigation", impact=True, changes=[change], depth=2)
+            affected = call(52, "symbol_search", dict(impact, projectRoot=str(workspace)))
+            if [item["edgePath"] for item in affected["evidence"]["impact"]] != [[], [0], [1, 0]]:
+                raise ValueError("Incorrect impact paths")
             grouped = call(50, "symbol_search", dict(group, projectRoot=str(workspace)))
             summary = call(51, "symbol_search", dict(totals, projectRoot=str(workspace)))
             explain_args = dict(language="python", query="(_) @item", explain=True)
@@ -172,6 +179,7 @@ def check(root, image):
         if direct != results[operation] or cli != direct:
             raise ValueError(f"Packaged search, call and MCP results differ for {operation}")
     for request, flags, expected in (
+        (impact, ["callers", "--scope", "navigation", "--impact", "--change", json.dumps(change), "--depth", "2"], affected),
         (group, ["outline", "--item", worker, "--item", "src/task.py", "--explicit-ranges"], grouped),
         (totals, ["metrics", "--language", "python", "--scope", "src", "--totals-only"], summary),
     ):

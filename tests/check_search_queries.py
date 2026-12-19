@@ -398,6 +398,13 @@ def check_skill_examples(executable):
         match, = functions["matches"]
         assert not functions["absenceSupported"] and functions["status"] == "clipped"
         assert (match["path"], match["name"], match["range"]["startRow"]) == ("src/task.py", "dispatch", 0)
+        _, related = example("symbol_search")
+        assert related["unresolvedDispatch"] and not related["evidence"]["tests"]
+        _, change = example("symbol_search")
+        review = change["evidence"]
+        assert review["changes"] == [dict(status="mapped", node=0)]
+        assert [route["edgePath"] for route in review["impact"]] == [[], [0], [1, 0]]
+        assert review["affectedFiles"] == ["navigation/cache.h", "navigation/jobs.cpp", "navigation/start.cpp"]
         assert not examples and not commands, (examples, commands)
 
         # Every inline MCP search must work as written after expanding placeholders.
@@ -414,7 +421,7 @@ def check_skill_examples(executable):
             result = request("tools/call", dict(name="symbol_search", arguments=preview))["structuredContent"]
             assert result["status"] == "planned" and result["plan"]["operation"] == args["operation"], result
             operations.add(args["operation"])
-        assert operations == {"definitions", "node_at", "outline", "metrics", "callers", "callees"}
+        assert operations == {"definitions", "node_at", "outline", "metrics", "callers", "callees", "tests"}
 
         # Check the combined inventory and the two explicit single-kind examples.
         section = skill.split("### Python classes and functions together\n", 1)[1].split("\n## ", 1)[0]

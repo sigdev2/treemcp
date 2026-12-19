@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 from check_workspace import span, wire_session, write
+from impact_cases import changed_locations, frameworks, reverse_graph
 
 
 def edges(graph, names, expected):
@@ -748,6 +749,9 @@ def check(program, root, request, sizes):
     import_bindings(root, call)
     accessors(root, call)
     budgets(root, call)
+    frameworks(root, call)
+    reverse_graph(root, call)
+    changed_locations(root, call, program)
 
 
 if __name__ == "__main__":
