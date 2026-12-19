@@ -358,11 +358,11 @@ def check_skill_examples(executable):
         assert lookup["evidence"]["ancestors"][0]["type"] == "function_definition"
         assert not examples and not commands, (examples, commands)
 
-        # The skill's combined inventory must work in one call on either interface.
+        # Check the combined inventory and the two explicit single-kind examples.
         skill = (guides.parent / "SKILL.md").read_text(encoding="utf-8")
         section = skill.split("### Python classes and functions together\n", 1)[1].split("\n## ", 1)[0]
-        payload, = re.findall(r"`(\{.*?\})`", section)
-        command, = re.findall(r'`("<exe>" .+?)`', section)
+        single, payload = re.findall(r"`(\{.*?\})`", section)
+        classes, functions, command = re.findall(r'`("<exe>" .+?)`', section)
         args = json.loads(payload)
         assert args == dict(operation="definitions", language="python", scope="src")
         words = shlex.split(command)
@@ -373,6 +373,16 @@ def check_skill_examples(executable):
         assert result == json.loads(cli_result) and result["status"] == "complete"
         assert {item["kind"]: [hit["name"] for hit in item["matches"]]
                 for item in result["evidence"]["items"]} == {"class": ["Worker"], "function": ["dispatch", "refresh"]}
+        assert json.loads(single) == dict(args, kinds="class")
+        with wire_session(executable, root, "--max-batch-queries", "1") as (_, _, limited):
+            for cmd, item in zip((classes, functions), result["evidence"]["items"]):
+                words = shlex.split(cmd)
+                assert words[:5] == ["<exe>", "--workspace-root", "<root>", "--max-batch-queries", "1"]
+                one = dict(json.loads(single), kinds=item["kind"], projectRoot=str(root))
+                reply = limited("tools/call", dict(name="symbol_search", arguments=one))
+                output = subprocess.check_output([executable, "--workspace-root", root, *words[3:]], timeout=10)
+                data = reply["structuredContent"]
+                assert data == json.loads(output) and data["evidence"]["items"] == [item], data
 
 
 if __name__ == "__main__":

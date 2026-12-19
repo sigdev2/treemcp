@@ -235,12 +235,14 @@ def lookup_boundaries(root, call):
     source = "function leaf(){} function run(){ {let leaf=other; var f=()=>leaf()} f() }"
     assert graph("binding.js", source)["nodes"][1]["qualifiedName"] == "run.f"
     assert graph("binding.js", source, "run.f")["unresolved"][0]["reason"] == "shadowed"
-    for file, source in [
-        ("closure.rs", "fn leaf(){} fn run(){ let _cb = || leaf(); }"),
-        ("gen.js", "function leaf(){} function run(){const f = function*(){yield leaf()}}"),
-    ]:
-        assert not graph(file, source)["edges"]
-        assert not graph(file, source, "leaf", "callers")["edges"]
+    source = "fn leaf(){} fn run(){ let _cb = || leaf(); }"
+    assert not graph("closure.rs", source)["edges"]
+    assert not graph("closure.rs", source, "leaf", "callers")["edges"]
+    source = "function leaf(){} function run(){const f = function*(){yield leaf()}}"
+    assert not graph("gen.js", source)["edges"]
+    result = graph("gen.js", source, "leaf", "callers")
+    edge, = result["edges"]
+    assert result["nodes"][edge["caller"]]["qualifiedName"] == "run.f"
 
     for file, source, target in [
         ("space.cpp", "namespace n {void leaf(){}} void run(){n :: leaf();}", "n::leaf"),
@@ -382,6 +384,76 @@ def declaration_scopes(root, call):
     assert callees(graph("A.java")) == [("leaf", "A.leaf")]
 
 
+def binding_cases(root, call):
+    def graph(file, target="run", incoming=False, **options):
+        return call(dict(file=file, target=target, operation="callers" if incoming else "callees", **options),
+                    "complete")["evidence"]
+
+    def links(result):
+        return [(result["nodes"][edge["caller"]]["qualifiedName"], result["nodes"][edge["callee"]]["qualifiedName"])
+                for edge in result["edges"]]
+
+    def shadowed(result):
+        assert not result["edges"] and [s["reason"] for s in result["unresolved"]] == ["shadowed"], result
+
+    for ret in ("int", "int&", "int&&"):
+        write(root, "ref.cpp", f"void leaf(){{}} {ret} run(void (*leaf)()){{static int n; leaf(); return ({ret})n;}}")
+        shadowed(graph("ref.cpp"))
+        shadowed(graph("ref.cpp", "leaf", True))
+    write(root, "ctor.cpp", "void leaf(){} struct C {C() try {leaf();} catch(...){leaf();}};")
+    for result in (graph("ctor.cpp", "C::C"), graph("ctor.cpp", "leaf", True)):
+        assert links(result) == [("C::C", "leaf")] * 2
+    write(root, "E.java", "enum E {A {public void run(){leaf();}}; public abstract void run(); static void leaf(){} }")
+    assert links(graph("E.java", "E.A.run")) == [("E.A.run", "E.leaf")]
+    for file, source in [("paren.c", "void leaf(void){} void run(void){ ((leaf))(); }"),
+                         ("paren.py", "def leaf(): pass\ndef run(): (leaf)()\n")]:
+        write(root, file, source)
+        for result in (graph(file), graph(file, "leaf", True)):
+            assert links(result) == [("run", "leaf")]
+            assert result["edges"][0]["spelling"] in ("((leaf))", "(leaf)")
+
+    for ext in ("js", "ts", "tsx"):
+        file = "exports/app." + ext
+        lib = "exports/lib." + ext
+        write(root, file, "import {foo as go} from './lib'; function run(){go()}")
+        write(root, lib, "export default function foo(){} function work(){} export {work as foo};")
+        assert links(graph(file, scope="exports")) == [("run", "work")]
+        assert links(graph(lib, "work", True, scope="exports")) == [("run", "work")]
+        write(root, lib, "export default function foo(){}")
+        assert not graph(file, scope="exports")["edges"]
+        write(root, lib, "function foo(){} export {foo};")
+        assert links(graph(file, scope="exports")) == [("run", "foo")]
+        write(root, lib, "function foo(){} export {foo} from './other';")
+        assert not graph(file, scope="exports")["edges"]
+        write(root, file, "function step(){} const run = function step(n){if(n)step(n-1)};")
+        assert links(graph(file)) == [("run", "run")]
+        write(root, file, "function step(){} const run = function step(step){step()};")
+        shadowed(graph(file))
+        write(root, file, "function step(){} const run = function* step(){yield step()};")
+        assert links(graph(file)) == [("run", "run")]
+        write(root, file, "function leaf(){} function run(xs){for(var leaf of xs){} leaf();}")
+        shadowed(graph(file))
+        write(root, file, "function leaf(){} function run(xs){for(const leaf of xs){leaf()} leaf();}")
+        result = graph(file)
+        assert links(result) == [("run", "leaf")] and len(result["unresolved"]) == 1
+
+    for body in ("for leaf in fs {leaf();}", "if let Some(leaf) = f {leaf();}",
+                 "while let Some(leaf) = f {leaf(); break;}", "match f {Some(leaf) => leaf(), None => ()};"):
+        write(root, "patterns.rs", "fn leaf(){} fn run(fs: &[fn()], f: Option<fn()>) {" + body + "\nleaf();}")
+        result = graph("patterns.rs")
+        assert links(result) == [("run", "leaf")] and result["edges"][0]["range"]["startRow"] == 1
+        assert [s["reason"] for s in result["unresolved"]] == ["shadowed"]
+    write(root, "patterns.rs", "struct F { leaf: fn() -> bool } fn leaf() -> bool {false} fn run(f: Option<F>) {"
+          "match f {Some(F {leaf}) if leaf() => leaf(), _ => leaf()};}")
+    result = graph("patterns.rs")
+    assert links(result) == [("run", "leaf")] and len(result["unresolved"]) == 2
+    for pattern in ("{'f': leaf}", "C(key=leaf)", "[leaf, *_]", "C() as leaf"):
+        write(root, "patterns.py", f"def leaf():pass\ndef run(x):\n    match x:\n        case {pattern}: leaf()\n")
+        shadowed(graph("patterns.py"))
+    write(root, "patterns.py", "def leaf():pass\ndef run(x):\n    match x:\n        case C(leaf=obj): leaf()\n")
+    assert links(graph("patterns.py")) == [("run", "leaf")]
+
+
 def budgets(root, call):
     write(root, "wide.py", "".join(f"class T{i}: pass\n" for i in range(1600)) + "def run(): pass\n")
     wide = dict(file="wide.py", target="run")
@@ -438,6 +510,7 @@ def check(program, root, request, sizes):
     matrix(root, call)
     lookup_boundaries(root, call)
     declaration_scopes(root, call)
+    binding_cases(root, call)
     budgets(root, call)
 
 

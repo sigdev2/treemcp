@@ -3,6 +3,7 @@
 #include "JsonRpc.hpp"
 #include "Matches.hpp"
 #include "Scheduler.hpp"
+#include "SearchPlan.hpp"
 #include "SelfCheck.hpp"
 #include "StdioServer.hpp"
 #include "Tools.hpp"
@@ -208,15 +209,18 @@ int runCall(
     const auto received = std::chrono::steady_clock::now();
     const QJsonValue id(1);
     const auto run = [&](const QString& name, const QJsonObject& validated) -> QJsonObject {
-        // Planning and validation finish in the catalog without opening the project.
+        const std::atomic_bool cancelled { false };
+        const auto timeout = std::chrono::milliseconds(validated.value("deadlineMs").toInt());
+        const treemcp::SearchStop stop { cancelled, received + timeout };
+        if (validated.value("dryRun").toBool()) {
+            const auto plan = treemcp::SearchPlan::execute(validated, nullptr, stop);
+            return stop.requested() ? treemcp::Tools::planDeadline(id) : treemcp::Tools::dataReply(id, plan);
+        }
         treemcp::Workspace workspace { root, std::move(ignoredDirectories) };
         workspace.maxFileBytes = maxFileBytes;
         if (workspace.root->kind() != treemcp::NodeKind::Directory) {
             return treemcp::JsonRpc::error(id, -32602, QStringLiteral("Cannot open workspace root directory."));
         }
-        const std::atomic_bool cancelled { false };
-        const auto timeout = std::chrono::milliseconds(validated.value("deadlineMs").toInt());
-        const treemcp::SearchStop stop { cancelled, received + timeout };
         const bool pool =
             name == "batch_search" || (name == "structural_search" && validated.contains("paths") && workers > 1);
         treemcp::Scheduler scheduler(pool ? workers : 0);
@@ -436,7 +440,8 @@ int main(int argc, char* argv[])
     const auto workspaceMode =
         workspaceModeValue == "multi-project" ? treemcp::WorkspaceMode::MultiProject : treemcp::WorkspaceMode::Project;
     if (call && workspaceMode == treemcp::WorkspaceMode::MultiProject) {
-        diagnostics << "--workspace-mode multi-project is only available over MCP. Use --workspace-root for call.\n";
+        diagnostics << "--workspace-mode multi-project is only available over MCP. Use --workspace-root for "
+                    << positional.first() << ".\n";
         return 2;
     }
     const auto sizeText = arguments.value(fileSizeOption);

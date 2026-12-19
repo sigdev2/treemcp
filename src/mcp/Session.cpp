@@ -371,7 +371,8 @@ std::optional<QJsonObject> Session::schedule(
         return Tools::dataReply(id, { { "released", true } });
     }
     const bool batch = name == "batch_search";
-    const bool graph = args.value("strategy") == "call_graph";
+    const bool preview = args.value("dryRun").toBool();
+    const bool graph = !preview && args.value("strategy") == "call_graph";
     if (graph && std::any_of(active.cbegin(), active.cend(), [](const auto& work) { return work->graph; })) {
         return JsonRpc::error(id, -32001, QStringLiteral("Call graph already at capacity"));
     }
@@ -387,11 +388,16 @@ std::optional<QJsonObject> Session::schedule(
     }
     // Charge normalized work before retaining arguments. Workers, not queue entries, own parse buffers.
     const bool scoped = args.contains("paths") || args.contains("scope");
-    const bool sourceFile = scoped || args.contains("path") || args.contains("file");
+    const bool sourceFile = !preview && (scoped || args.contains("path") || args.contains("file"));
     const int extraBlocks = sourceFile ? static_cast<int>((workspace.maxFileBytes - 1) / MAX_FILE_BYTES) : 0;
     const int items = batch ? static_cast<int>(args.value("queries").toArray().size())
                             : static_cast<int>(args.value("kinds").toArray().size());
-    const int weight = graph ? 12 : batch ? 6 : scoped ? 4 : sourceFile || args.contains("source") ? 2 : 1;
+    const int weight = preview                  ? 1
+        : graph                                 ? 12
+        : batch                                 ? 6
+        : scoped                                ? 4
+        : sourceFile || args.contains("source") ? 2
+                                                : 1;
     const int cost = weight + items + extraBlocks + static_cast<int>(frameBytes / 65536);
     const qsizetype outputBytes = batch ? args.value("maxResponseBytes").toInt()
         : checking                      ? 64 * 1024
@@ -426,7 +432,7 @@ std::optional<QJsonObject> Session::schedule(
                              QString& staleId,
                              QByteArray* wire) -> QJsonObject {
         const SearchStop stop { work->cancelled, work->deadline };
-        if (work->planned) {
+        if (work->planned && !args.value("dryRun").toBool()) {
             // Resolve and pin the requested directory for this call only.
             // A mismatch never opens the requested root outside the server.
             const auto selected = check();

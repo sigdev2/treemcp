@@ -141,7 +141,11 @@ a different server root, invalid arguments and permission failures.
 The driver runs from the project root and from a nested directory with
 decoy files. It records failed routes, checks the remaining scenarios and
 exits unsuccessfully if any route failed. An inventory of both definition
-kinds requires one search. For a checkout omit `--package-root`.
+kinds normally requires one search. Two additional scenarios set
+`--max-batch-queries 1` and require separate, sequential class and function
+searches. The MCP scenario supplies the limit through the tool schema.
+The CLI scenario checks the flag in both commands. For a checkout omit
+`--package-root`.
 
 ```sh
 python tests/check_opencode.py /path/to/bin/treemcp \

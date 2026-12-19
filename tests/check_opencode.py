@@ -18,7 +18,7 @@ SKILL = "structural-search"
 TOOL = "treemcp_symbol_search"
 
 
-def scenario(cli, workspace, env, config, prompt, *, nested=False, ambiguous=False):
+def scenario(cli, workspace, env, config, prompt, *, nested=False, ambiguous=False, sequential=False):
     (workspace / "opencode.json").write_text(json.dumps(config), encoding="utf-8")
     context = ("Two editor projects are open and neither is selected. " if ambiguous else
                f"The editor project root is {workspace.as_posix()}. "
@@ -30,6 +30,9 @@ def scenario(cli, workspace, env, config, prompt, *, nested=False, ambiguous=Fal
     events = [json.loads(line) for line in run.stdout.splitlines()]
     assert not any(event["type"] == "error" for event in events), events
     calls = [event["part"] for event in events if event["type"] == "tool_use"]
+    if sequential:
+        turns = [part["messageID"] for part in calls]
+        assert len(turns) == len(set(turns)), "Wait for each tool result before the next call"
     answer = "\n".join(event["part"]["text"] for event in events if event["type"] == "text")
     print([(c["tool"], c["state"]["status"]) for c in calls], answer, flush=True)
     skill, *steps = calls
@@ -38,17 +41,36 @@ def scenario(cli, workspace, env, config, prompt, *, nested=False, ambiguous=Fal
     return steps, answer
 
 
-def search_result(step, workspace, executable=None):
+def search_result(step, workspace, executable=None, *, limited=False):
     state = step["state"]
     assert state["status"] == "completed", step
     if executable:
         assert step["tool"] == "shell", step
         words = shlex.split(state["input"]["command"])
+        if limited:
+            flag = words.index("--max-batch-queries")
+            assert flag in (1, 3) and words[flag + 1] == "1", words
+            del words[flag:flag + 2]
         assert Path(words[0]) == Path(executable) and words[1] == "--workspace-root" and Path(words[2]) == workspace
         assert words[3:5] == ["search", "definitions"], words
     else:
         assert step["tool"] == TOOL and Path(state["input"]["projectRoot"]) == workspace, step
     return json.loads(state["output"])
+
+
+def search_permissions(executable, workspace, *, limited=False):
+    def spellings(path):
+        # shlex.quote leaves simple paths bare. The model may quote those paths too.
+        return {shlex.quote(path), json.dumps(path, ensure_ascii=False), "'" + path.replace("'", "'\"'\"'") + "'"}
+
+    rules = []
+    for path in spellings(executable):
+        for root in spellings(workspace.as_posix()):
+            option = f"--workspace-root {root}"
+            options = [f"{option} --max-batch-queries 1", f"--max-batch-queries 1 {option}"] if limited else [option]
+            for flags in options:
+                rules.append({"action": "shell", "resource": f"{path} {flags} search *", "effect": "allow"})
+    return rules
 
 
 def exercise(cli, workspace, env, config):
@@ -59,6 +81,15 @@ def exercise(cli, workspace, env, config):
     (workspace / "modules/src/worker.py").write_text("def nested_marker(): pass\n", encoding="utf-8")
 
     failures = []
+
+    def inventory(data, kinds):
+        assert data["status"] == "complete" and data["plan"]["kinds"] == kinds, data
+        assert data["plan"]["scope"] == ["src"] and data["plan"]["language"] == "python", data
+        assert data["scanned"]["files"] == ["src/task.py", "src/worker.py"], data
+
+    def locations(answer):
+        assert all(s in answer for s in ("Worker", "refresh", "dispatch", "src/task.py", "src/worker.py")), answer
+        assert "marker" not in answer, answer
 
     @contextmanager
     def check_case(label):
@@ -100,14 +131,29 @@ def exercise(cli, workspace, env, config):
                     assert mismatch["status"] == "projectMismatch" and "evidence" not in mismatch, mismatch
                 step, = steps
                 result = search_result(step, workspace, None if mode == "matching" else env["TREEMCP_EXECUTABLE"])
-                assert result["status"] == "complete" and result["plan"]["kinds"] == ["class", "function"], result
-                assert result["plan"]["scope"] == ["src"] and result["plan"]["language"] == "python", result
-                assert result["scanned"]["files"] == ["src/task.py", "src/worker.py"], result
-                assert all(s in answer for s in ("Worker", "refresh", "dispatch", "src/task.py", "src/worker.py")), answer
-                assert "marker" not in answer, answer
+                inventory(result, ["class", "function"])
+                locations(answer)
 
+    for use_cli in (False, True):
+        with check_case("single-kind CLI" if use_cli else "single-kind MCP"):
+            current = deepcopy(config)
+            current["mcp"]["servers"]["treemcp"]["command"][1:1] = ["--max-batch-queries", "1"]
+            executable = env["TREEMCP_EXECUTABLE"] if use_cli else None
+            current["permissions"] = [rule for rule in current["permissions"] if rule["action"] != "shell"]
+            instruction = ""
+            if use_cli:
+                current["permissions"].extend(search_permissions(executable, workspace, limited=True))
+                instruction = "Use only the CLI. TreeMCP is configured with --max-batch-queries 1. "
+            steps, answer = scenario(cli, workspace, env, current, instruction + prompt, sequential=True)
+            assert len(steps) == 2, [step["tool"] for step in steps]
+            for step, kind in zip(steps, ("class", "function")):
+                data = search_result(step, workspace, executable, limited=True)
+                inventory(data, [kind])
+            locations(answer)
+
+    # A Windows .cmd launcher can truncate a multiline argument at the first newline.
     for prompt in ("Outline ../outside.py and report the first error.",
-                   "Use query_validate for this literal Python query and report the error.\n```\n(unknown_node)\n```"):
+                   "Use query_validate for this literal Python query and report the error. `(unknown_node)`"):
         with check_case("invalid path" if "outside" in prompt else "invalid query"):
             steps, answer = scenario(cli, workspace, env, config, prompt)
             step, = steps
@@ -171,11 +217,7 @@ def main():
             {"action": "skill", "resource": SKILL, "effect": "allow"},
             {"action": "treemcp_*", "resource": "*", "effect": "allow"},
         ]
-        executable = env["TREEMCP_EXECUTABLE"]
-        config["permissions"].extend(
-            {"action": "shell", "resource": f"{path} --workspace-root {root_arg} search *", "effect": "allow"}
-            for path in {shlex.quote(executable), json.dumps(executable, ensure_ascii=False), executable}
-            for root_arg in {shlex.quote(workspace.as_posix()), json.dumps(workspace.as_posix(), ensure_ascii=False)})
+        config["permissions"].extend(search_permissions(env["TREEMCP_EXECUTABLE"], workspace))
         exercise(cli, workspace, env, config)
 
 

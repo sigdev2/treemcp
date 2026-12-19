@@ -48,7 +48,7 @@ private:
     qsizetype remaining = 160 * 1024;
 
     void limit(Item& item, const QString& key, bool full = true);
-    void add(Item& item, const QString& path, TSNode node, const QString& name, QJsonObject extra = {});
+    void add(Item& item, const QString& path, const TSRange& range, const QString& name, QJsonObject extra = {});
 };
 
 } // namespace treemcp::Definitions

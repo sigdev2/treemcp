@@ -199,6 +199,9 @@ def check(executable, root, workers):
         rejected = subprocess.run([*command, "--workspace-mode", mode, "call", "languages"],
                                   capture_output=True, timeout=5)
         assert rejected.returncode == 2 and diagnosis in rejected.stderr, rejected
+    rejected = subprocess.run([*command, "--workspace-mode", "multi-project", "search", "outline", "--file", "a.py"],
+                              capture_output=True, timeout=5)
+    assert rejected.returncode == 2 and b"Use --workspace-root for search." in rejected.stderr, rejected
     help_text = subprocess.run([executable, "--help"], capture_output=True, timeout=5, check=True).stderr
     assert b"--workspace-mode" in help_text and b"multi-project" in help_text, help_text
     assert b"Required for node_at, scopes without --file" in b" ".join(help_text.split()), help_text

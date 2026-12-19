@@ -142,7 +142,7 @@ private:
         QHash<const qsizetype*, bool>& groups) const
     {
         if (site.candidates.isEmpty()) {
-            return names.contains(site.spelling.section("::", -1).section('.', -1).section("->", -1));
+            return names.contains(site.lookupName().section("::", -1).section('.', -1).section("->", -1));
         }
         // Exact module names and stems can share a first candidate. Cache
         // by the shared, immutable candidate list for this expansion instead.
@@ -235,33 +235,40 @@ QJsonObject selectRoot(const Graph::Index& index, TSNode root, const QByteArray&
     bool signatureClipped = false;
     auto options = args;
     options.insert("maxSignatureBytes", 2048);
-    const auto issue = visitDeclarations(root, source, options, index.stop, [&](const Declaration& decl) {
-        const auto offset = ts_node_start_byte(decl.range);
-        if (decl.kind != "function" || !offsets.contains(offset)) {
-            return true;
-        }
-        const auto id = offsets.value(offset);
-        if (decl.qualified != index.functions.at(id).name || decl.clipped) {
-            signatureClipped = decl.clipped;
-            clipped |= signatureClipped;
-            return false;
-        }
-        offsets.remove(offset);
-        const auto text = QString::fromUtf8(decl.signature);
-        if (signature.isEmpty() || text == signature || text.endsWith(" " + signature)) {
+    const auto candidate = [&](const Declaration& decl) {
+        return decl.kind == "function" && offsets.contains(ts_node_start_byte(decl.range));
+    };
+    const auto issue = visitDeclarations(
+        root,
+        source,
+        options,
+        index.stop,
+        [&](const Declaration& decl) {
+            const auto offset = ts_node_start_byte(decl.range);
+            const auto id = offsets.value(offset);
+            if (decl.qualified != index.functions.at(id).name || decl.clipped) {
+                signatureClipped = decl.clipped;
+                clipped |= signatureClipped;
+                return false;
+            }
+            offsets.remove(offset);
+            const auto text = QString::fromUtf8(decl.signature);
+            if (!signature.isEmpty() && text != signature && !text.endsWith(" " + signature)) {
+                return !offsets.isEmpty();
+            }
             ++selected;
             rootId = id;
-        }
-        if (candidates.size() < 8) {
-            candidates.append(QJsonObject { { "qualifiedName", decl.qualified },
-                                            { "signature", text },
-                                            { "startRow", qint64 { ts_node_start_point(decl.range).row } },
-                                            { "startByte", qint64 { offset } } });
-        } else {
-            clipped = true;
-        }
-        return !offsets.isEmpty();
-    });
+            if (candidates.size() < 8) {
+                candidates.append(QJsonObject { { "qualifiedName", decl.qualified },
+                                                { "signature", text },
+                                                { "startRow", qint64 { ts_node_start_point(decl.range).row } },
+                                                { "startByte", qint64 { offset } } });
+            } else {
+                clipped = true;
+            }
+            return !offsets.isEmpty();
+        },
+        candidate);
     if (!offsets.isEmpty() || !issue.isEmpty()) {
         auto reply = problem("partial", "Cannot verify all candidate signatures");
         reply.insert("limitsReached", QJsonArray { signatureClipped ? "maxSignatureBytes" : "analysis" });

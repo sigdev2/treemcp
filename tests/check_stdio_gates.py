@@ -412,6 +412,23 @@ def check_filters(driver, executable, root):
         cancel(send, occupied)
         assert request("ping", {}) == {}
         (gate / "release").touch()
+    for expired in (False, True):
+        with probe(driver, root, "glob-stop", 1) as ((send, receive, request), gate, _):
+            args = dict(operation="definitions", language="python", scope="src", projectRoot=str(root / "absent"),
+                        dryRun=True, deadlineMs=350 if expired else 10000, **globs)
+            ident = send("tools/call", dict(name="symbol_search", arguments=args))
+            await_path(gate / "entered")
+            assert request("ping", {}) == {}
+            if expired:
+                time.sleep(0.4)
+            else:
+                cancel(send, ident)
+                assert request("ping", {}) == {}
+            (gate / "release").touch()
+            if expired:
+                failure = data(result_for(receive, ident)[0])
+                assert failure["status"] == "failed" and failure["limitsReached"] == ["deadlineMs"]
+            success(request)
     # A busy batch takes precedence over detailed glob validation.
     with probe(driver, root, "compile", 4) as ((send, receive, _), gate, _):
         batch = params([query("names")], paths=["src"], **globs)

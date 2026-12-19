@@ -148,12 +148,12 @@ Both use the MCP descriptor with the transport-only `projectRoot` removed.
 The MCP worker resolves the root per call without modifying the workspace
 registry used by custom queries.
 `SearchPlan::prepare` checks cross-field constraints, normalizes defaults
-and assigns a strategy. A dry run returns that plan before scheduler
-admission. It checks the syntax of the MCP root and compiles filters
-without opening the workspace. A live request carries the same plan through
-the worker, excluding the absolute root from visible output. The worker
-compiles the filters once before source reads, checks cancellation between
-patterns and passes the compiled filters to the scanner.
+and assigns a strategy. Both modes use scheduler admission for MCP and
+exclude the absolute root from visible output. A dry run checks the syntax
+of the MCP root and skips workspace resolution and graph reservation.
+The worker compiles filters once, checking cancellation and the deadline
+between patterns. It returns the plan for a dry run or passes the compiled
+filters to the scanner for a live request.
 
 The [definition templates](../user/tools.md#find-definitions-by-name)
 combine fixed single-capture queries and a streaming visitor over the

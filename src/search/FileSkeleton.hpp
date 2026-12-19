@@ -15,22 +15,25 @@ struct Declaration {
     QString kind;
     QString name;
     QString qualified;
-    TSNode identifier;
+    TSRange identifier;
     TSNode range;
     QByteArrayView signature;
     bool clipped;
     bool member;
     TSNode body;
-    TSNode function; // Inner callable, without decorators or a variable binding.
+    TSNode function;   // Inner callable, without decorators or a variable binding.
+    TSNode parameters; // Parameter list of the native function declarator.
 };
 using DeclarationVisitor = std::function<bool(const Declaration&)>;
+// An optional filter runs before rendering the signature and never prunes children.
 // Returns the first extraction issue, or an empty string on success.
 QString visitDeclarations(
     TSNode root,
     QByteArrayView source,
     const QJsonObject& arguments,
     const SearchStop& stop,
-    const DeclarationVisitor& visit);
+    const DeclarationVisitor& visit,
+    const DeclarationVisitor& filter = {});
 
 QJsonObject fileSkeleton(TSNode root, QByteArrayView source, const QJsonObject& arguments, const SearchStop& stop);
 } // namespace treemcp

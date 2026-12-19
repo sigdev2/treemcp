@@ -16,12 +16,12 @@ If several editor projects could own the task and none is selected, ask which pr
 For a known project your first action is the search itself. Use the supplied paths directly. TreeMCP checks that they exist. Skip skill reloads, guide reads, workspace checks, directory listings, dry runs and verification calls for these operations.
 
 - **MCP available and no CLI request** — call `symbol_search` (often `treemcp_symbol_search`) with `projectRoot` set to the absolute editor root plus the JSON below. It checks the project in the same call.
-- **CLI requested or MCP unavailable** — use the CLI directly. An explicit CLI request takes priority over a connected server. Keep exclusions, worker and configured source size limits before the `search` or `call` verb.
+- **CLI requested or MCP unavailable** — use the CLI directly. An explicit CLI request takes priority over a connected server. Repeat configured exclusions, worker, batch and source size limits before `search` or `call` on every invocation.
 - Only `status: projectMismatch` means another project is served. Use CLI for the original root if allowed. Never change the server root. Stop on denial, tool or query errors, invalid results and failed commands. Report the first diagnostic. Never bypass a refusal via another tool.
 
 ### Pass CLI arguments safely
 
-Prefer a client argument array. In the examples, `"<exe>"`, `"<root>"`, file names, scopes and signatures each stand for one argument. Never interpolate user or project text into a shell command, even inside double quotes. In Bash use quoted environment variables when they match the selected executable and editor root. Otherwise shell-escape each entire argument separately, including any apostrophes (for example with `shlex.quote`).
+Prefer a client argument array. In the examples, `"<exe>"`, `"<root>"`, file names, scopes and signatures each stand for one argument. Start each search command directly with the configured executable. Skip shell setup such as `export`, variable assignments and `cd`. For Bash, shell-escape each entire argument separately, including any apostrophes (for example with `shlex.quote`). Never interpolate user or project text into a shell command, even inside double quotes. Use quoted environment variables only when the client already supplies them for the selected executable and editor root.
 
 For arbitrary paths, names, signatures and queries, serialize the arguments as single-line JSON. Pass it to `call` on standard input using a quoted here-document delimiter. Omit `projectRoot` in CLI JSON.
 
@@ -33,13 +33,22 @@ JSON
 
 ### Python classes and functions together
 
-Two output groups take **one search**. Choose the interface first.
+The commands here are complete. Replace `src` with the requested scope. For CLI, run the search as the first shell command, including from a subdirectory. Use the supplied executable and editor root directly. Skip reference files and directory checks. Assume default limits unless the task or visible MCP schema specifies a single-kind limit.
+
+**Single-kind limit.** If `kinds` says “Specify one kind explicitly”, its array has `maxItems: 1`, or the configured limit is `--max-batch-queries 1`, the first search must specify `class`. Wait for its result before requesting functions. Stop on any error or denial. Keep the same root, scope and filters.
+
+- MCP — use `symbol_search` with `projectRoot` and `{"operation":"definitions","language":"python","scope":"src","kinds":"class"}`. After success change only `kinds` to `"function"`.
+- CLI — each process needs the limit flag. Run these commands in separate tool calls.
+  1. `"<exe>" --workspace-root "<root>" --max-batch-queries 1 search definitions --language python --scope src --kind class`
+  2. `"<exe>" --workspace-root "<root>" --max-batch-queries 1 search definitions --language python --scope src --kind function`
+
+**When two kinds are allowed**, get both groups in **one search**. Omit `--kind` and `kinds`.
 
 - **Default with MCP available** — always start with `symbol_search` using `{"operation":"definitions","language":"python","scope":"src"}` plus `projectRoot`. Let that call check the root. Only a returned `projectMismatch` allows switching to CLI.
 - **Explicit CLI request, missing MCP or confirmed projectMismatch** — use exactly one CLI invocation, even for two groups
   `"<exe>" --workspace-root "<root>" search definitions --language python --scope src`
 
-Pass the requested scope as the `src` argument. Omit `--kind` and `kinds` to get both groups. Format the two `evidence.items` separately with paths and zero-based rows. Functions include methods. Stop after this result.
+In both cases format the two groups from `evidence.items` separately with paths and zero-based rows. Functions include methods. Stop after reporting the results.
 
 | Question | First action | Follow-up |
 | --- | --- | --- |
@@ -95,7 +104,7 @@ Pass the requested directory as the `<scope>` argument. Choose exactly the reque
 
 For classes alone replace `function` with `class`.
 
-For both groups use the combined inventory above. Never issue separate class and function commands for the same scope.
+For both groups follow [Python classes and functions together](#python-classes-and-functions-together), including the single-kind limit.
 
 For one file use `file` or `--file` instead of scope. Report names and rows only. Name captures cannot establish ownership.
 

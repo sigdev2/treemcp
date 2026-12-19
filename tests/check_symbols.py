@@ -36,6 +36,56 @@ FIXTURES = {
 }
 
 
+def declaration_forms(root, call):
+    def evidence(file, operation="definitions", **options):
+        return call(dict(operation=operation, file=file, **options))["evidence"]
+
+    for file in ("api.d.ts", "api.tsx"):
+        write(root, file, "export declare class API {run(): void}\nexport declare type Key = string;\n"
+                          "declare namespace N { abstract class B {abstract f(): number;} }\n")
+        classes, types = evidence(file, kinds=["class", "type"], details=True)["items"]
+        assert [m["qualifiedName"] for m in classes["matches"]] == ["API", "N.B"]
+        assert [m["name"] for m in types["matches"]] == ["Key"]
+        entries = evidence(file, "outline")["entries"]
+        assert [e["qualifiedName"] for e in entries] == ["API", "API.run", "Key", "N", "N.B", "N.B.f"]
+        assert entries[0]["signature"] == "export declare class API" and entries[0]["range"]["startByte"] == 0
+        assert entries[1]["kind"] == entries[5]["kind"] == "prototype"
+        assert entries[1]["parent"] == 0 and entries[4]["parent"] == 3 and entries[5]["parent"] == 4
+        totals = evidence(file, "metrics")["totals"]
+        assert totals["declarations"] == 6 and totals["functions"] == 0
+
+    file = "ops.cpp"
+    source = ("struct Foo {\n  int n;\n  operator int*() const {return nullptr;}\n"
+              "  operator int& () {return n;}\n  operator int() const {return n;}\n"
+              "  void gone() = delete;\n  ~Foo() = default;\n};")
+    write(root, file, source)
+    methods = evidence(file, kinds="method", details=True)["items"][0]["matches"]
+    assert [m["name"] for m in methods] == ["operator int*", "operator int&", "operator int"]
+    for hit in methods:
+        span = hit["range"]
+        assert source[span["startByte"]:span["endByte"]] == hit["name"]
+        assert span["endColumn"] - span["startColumn"] == len(hit["name"])
+        exact, = evidence(file, kinds="function", name=hit["name"])["items"][0]["matches"]
+        assert exact["range"] == span
+    assert [e["name"] for e in evidence(file, "outline")["entries"]][-2:] == ["gone", "~Foo"]
+    write(root, file, "void leaf(){} struct C { C() try { leaf(); } catch(...) { leaf(); } };")
+    totals = evidence(file, "metrics")["totals"]
+    assert totals["functions"] == 2 and totals["maxComplexity"] == 2
+    assert evidence(file, "outline")["entries"][-1]["signature"] == "C()"
+
+    file = "Phase.java"
+    write(root, file, "enum Phase { A {public void run(){}}, B {public void run(){}}; public abstract void run(); }")
+    hits = evidence(file, kinds="method", details=True)["items"][0]["matches"]
+    assert [m["qualifiedName"] for m in hits] == ["Phase.A.run", "Phase.B.run"]
+    assert evidence(file, "metrics")["totals"]["functions"] == 2
+    for ext in ("js", "ts", "tsx"):
+        file = "gen." + ext
+        write(root, file, "const gen = function* () { yield 1; };")
+        hit, = evidence(file, kinds="function", details=True)["items"][0]["matches"]
+        assert hit["name"] == "gen" and hit["signature"] == "gen = function* ()"
+        assert evidence(file, "metrics")["totals"]["functions"] == 1
+
+
 def check(binary, root, request):
     def call(args, status="complete"):
         reply = request("tools/call", {"name": "symbol_search", "arguments": dict(args, projectRoot=str(root))})
@@ -174,6 +224,7 @@ def check(binary, root, request):
     write(root, "E.java", "enum E { A; public static int leaf(){return 1;} }")
     assert call(dict(operation="metrics", file="E.java"))["evidence"]["totals"]["functions"] == 1
 
+    declaration_forms(root, call)
     write(root, "limited/a.py", "def foo():pass\ndef bar():pass\n")
     write(root, "limited/b.py", "class Next: pass\n")
     scan = dict(operation="definitions", language="python", scope="limited", kinds="function", maxMatches=1)

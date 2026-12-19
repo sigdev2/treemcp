@@ -66,7 +66,8 @@ JSON arrays or repeat the corresponding option. Other JSON fields map to
 hyphenated options, e.g. `startByte` to `--start-byte`. A dry run
 (`--dry-run`) returns `status: planned` and the effective operation,
 grammar, filters, strategy, fields and limits. It validates the request
-without checking project availability or scanning files. MCP still requires
+without checking project availability or scanning files. The deadline
+also covers filter compilation during a dry run. MCP still requires
 an absolute `projectRoot` without `..`. The CLI accepts a relative or absolute
 `--workspace-root` and leaves the directory unopened. The normalized
 plan can occupy up to 16 KiB. Omit the flag to execute directly.
@@ -190,9 +191,13 @@ treemcp search definitions --file src/worker.py --kind variable --kind import
 display limits. It is literal data, with no pattern syntax or normalization.
 Omit it to inventory names. Omit `kinds` for `function` plus `class` where
 available. With `--max-batch-queries 1`, select a single kind explicitly
-when both would apply. Function results include methods. To restrict the result
+when both would apply and make a second request if you need the other kind.
+Function results include methods. To restrict the result
 to methods, use `method`. Selecting both deliberately lists a method twice,
-once per kind. Use an outline for supported prototypes without bodies.
+once per kind. Use an outline for supported prototypes without bodies,
+including C++ `= default` and `= delete` declarations. C++ function
+definitions include constructors with a function-try-block. Conversion
+operator names include pointers and references, e.g. `operator int&`.
 
 The `languages` result lists `definitionKinds` in output order for each
 grammar. Both discovery and normalized plans identify `templateVersion: 1`.
@@ -205,10 +210,10 @@ before any scan. Use a custom pattern for other syntax.
 | C | Function definitions only | Structs, unions, enums and typedefs | Variables and fields outside function bodies | Include operand |
 | C++ | Classes and function definitions. Methods include in-class definitions and explicitly qualified definitions. A namespace-qualified free function can also match. | C kinds and `using` aliases | Same as C | Include operand |
 | Rust | Functions and methods in implementations or traits | Structs, unions, enums, traits and type items | Simple `let`, `const` and `static` names | Whole `use` argument |
-| JavaScript | Classes, functions, generators, named variable-bound arrows and function expressions, class methods | Unsupported | Simple variable declarators, including function bindings | Static import source |
-| TypeScript, TSX | JavaScript forms, including declarations inside namespaces | Interfaces, aliases and enums | Same as JavaScript | Static import source |
+| JavaScript | Classes, functions, generators, variable-bound arrows, functions and generators, class methods | Unsupported | Simple variable declarators, including function bindings | Static import source |
+| TypeScript, TSX | JavaScript forms, including declarations inside namespaces and ambient classes | Interfaces, aliases and enums, including ambient declarations | Same as JavaScript | Static import source |
 | Go | Functions and receiver methods | Type declarations and aliases | `var`, `const` and simple short declaration names | Import path |
-| Java | Classes, records, constructors (including compact record constructors) and methods with bodies in classes, interfaces and enums | Interfaces and enums | Field and local declarators | Identifier or dotted path before any wildcard |
+| Java | Classes, records, constructors (including compact record constructors) and methods with bodies in classes, interfaces, enums and enum constants | Interfaces and enums | Field and local declarators | Identifier or dotted path before any wildcard |
 
 Keep quotes or angle brackets when filtering literal import paths. These
 are syntactic matches. No package resolution, destructuring expansion,
@@ -575,11 +580,14 @@ may overlap. Imports only select among definitions in the scanned files.
 ### Resolution rules
 
 TreeMCP follows direct calls inside named function bodies when the syntax
-identifies a single candidate. Parameters and recognized assignments or
+identifies a single candidate. Calls through a parenthesized identifier
+retain the original spelling. Parameters and recognized assignments or
 local declarations conservatively shadow a name in their scope. The graph
-tracks JavaScript and TypeScript blocks, destructured bindings and catch
-parameters, Rust blocks, Python comprehension targets and Python `with`
-and `except` aliases. Local class methods keep their class qualification.
+tracks JavaScript and TypeScript blocks, function-scoped `var` bindings,
+destructuring and catch parameters. It also recognizes Rust bindings in
+`for`, `if let`, `while let` and `match`, Python pattern captures,
+comprehension targets and `with` and `except` aliases. Local class methods
+keep their class qualification.
 In Python, a later function definition can replace a same-scope import.
 Conditional rebinding between the two leaves the target unresolved.
 In Go, receivers, named results and range variables introduce bindings.
@@ -594,7 +602,7 @@ default arguments and anonymous callback bodies are outside the graph.
 | C | Direct identifiers across selected files. File-local static definitions take priority in their own file. Function pointers are indirect or shadowed. |
 | C++ | As for C, plus lexical class and namespace prefixes and explicit `::` qualification. Fields can hide free functions. Methods inside conditional directives are inspected across branches. Receiver calls and definitions marked `virtual` are dynamic. No preprocessing, header inclusion, inherited lookup or template instantiation. A virtual declaration elsewhere may be invisible. |
 | Rust | Nested functions, lexical modules, qualified functions in the same file and `modname::function` in a sibling `modname.rs`. `crate::` starts at the current file's top level. No crate loading, traits, `use` expansion or receiver dispatch. |
-| JavaScript, TypeScript, TSX | Lexical functions, variable-bound arrows and function expressions, qualified static methods and named imports from relative modules with explicit exports. Each grammar searches its own extensions. An explicit supported extension selects that exact file. Extensionless lookup preserves dots in names such as `lib.test`. If several files share a stem, calls stay ambiguous or unresolved even when just one file exports the name. No package resolution or re-export traversal. |
+| JavaScript, TypeScript, TSX | Lexical functions, variable-bound arrows, functions and generators, recursive calls by the expression's own name, qualified static methods and named imports from relative modules. Named imports match explicit named exports, including local export aliases. A default export alone supplies no named binding. Each grammar searches its own extensions. An explicit supported extension selects that exact file. Extensionless lookup preserves dots in names such as `lib.test`. If several files share a stem, calls stay ambiguous or unresolved even when just one file exports the name. No package resolution or re-export traversal. |
 | Go | Direct functions in the same directory and package. Receiver methods can be roots. Selector calls stay dynamic. |
 | Java | Lexical classes and explicit class qualification within one package. Follow static, private and final methods. Instance dispatch and external imports are outside the supported rules. |
 

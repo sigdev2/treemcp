@@ -369,29 +369,19 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
         }
         setDefault("maxMatches", 100);
     }
-    const bool dry = args.take("dryRun").toBool();
     auto plan = args;
+    const bool dry = plan.take("dryRun").toBool();
     plan.remove("projectRoot");
     if (QJsonDocument(plan).toJson(QJsonDocument::Compact).size() > 16 * 1024) {
         return invalid("Normalized plan exceeds 16 KiB");
     }
-    if (!dry) {
-        return {};
-    }
-    if (args.contains("projectRoot") && !validProjectRoot(args.value("projectRoot").toString())) {
+    if (dry && args.contains("projectRoot") && !validProjectRoot(args.value("projectRoot").toString())) {
         return invalid("Expected an unambiguous absolute projectRoot without '..'");
     }
-    PreparedGlobs globs;
-    const auto error = globs.prepare(strings(plan.value("include")), strings(plan.value("exclude")), {});
-    if (!error.isEmpty()) {
-        return invalid(error);
-    }
-    auto reply = result("planned", "execute");
-    reply.insert("plan", plan);
-    return reply;
+    return {};
 }
 
-QJsonObject execute(const QJsonObject& arguments, const Workspace& workspace, const SearchStop& stop)
+QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, const SearchStop& stop)
 {
     auto plan = arguments;
     plan.remove("projectRoot");
@@ -402,16 +392,24 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace& workspace, co
     const bool metrics = strategy == "file_metrics";
     QJsonObject data;
     const auto* grammar = LanguageRegistry::getLanguage(plan.value("language").toString());
-    // Compile live filters once on the worker, before reading even the graph root.
+    // Both modes compile filters on a worker. A preview never opens a project.
     PreparedGlobs globs;
     const auto globError =
         globs.prepare(strings(plan.value("include")), strings(plan.value("exclude")), [&] { return stop.requested(); });
     if (!globError.isEmpty()) {
         return failure("invalid", globError);
     }
+    if (plan.take("dryRun").toBool()) {
+        auto reply = result("planned", "execute");
+        reply.insert("plan", plan);
+        return reply;
+    }
+    if (!workspace) {
+        return failure("failed", "Missing workspace");
+    }
     if (graph) {
         const auto scope = searchScope(plan, *grammar);
-        auto raw = callGraph(plan, workspace, scope, globs, *grammar, stop);
+        auto raw = callGraph(plan, *workspace, scope, globs, *grammar, stop);
         if (const auto* error = std::get_if<QString>(&raw)) {
             data = failure("failed", *error);
         } else {
@@ -419,7 +417,7 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace& workspace, co
         }
     } else if (outline || lookup) {
         const auto source =
-            readWorkspaceFile(workspace, plan.value("file").toString(), [&] { return stop.requested(); });
+            readWorkspaceFile(*workspace, plan.value("file").toString(), [&] { return stop.requested(); });
         if (const auto* bytes = std::get_if<QByteArray>(&source)) {
             if (lookup) {
                 data = nodeAt(*bytes, grammar->language, plan, stop);
@@ -434,12 +432,12 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace& workspace, co
         }
     } else if (metrics) {
         FileMetrics search(plan, stop);
-        data = scan(plan, workspace, *grammar, globs, stop, search);
+        data = scan(plan, *workspace, *grammar, globs, stop, search);
         if (!data.contains("status")) {
             search.finish(data);
         }
     } else {
-        data = definitions(plan, workspace, *grammar, globs, stop);
+        data = definitions(plan, *workspace, *grammar, globs, stop);
     }
     if (data.contains("status")) {
         data.insert("plan", plan);

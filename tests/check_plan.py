@@ -172,6 +172,12 @@ def check(binary, root, request):
     assert overloads["clipped"] and len(overloads["candidates"]) == 8
     call(dict(graph, signature="void seal(Type9 x)", scope=[graph["file"]]), "empty")
     call(dict(graph, signature="void seal()"), "stale")
+    write(root, "mixed.cpp", "".join(f"namespace N{i} {{void f(int x){{}}}}\n" for i in range(8)) +
+          "".join(f"namespace Z{i} {{void f(double x){{}}}}\n" for i in range(2)))
+    match = call(dict(operation="callees", file="mixed.cpp", scope="mixed.cpp", target="f",
+                      signature="void f(double x)"), "ambiguous")
+    assert not match["clipped"]
+    assert [c["qualifiedName"] for c in match["candidates"]] == ["Z0::f", "Z1::f"]
 
     write(root, "lib/cache.hpp", "struct Cache { static void clear() {} };\n")
     write(root, "lib/use.cpp", '#include "cache.hpp"\nvoid reset() { Cache::clear(); }\n')
@@ -275,12 +281,25 @@ if __name__ == "__main__":
             check(exe, workspace, session[2])
         with wire_session(exe, workspace, "--max-batch-queries", "1") as (_, _, request):
             tool = next(t for t in request("tools/list", {})["tools"] if t["name"] == "symbol_search")
+            assert "--max-batch-queries 1" in tool["description"]
             assert tool["inputSchema"]["properties"]["kinds"]["anyOf"][1]["maxItems"] == 1
             output = tool["outputSchema"]["properties"]
             assert output["plan"]["properties"]["kinds"]["maxItems"] == 1
             assert output["evidence"]["properties"]["items"]["maxItems"] == 1
-            args = dict(language="python", operation="definitions", projectRoot=str(workspace), scope=["."], dryRun=True)
-            explicit = request("tools/call", dict(name="symbol_search", arguments=dict(args, kinds="function")))
-            assert explicit["structuredContent"]["plan"]["kinds"] == ["function"]
+            write(workspace, "inventory/api.py", "class Client:\n    def fetch(self): pass\n")
+            args = dict(language="python", operation="definitions", projectRoot=str(workspace), scope=["inventory"])
+            for kind, name in (("class", "Client"), ("function", "fetch")):
+                preview = request("tools/call", dict(name="symbol_search", arguments=dict(args, kinds=kind, dryRun=True)))
+                explicit = request("tools/call", dict(name="symbol_search", arguments=dict(args, kinds=kind)))
+                data = explicit["structuredContent"]
+                assert preview["structuredContent"]["plan"] == data["plan"]
+                assert data["plan"]["kinds"] == [kind]
+                item, = data["evidence"]["items"]
+                assert [hit["name"] for hit in item["matches"]] == [name]
+                cli = subprocess.check_output([exe, "--workspace-root", workspace, "--max-batch-queries", "1",
+                                               "search", "definitions", "--language", "python", "--scope", "inventory",
+                                               "--kind", kind], timeout=20)
+                assert json.loads(cli) == data
+            args["dryRun"] = True
             result = request("tools/call", dict(name="symbol_search", arguments=args))
             assert result["structuredContent"]["status"] == "invalid"

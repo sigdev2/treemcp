@@ -241,6 +241,13 @@ Catalog::Catalog(int maxBatchQueries, std::optional<WorkspaceMode> mode, qsizety
             alternatives[1] = list;
             kinds.insert("anyOf", alternatives);
             if (kindLimit == 1) {
+                // Clients can present the tool description without nested array constraints.
+                descriptor.insert(
+                    "description",
+                    QStringLiteral("Server limit --max-batch-queries 1. For definitions specify one kind per call. "
+                                   "For classes and functions request kinds=\"class\" first, then kinds=\"function\" "
+                                   "after success. ") +
+                        descriptor.value("description").toString());
                 kinds.insert(
                     "description",
                     "Definitions only. Specify one kind explicitly when the language defaults to both class and function.");
@@ -370,7 +377,7 @@ QJsonObject execute(
     if (!batch && stop.requested()) {
         return respond(name == "symbol_search" ? planDeadline(id) : deadlineReply(id));
     }
-    const auto result = name == "symbol_search" ? SingleFile::Result(SearchPlan::execute(arguments, workspace, stop))
+    const auto result = name == "symbol_search" ? SingleFile::Result(SearchPlan::execute(arguments, &workspace, stop))
         : batch                                 ? batchSearch(id, arguments, workspace, stop, scheduler, *files)
                                                 : SingleFile::run(name, arguments, workspace, stop, scheduler, files);
     if (stop.cancelled.load()) {

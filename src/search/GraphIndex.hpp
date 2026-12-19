@@ -31,6 +31,7 @@ struct File {
     QString domain;
     QString scriptStem;
     qsizetype scope;
+    QHash<QString, QString> exports {}; // Public name to local binding in a script export list.
 };
 
 struct Function {
@@ -41,6 +42,7 @@ struct Function {
     bool internal;
     qsizetype declaredIn = -1;
     qsizetype bodyScope = -1;
+    QString selfName {};
 };
 
 struct Site {
@@ -49,7 +51,13 @@ struct Site {
     QString spelling;
     TSRange range;
     QString reason;
+    int parentheses = 0;
     QList<qsizetype> candidates {};
+
+    QString lookupName() const
+    {
+        return parentheses ? spelling.sliced(parentheses, spelling.size() - 2 * parentheses) : spelling;
+    }
 };
 
 struct Index {

@@ -31,9 +31,12 @@ Run a session with a tool-capable model.
 opencode run --standalone --format json "Use the structural-search skill. List Python functions and classes under src."
 ```
 
-Expect one `treemcp_symbol_search` with the absolute editor root, operation
+With default limits, expect one `treemcp_symbol_search` with the absolute editor root, operation
 `definitions`, language `python` and scope `src`. Omitting `kinds` requests
 both groups. The tool verifies the project before reading files. Rows start at zero.
+If the server advertises a single kind per search (`--max-batch-queries 1`),
+request `class` and `function` separately with the same scope and filters.
+
 [Worked examples](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
 
 ## Select a project
@@ -48,10 +51,14 @@ a search are independent.
 - An explicit CLI request goes directly to the shell even with MCP connected. Configure a usable shell in the client and allow the intended command. The tested shell examples use Bash, including Git Bash on Windows. Carry over [directory exclusions](tools.md#directory-exclusions) and resource limits.
 - Stop on denied access, malformed results, tool failures or query errors. A partial or empty result is also no reason to switch interfaces.
 
-For a Python inventory with classes and functions, expect one
+For a Python inventory with classes and functions under default limits, expect one
 `search definitions --language python --scope src` command without
 `--kind` when requesting CLI. The two groups come from `evidence.items`
-in the same result. For enforceable access restrictions configure permissions in the
+in the same result. With a single-kind limit, repeat `--max-batch-queries 1`
+before `search` in both commands. Run the `--kind class` search first and
+wait for its result before running `--kind function`. Stop on any error or denial.
+
+For enforceable access restrictions configure permissions in the
 client and restrict the server root. A skill alone cannot enforce either.
 
 For custom Tree-sitter queries and syntax trees see [project selection](tools.md#search-a-project).

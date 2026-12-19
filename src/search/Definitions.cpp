@@ -65,6 +65,9 @@ QString pattern(const QString& language, const QString& kind, bool details)
 
 bool accepts(const QString& kind, const Declaration& decl)
 {
+    if (decl.kind == "function" && ts_node_is_null(decl.body)) {
+        return false;
+    }
     if (kind == "method") {
         return decl.kind == "function" && decl.member;
     }
@@ -128,7 +131,7 @@ void Search::limit(Item& item, const QString& key, bool full)
     }
 }
 
-void Search::add(Item& item, const QString& path, TSNode node, const QString& name, QJsonObject extra)
+void Search::add(Item& item, const QString& path, const TSRange& range, const QString& name, QJsonObject extra)
 {
     if (item.names.size() == maxMatches) {
         limit(item, "maxMatches");
@@ -136,7 +139,7 @@ void Search::add(Item& item, const QString& path, TSNode node, const QString& na
     }
     extra.insert("name", name);
     extra.insert("path", path);
-    extra.insert("range", nodeRange(node));
+    extra.insert("range", nodeRange(range));
     if (!SingleFile::appendEntry(item.names, extra, remaining)) {
         limit(item, "outputBytes");
     }
@@ -153,28 +156,37 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
     const auto active = [](const Item& item) { return item.error.isEmpty() && !item.full; };
     const auto declaration = [&](const Item& item) { return active(item) && !item.query.query; };
     if (std::any_of(items.begin(), items.end(), declaration)) {
-        issue = visitDeclarations(root, source, options, stop, [&](const Declaration& decl) {
-            if (!filter.isEmpty() && filter != decl.name) {
-                return true;
-            }
-            for (auto& item : items) {
-                if (!declaration(item) || !accepts(item.kind, decl)) {
-                    continue;
-                }
-                QJsonObject extra;
-                if (details) {
-                    extra.insert("qualifiedName", decl.qualified);
-                    extra.insert("declarationRange", nodeRange(decl.range));
-                    extra.insert("signature", QString::fromUtf8(decl.signature));
-                    extra.insert("signatureTruncated", decl.clipped);
-                    if (decl.clipped) {
-                        limit(item, "maxSignatureBytes", false);
+        const auto wanted = [&](const Declaration& decl) {
+            return (filter.isEmpty() || filter == decl.name) &&
+                std::any_of(items.begin(), items.end(), [&](const Item& item) {
+                       return declaration(item) && accepts(item.kind, decl);
+                   });
+        };
+        issue = visitDeclarations(
+            root,
+            source,
+            options,
+            stop,
+            [&](const Declaration& decl) {
+                for (auto& item : items) {
+                    if (!declaration(item) || !accepts(item.kind, decl)) {
+                        continue;
                     }
+                    QJsonObject extra;
+                    if (details) {
+                        extra.insert("qualifiedName", decl.qualified);
+                        extra.insert("declarationRange", nodeRange(decl.range));
+                        extra.insert("signature", QString::fromUtf8(decl.signature));
+                        extra.insert("signatureTruncated", decl.clipped);
+                        if (decl.clipped) {
+                            limit(item, "maxSignatureBytes", false);
+                        }
+                    }
+                    add(item, path, decl.identifier, decl.name, extra);
                 }
-                add(item, path, decl.identifier, decl.name, extra);
-            }
-            return std::any_of(items.begin(), items.end(), declaration);
-        });
+                return std::any_of(items.begin(), items.end(), declaration);
+            },
+            wanted);
         if (!issue.isEmpty()) {
             for (auto& item : items) {
                 if (!item.query.query) {
@@ -205,7 +217,7 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
                     extra.insert("nameTruncated", true);
                     limit(item, "nameBytes", false);
                 }
-                add(item, path, node, QString::fromUtf8(hit.captures.front().text), extra);
+                add(item, path, sourceRange(node), QString::fromUtf8(hit.captures.front().text), extra);
                 return !item.full;
             },
             item.partial,
