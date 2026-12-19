@@ -59,6 +59,7 @@ add_library(treemcp_core STATIC
     src/search/CallGraph.cpp
     src/search/GraphIndex.cpp
     src/search/FileSkeleton.cpp
+    src/search/GrammarRules.cpp
     src/search/Matches.cpp
     src/search/Query.cpp
     src/search/SingleFile.cpp
@@ -110,7 +111,7 @@ install(FILES assets/TreeMCP-logo.png DESTINATION "${CMAKE_INSTALL_DOCDIR}/asset
 install(FILES docs/README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
 install(DIRECTORY docs/user docs/development DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
 install(DIRECTORY tests/fixtures/opencode DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")
-install(FILES tests/check_opencode.py tests/paired_trials.py tests/score_trials.py tests/trial_cases.py
+install(FILES tests/check_opencode.py tests/paired_trials.py tests/score_trials.py tests/trial_cases.py tests/grammar_trials.py
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests")
 install(FILES tests/fixtures/workspace-ignore.json tests/fixtures/trial-variants.json
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/tests/fixtures")
@@ -120,7 +121,9 @@ install(DIRECTORY config/ DESTINATION "${CMAKE_INSTALL_DOCDIR}/config")
 install(FILES third_party/dependencies.lock.json third_party/SHA256SUMS
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/third_party")
 foreach(dependency tree-sitter tree-sitter-cpp tree-sitter-python tree-sitter-c tree-sitter-rust
-        tree-sitter-javascript tree-sitter-typescript tree-sitter-go tree-sitter-java yyjson)
+        tree-sitter-javascript tree-sitter-typescript tree-sitter-go tree-sitter-java tree-sitter-ruby
+        tree-sitter-kotlin tree-sitter-swift tree-sitter-php tree-sitter-haskell tree-sitter-zig
+        tree-sitter-c-sharp yyjson)
     install(FILES "third_party/${dependency}/LICENSE"
         DESTINATION "${CMAKE_INSTALL_DOCDIR}/third_party/${dependency}")
 endforeach()

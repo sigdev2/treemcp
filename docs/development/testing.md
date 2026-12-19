@@ -16,10 +16,10 @@ ASan/UBSan, TSan and fuzz jobs. CI checks formatting with clang-format 15.
 | Wire protocol | Handshake and schemas match the pin. Correlate 1,000 interleaved IDs. Recover from malformed input, cancel queued and running work, suppress unpublished replies and shut down with work outstanding. | `protocol.decoder`, `protocol.stdio`, `scheduler.stdio`, `scheduler.publication`, `search.cli`, SDK 1.26.0 |
 | Filesystem boundary | Reject escaping paths and swapped links/junctions. Validate opened handles, retry one changed read, check ignore rules, hidden/binary files, overlapping paths and traversal bounds. | `workspace.stdio`, `workspace.entry-replacement`, `workspace.changed-read`, `workspace.ignore`, Git fixture comparison, Linux `workspace.traversal-limits` |
 | Batch results | Compare 16 queries over 1,000 files and two over 10,000 with independent singles and known captures. Verify one read per unique file and one parse per file/grammar, even with overlapping paths. Invalid request structures fail before reads and invalid items leave valid items usable. | `batch.corpus`, `batch.correctness`, Linux `batch.shared-work` |
-| File skeletons | Compare both transports to hand-labelled declarations, parent indices, signatures and UTF-8 ranges across all nine grammars. Verify nesting, overloads, body omission, freshness and independent output, extraction and syntax flags. | `search.skeleton`, [token measurements](#file-skeleton-token-cost) |
+| File skeletons | Compare both transports to hand-labelled declarations, parent indices, signatures and UTF-8 ranges across all sixteen grammars. Verify nesting, overloads, body omission, freshness and independent output, extraction and syntax flags. | `search.skeleton`, [token measurements](#file-skeleton-token-cost) |
 | Syntax and definitions | Check every registered extension in single and batch scans. For each grammar, verify all advertised definition kinds, use spelling ranges for node lookups and declaration ranges for graph roots. Check exact name filtering, clipping, edits and recovery. | `workspace.stdio`, `search.queries`, `search.symbols`, `search.plan`, [stage 9 results](symbol-trials.md) |
 | Source metrics and explanations | Check hand-counted lines, declarations, nested decisions, syntax recovery, aggregate limits, shared compiler diagnostics and bounded warnings across all grammars. | `search.analysis`, `scheduler.stdio-gates`, [stage 10 results](analysis-trials.md) |
-| Call graphs | Check direct and multi-hop calls, identical names, recursion, diamonds, dynamic and ambiguous sites, cancellation, freshness and limits. Compare both transports on all nine grammars. | `search.graph`, `scheduler.stdio`, Linux `batch.shared-work`, [incoming search measurements](#incoming-call-graph) |
+| Call graphs | Check direct and multi-hop calls, identical names, recursion, diamonds, dynamic and ambiguous sites, cancellation, freshness and limits. Compare both transports on all sixteen grammars. | `search.graph`, `scheduler.stdio`, Linux `batch.shared-work`, [incoming search measurements](#incoming-call-graph) |
 | Budgets and scheduling | Require identical bounded selection at 1/2/4/8 workers. Check partial results, full wire bytes, deadlines, cancellation, cleanup, overload recovery and interactive progress. | `batch.correctness`, `scheduler.workers`, `scheduler.stdio`, Linux `search.parallel-order` |
 | Client integration | Discover the skill, call the intended tools, verify locations and handle partial results, rejected paths and fallback. | `search.queries` for the paired MCP and CLI examples, `search.cli` for shell syntax, [OpenCode scenarios](#opencode) for real-client calls |
 | Hardening, performance and supply chain | Run sanitizers, seeded fuzzing and the short Linux soak. Compare equal search workloads against a correctness oracle. Verify the archive inventory, provider notices, threat review, signature and package in a clean runtime. | [Benchmarks](search-performance.md), [dependency audit](dependencies.md), [security review](security.md#release-package-review), [publication](publication.md) |
@@ -211,6 +211,34 @@ outline. Sum input across all turns, including cached prefixes, schemas,
 skill text and results. Include reasoning in output counts.
 [Stage 8.4 results](opencode-trials.md) and [direct MCP and CLI results](planned-trials.md)
 
+### Grammar qualification
+
+See [stage 11 verification](grammar-trials.md) for local results.
+
+Run `python -B scripts/measure-grammars.py <baseline> <candidate>` with
+stripped installations from the same machine. The driver alternates
+launch order between pairs. It measures initialization through the first ping,
+then starts a separate process per
+grammar. Each timed round sends 500 function declarations to
+`syntax_tree` and requests only the root. The default is one warm-up and
+eleven measured requests per grammar with a single worker. Report peak
+working set or RSS and separate the common languages from new inputs.
+
+For the [language questions](../../tests/grammar_trials.py), add
+`--grammars` to both collections below and use fresh directories.
+Each session covers four independent questions in different directories.
+MCP uses the first wording at the editor root. Standalone CLI uses the
+held-out wording from a subdirectory. Score one answer per session and
+require all four evidence checks to pass. The scorer accepts any order
+for the four requests. An exact name lookup may include ownership details
+in the same call. Verify the corresponding detailed result independently.
+Haskell and Zig can omit the function filter when the normalized plan and
+evidence are identical to the explicit request.
+On an older installation that lacks a grammar,
+record the limitation separately from completed source answers.
+For a follow-up use `--swap-grammars` in place of `--grammars`. This runs
+CLI at the editor root and MCP with the second wording in a subdirectory.
+
 ### Shared checks for stages 11–15
 
 Apply the [post-MVP checks](#post-mvp-acceptance) and repeat this procedure
@@ -279,7 +307,7 @@ and limitations.
 - **ASan/UBSan:** use the `linux-asan` configure, build and test presets. The vendored parsers are instrumented.
 - **TSan:** use `linux-tsan` with Qt Core 6.4.1 built under Clang 15 TSan so Qt synchronization is visible. Supply the instrumented build in `CMAKE_PREFIX_PATH` and the ordinary kit in `QT_HOST_PATH`. Use the CI fork-based Qt process launcher and run `setarch "$(uname -m)" -R ctest --preset linux-tsan` for the LLVM shadow mapping.
 - **Fuzzing:** configure and build `linux-fuzz` with Clang 15, then run `python3 -B scripts/fuzz-smoke.py build/linux-fuzz build/fuzz-smoke`. CI exercises RPC, workspace and query targets for 15 seconds per change or 900 seconds on the weekly schedule. Save a failing input, minimize it and add it under `tests/fuzz/regressions/<rpc|workspace|query>/` for replay.
-  The query corpus uses examples from `search.queries` for all nine grammars.
+  The query corpus uses examples from `search.queries` for all sixteen grammars.
   Each new seed contains the language ID, query and UTF-8 source separated
   by NUL bytes. The harness also reads the original one-byte grammar selector.
 

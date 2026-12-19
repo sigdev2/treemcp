@@ -204,6 +204,8 @@ ROOT_TYPES = {
     "python": "module", "c": "translation_unit", "cpp": "translation_unit",
     "rust": "source_file", "go": "source_file", "java": "program",
     "javascript": "program", "typescript": "program", "tsx": "program",
+    "ruby": "program", "swift": "source_file", "kotlin": "source_file", "php": "program",
+    "haskell": "haskell", "zig": "source_file", "csharp": "compilation_unit",
 }
 
 
@@ -239,12 +241,20 @@ LANGUAGE_QUERIES = [
     ("tsx", "sample.tsx", "const ui: JSX.Element = <Box/>;", "(jsx_self_closing_element) @node", "<Box/>"),
     ("go", "sample.go", "package main\nfunc Run() {}\n", "(function_declaration name: (identifier) @node)", "Run"),
     ("java", "Sample.java", "class Box {}", "(class_declaration name: (identifier) @node)", "Box"),
+    ("ruby", "sample.rb", "def ready?; true; end", "(method name: (identifier) @node)", "ready?"),
+    ("kotlin", "sample.kt", "object Box {}", "(object_declaration name: (identifier) @node)", "Box"),
+    ("swift", "sample.swift", "struct Box {}", "(class_declaration name: (type_identifier) @node)", "Box"),
+    ("php", "sample.php", "<b><?php trait Box {}", "(trait_declaration name: (name) @node)", "Box"),
+    ("haskell", "sample.hs", "run x = x", "(function name: (variable) @node)", "run"),
+    ("zig", "sample.zig", 'test "api" {}', "(test_declaration (string) @node)", '"api"'),
+    ("csharp", "sample.cs", "record Box(int X);", "(record_declaration name: (identifier) @node)", "Box"),
 ]
 
 
 def check_languages(call, root):
     for language, file, source, query, expected in LANGUAGE_QUERIES:
         assert call("query_validate", language=language, query=query)["valid"]
+        assert call("query_validate", language=language, query=query, explain=True)["explanation"]["captureCount"] == 1
         check_group(call, root, "languages/" + file, language, source,
                     [("capture", query, [hit(("node", expected))])])
 

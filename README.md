@@ -12,7 +12,9 @@ for a review or [explain a query](docs/user/tools.md#explain-a-query)
 before running it. Searches run locally and pick up edits on the next call.
 
 Supported languages are C, C++, Rust, Python, JavaScript (including JSX),
-TypeScript, TSX, Go and Java.
+TypeScript, TSX, Go, Java, Ruby, Kotlin, Swift, PHP, Haskell, Zig and C#.
+See the [grammar guide](docs/user/tools.md#grammar-selection) for file
+extensions, supported declarations and the limits of call resolution.
 
 ## Install
 

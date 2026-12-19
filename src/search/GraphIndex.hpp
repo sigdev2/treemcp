@@ -43,6 +43,8 @@ struct Function {
     qsizetype declaredIn = -1;
     qsizetype bodyScope = -1;
     QString selfName {};
+    bool instanceOnly = false;
+    bool singleton = false;
 };
 
 struct Site {
@@ -71,6 +73,7 @@ struct Index {
     const QString language;
     const bool native;
     const bool script;
+    const bool useHeaders;
     const QString separator;
     QList<Bindings> scopes;
     QList<File> files;

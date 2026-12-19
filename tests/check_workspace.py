@@ -556,6 +556,9 @@ def check_scope_boundaries(executable, root):
     # extension together so a grammar selecting a neighbour's files also fails.
     sources = {"cpp": "int value;", "c": "int value;", "python": "value = 1", "rust": "fn value() {}",
                "go": "package p\nfunc value() {}\n", "java": "class value {}",
+               "ruby": "def value; end", "kotlin": "fun value() {}", "swift": "func value() {}",
+               "php": "<?php function value() {}", "haskell": "value = 1\n", "zig": "fn value() void {}",
+               "csharp": "class value {}",
                **{lang: "const value = 1;" for lang in ("javascript", "typescript", "tsx")}}
     expected_by_language = {}
     for language in languages:
@@ -590,15 +593,17 @@ def check_scope_boundaries(executable, root):
                 with open(os.path.join(os.fsencode(root / "bytes"), raw), "wb") as stream:
                     stream.write(b"skip")
                 check_names("bytes", partial)
-        queries = [dict(id=lang, language=lang, query="(identifier) @name") for lang in expected_by_language]
+        identifiers = {"php": "name", "haskell": "variable", "swift": "simple_identifier"}
+        queries = [dict(id=lang, language=lang, query=f"({identifiers.get(lang, 'identifier')}) @name")
+                   for lang in expected_by_language]
         batch = call("batch_search", paths=["by_type"], queries=queries)
         assert [item["id"] for item in batch["items"]] == list(expected_by_language)
         assert not batch["incomplete"] and not batch["truncated"] and not batch["diagnostics"]
         builds = sum(map(len, expected_by_language.values()))
         assert batch["stats"]["treeBuilds"] == builds and batch["stats"]["filesRead"] == builds - 1  # shared .h
-        for item in batch["items"]:
+        for item, query in zip(batch["items"], queries, strict=True):
             lang = item["id"]
-            for data in (item, call(language=lang, paths=["by_type"])):
+            for data in (item, call(language=lang, query=query["query"], paths=["by_type"])):
                 assert not data["hasSyntaxErrors"] and not data["incomplete"] and not data["truncated"], data
                 assert captures(data) == expected_by_language[lang], (lang, data)
         assert captures(call(path="by_type/sample.txt")) == [("by_type/sample.txt", "value")]

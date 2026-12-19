@@ -14,6 +14,12 @@ from check_opencode import SKILL, prepare_project
 from trial_cases import SOURCES, TASKS, trials
 
 
+def grammar_scenarios(manifest, inventory):
+    modes = ("cli", "mcp") if manifest.get("swapped") else ("mcp", "cli")
+    for language, index, sources, prompt, _, _ in inventory:
+        yield language, modes[index], index, prompt, sources
+
+
 def scenarios(manifest):
     variants = manifest.get("variants")
     if variants is None:
@@ -41,13 +47,17 @@ def populate(root):
     (root / "modules/src/worker.py").write_bytes(b"def nested_marker(): pass\n")
 
 
-def session(args, directory, mode, variant, prompt):
+def session(args, directory, mode, variant, prompt, sources=None):
     workspace = directory / "project"
     package = args.package.resolve()
     server = package / "bin" / ("treemcp.exe" if os.name == "nt" else "treemcp")
     env, config = prepare_project(directory, workspace, package / "share/doc/treemcp",
                                   server, args.base_url.replace("{variant}", str(variant)), args.model)
     populate(workspace)
+    for name, source in (sources or {}).items():
+        path = workspace / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(source.encode())
     servers = config["mcp"]["servers"]
     if mode == "cli":
         servers.clear()
@@ -81,15 +91,24 @@ def collect(args):
     args.output.mkdir(parents=True, exist_ok=False)
     manifest = dict(client=version, model=args.model, package=str(args.package.resolve()),
                     cases=sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest())
+    if args.grammars or args.swap_grammars:
+        from grammar_trials import cases
+        manifest["grammars"] = sha256(Path(__file__).with_name("grammar_trials.py").read_bytes()).hexdigest()
+        if args.swap_grammars:
+            manifest["swapped"] = True
     if args.variants:
         manifest["variants"] = json.loads(args.variants.read_bytes())
     if args.settings:
         manifest["settings"] = sha256(args.settings.read_bytes()).hexdigest()
     (args.output / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    for task, mode, variant, prompt in scenarios(manifest):
+    if "grammars" in manifest:
+        runs = grammar_scenarios(manifest, cases())
+    else:
+        runs = ((*trial, None) for trial in scenarios(manifest))
+    for task, mode, variant, prompt, sources in runs:
         key = f"{task}-{mode}-{variant}"
         with tempfile.TemporaryDirectory() as temp:
-            record = session(args, Path(temp), mode, variant, prompt)
+            record = session(args, Path(temp), mode, variant, prompt, sources)
         (args.output / f"{key}.json").write_text(json.dumps(record), encoding="utf-8")
         calls = [e["part"]["tool"] for e in record["events"] if e["type"] == "tool_use"]
         print(key, record["seconds"], calls, flush=True)
@@ -103,5 +122,8 @@ if __name__ == "__main__":
     parser.add_argument("--model", required=True)
     parser.add_argument("--base-url", required=True, help="Local endpoint, optionally with a {variant} seed selector")
     parser.add_argument("--settings", type=Path, help="Private model and seed settings file to fingerprint")
-    parser.add_argument("--variants", type=Path, help="Follow-up JSON mapping selected tasks to two fresh prompts")
+    runs = parser.add_mutually_exclusive_group()
+    runs.add_argument("--variants", type=Path, help="Follow-up JSON mapping selected tasks to two fresh prompts")
+    runs.add_argument("--grammars", action="store_true", help="Run stage 11 language tasks instead of shared controls")
+    runs.add_argument("--swap-grammars", action="store_true", help="Use the other wording and directory for each transport")
     collect(parser.parse_args())

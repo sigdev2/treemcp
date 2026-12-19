@@ -57,7 +57,7 @@ const QList<SearchOption>& options()
         { "scope", "scope", "File or directory to search. Repeat to combine scopes.", SCOPED, Value::List },
         { "language",
           "language",
-          "Grammar ID. Required for scopes without --file and unknown or ambiguous extensions.",
+          "Grammar ID (see call languages). Required for scopes without --file and unknown or ambiguous extensions such as .h.",
           ALL },
         { "kind",
           "kinds",

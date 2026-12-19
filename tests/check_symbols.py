@@ -11,6 +11,29 @@ from check_workspace import span, wire_session, write
 SCRIPT = 'import thing from "pkg";\nconst value = 2;\nclass Box { run() { hidden(); } }\n'
 TYPED = SCRIPT + "type Label = string;\n"
 FIXTURES = {
+    "ruby": ("rb", "require 'pkg'\nvalue = 1\nclass Box\n def run(); hidden(); end\nend\n",
+             {"class": "Box", "function": "run", "method": "run", "variable": "value", "import": "'pkg'"},
+             "Box.run", "def run()"),
+    "kotlin": ("kt", "import api.X as Item\ntypealias Label = String\nclass Box(val value: Int) {\n"
+               " fun run() { hidden() }\n}\n",
+               {"class": "Box", "type": "Label", "variable": "value", "import": "Item",
+                "function": "run", "method": "run"}, "Box.run", "fun run()"),
+    "swift": ("swift", "import Tools\ntypealias Label = Int\nclass Box {\n var value: Int\n"
+              " func run() { hidden() }\n}\n",
+              {"class": "Box", "type": "Label", "variable": "value", "import": "Tools",
+               "function": "run", "method": "run"}, "Box.run", "func run()"),
+    "php": ("php", "<?php use Lib\\Tool as Item;\ntrait Tag {}\nclass Box { public $value; "
+            "function run() { hidden(); } }\n",
+            {"class": "Box", "type": "Tag", "variable": "$value", "import": "Item",
+             "function": "run", "method": "run"}, "Box.run", "function run()"),
+    "haskell": ("hs", "import qualified Lib as Tools\ndata Box = Empty\nvalue = 1\nrun x = hidden()\n",
+                {"type": "Box", "variable": "value", "function": "run", "import": "Tools"}, "run", "run x"),
+    "zig": ("zig", 'const Box = struct { pub fn run() void { hidden(); } };\nconst value = @import("lib.zig");\n',
+            {"type": "Box", "variable": "value", "import": '"lib.zig"', "function": "run", "method": "run"},
+            "Box.run", "pub fn run() void"),
+    "csharp": ("cs", "using Item = Lib.Tool;\ninterface Tag {}\nclass Box { int value; void run() { hidden(); } }\n",
+               {"class": "Box", "type": "Tag", "variable": "value", "import": "Item",
+                "function": "run", "method": "run"}, "Box.run", "void run()"),
     "python": ("py", "import sys\ntype Label = str\nvalue = 1\nclass Box:\n    def run(self): hidden()\n",
                {"class": "Box", "function": "run", "method": "run", "variable": "value", "import": "sys", "type": "Label"},
                "Box.run", "def run(self):"),
@@ -37,6 +60,13 @@ FIXTURES = {
 
 # The name node, its grammar field and the ancestor chain up to the root.
 RUN_NODES = {
+    "ruby": ("identifier", "name", "method body_statement class program"),
+    "kotlin": ("identifier", "name", "function_declaration class_body class_declaration source_file"),
+    "swift": ("simple_identifier", "name", "function_declaration class_body class_declaration source_file"),
+    "php": ("name", "name", "method_declaration declaration_list class_declaration program"),
+    "haskell": ("variable", "name", "function declarations haskell"),
+    "zig": ("identifier", "name", "function_declaration struct_declaration variable_declaration source_file"),
+    "csharp": ("identifier", "name", "method_declaration declaration_list class_declaration compilation_unit"),
     "python": ("identifier", "name", "function_definition block class_definition module"),
     "c": ("identifier", "declarator", "function_declarator function_definition translation_unit"),
     "cpp": ("field_identifier", "declarator", "function_declarator function_definition "
@@ -52,6 +82,47 @@ RUN_NODES = {
 def declaration_forms(root, call):
     def evidence(file, operation="definitions", **options):
         return call(dict(operation=operation, file=file, **options))["evidence"]
+
+    def names(file, kind):
+        item, = evidence(file, kinds=kind, details=True)["items"]
+        return [m["qualifiedName"] for m in item["matches"]]
+
+    write(root, "sample.rb", "require 'json'\nrequire_relative 'lib'\nclass Box\n def ready?; true; end\n"
+          " def size=(n); @size = n; end\n def self.open; end\nend")
+    assert names("sample.rb", "import") == ["'json'", "'lib'"]
+    assert names("sample.rb", "method") == ["Box.ready?", "Box.size=", "Box.open"]
+    write(root, "sample.kts", "data class Box(val id: Int) { constructor(): this(1) {} }\n"
+          "object App { fun go() = 1 }\nfun String?.trimIt() = this?.length\n"
+          "fun f() = 1\nfun f(n: Int) = n\nf()\n")
+    assert names("sample.kts", "method") == ["Box.constructor", "App.go", "String?.trimIt"]
+    assert names("sample.kts", "function")[-2:] == ["f", "f"]
+    write(root, "sample.swift", "protocol P { func send(_ x: Int) }\nstruct Box { init(_ x: Int) {} }\n"
+          "extension Box { func send<T>(_ x: T, to user: String) async {} \n func send(label x: Int) {} }\n")
+    assert names("sample.swift", "type") == ["P", "Box"]
+    assert names("sample.swift", "method") == ["Box.init", "Box.send", "Box.send"]
+    write(root, "sample.php", "function outside() {}")
+    assert not call(dict(operation="outline", file="sample.php"), "empty")["evidence"]["entries"]
+    write(root, "sample.php", "<?php use Lib\\{A as X, B}; interface I { function show(); } "
+          "trait T { public function t() {} } class C { use T; }")
+    assert names("sample.php", "import") == ["X", "B"]
+    assert names("sample.php", "method") == ["T.t"]
+    write(root, "sample.hs", "module A where\ndata X = Y\ntype Key = Int\nnewtype Age = Age Int\n"
+          "choose :: Int -> Int\nchoose 0 = 1\nchoose x | x > 0 = x\n         | otherwise = 0\n")
+    assert names("sample.hs", "type") == ["X", "Key", "Age"]
+    assert names("sample.hs", "function") == ["choose"]
+    equations = "".join(f"run {n} = {n}\n" for n in range(4096))
+    write(root, "many.hs", equations + "after x = x\n")
+    counts = evidence("many.hs", "metrics")["totals"]
+    assert (counts["functions"], counts["longestFunctionLines"]) == (2, 4096)
+    write(root, "many.hs", equations + "run 4096 = 4096\nafter x = x\n")
+    for args in (dict(operation="definitions", kinds="function", name="after"), dict(operation="metrics")):
+        result = call(dict(args, file="many.hs"), "partial")
+        assert result["limitsReached"] == ["analysis"] and not result["clipped"]
+        assert result["diagnostics"] == [dict(message="Equation limit reached", path="many.hs")]
+    write(root, "sample.cs", "namespace Api; record User(int Id); partial class Box { public Box() {} "
+          "public int X { get { return 0; } private set { } } public async Task run<T>() { await read(); } }")
+    assert names("sample.cs", "class") == ["Api.User", "Api.Box"]
+    assert names("sample.cs", "method") == ["Api.Box.Box", "Api.Box.X.get", "Api.Box.X.set", "Api.Box.run"]
 
     write(root, "point.c", "typedef struct { int x; int y; } Point;\n")
     entries = evidence("point.c", "outline")["entries"]
@@ -198,7 +269,8 @@ def check_languages(root, call, entries):
     for entry in entries:
         language = entry["id"]
         ext, source, expected, qualified, signature = FIXTURES[language]
-        source = ("# π\r\n" if language == "python" else "// π\r\n") + source
+        prefix = {"python": "#", "ruby": "#", "haskell": "--"}.get(language, "//")
+        source = prefix + " π\r\n" + source
         file = "source." + ext
         write(root, file, source)
         assert entry["templateVersion"] == 1
@@ -215,7 +287,8 @@ def check_languages(root, call, entries):
         assert "hidden" not in json.dumps(data)
         items = data["evidence"]["items"]
         assert [item["kind"] for item in items] == entry["definitionKinds"]
-        declaration = span(source, signature, last="hidden()" if language == "python" else "}")
+        end = {"python": "hidden()", "ruby": "end", "haskell": "hidden()"}.get(language, "}")
+        declaration = span(source, signature, last=end)
         compact = []
         for item in items:
             kind = item["kind"]
@@ -228,6 +301,8 @@ def check_languages(root, call, entries):
             if kind in ("function", "method"):
                 assert hit == dict(spelling, qualifiedName=qualified, signature=signature,
                                    signatureTruncated=False, declarationRange=declaration), (language, hit)
+            elif language in ("ruby", "kotlin", "swift", "php", "haskell", "zig", "csharp"):
+                assert hit["signature"] and not hit["signatureTruncated"] and "declarationRange" in hit, hit
             elif (kind == "import" or (kind == "type" and language == "python") or
                   (kind == "variable" and language not in ("c", "cpp"))):
                 assert hit == spelling, (language, hit)
@@ -304,6 +379,13 @@ def check_imports(root, call):
 def check_recovery(root, call):
     # Each file contains an actual parser error followed by a usable declaration.
     cases = {
+        "rb": ("def bad(x, ); end\ndef ok(); end\n", "x, ", "x"),
+        "kt": ("val x = )\nfun ok() {}\n", "= )", "= 1"),
+        "swift": ("let x = )\nfunc ok() {}\n", "= )", "= 1"),
+        "php": ("<?php $x = ;\nfunction ok() {}", "= ;", "= 1;"),
+        "hs": ("bad x = (x + * 1)\nok x = x\n", "+ *", "+"),
+        "zig": ("const x = ;\nfn ok() void {}", "= ;", "= 1;"),
+        "cs": ("class Box { int bad() { return 1 } void ok() {} }", "1 }", "1; }"),
         "py": ("def bad(: pass\ndef ok(): pass\n", "(:", "():"),
         "c": ("int bad(void){return 1 }\nvoid ok(void) {}", "1 }", "1; }"),
         "hpp": ("int bad(){return 1 }\nvoid ok() {}", "1 }", "1; }"),

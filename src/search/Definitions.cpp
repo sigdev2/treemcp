@@ -1,6 +1,7 @@
 #include "Definitions.hpp"
 
 #include "FileSkeleton.hpp"
+#include "GrammarRules.hpp"
 #include "Matches.hpp"
 #include "SingleFile.hpp"
 
@@ -13,6 +14,9 @@ namespace {
 // declaration extractor so scopes and headers agree with outline and calls.
 QString pattern(const QString& language, const QString& kind, bool details)
 {
+    if (GrammarRules::handles(language)) {
+        return {};
+    }
     if (language == "python") {
         if (kind == "type") {
             return "(type_alias_statement left: (type (identifier) @name))";
@@ -74,7 +78,7 @@ bool accepts(const QString& kind, const Declaration& decl)
     }
     if (kind == "type") {
         return decl.kind == "type" || decl.kind == "struct" || decl.kind == "union" || decl.kind == "enum" ||
-            decl.kind == "alias" || decl.kind == "interface" || decl.kind == "trait";
+            decl.kind == "alias" || decl.kind == "interface" || decl.kind == "trait" || decl.kind == "opaque";
     }
     if (kind == "variable") {
         return decl.kind == "variable" || decl.kind == "field";

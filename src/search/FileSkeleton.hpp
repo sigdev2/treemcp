@@ -4,6 +4,7 @@
 #include <functional>
 #include <QByteArrayView>
 #include <QJsonObject>
+#include <span>
 #include <tree_sitter/api.h>
 
 namespace treemcp {
@@ -16,13 +17,14 @@ struct Declaration {
     QString name;
     QString qualified;
     TSRange identifier;
-    TSNode range;
+    TSRange range;
     QByteArrayView signature;
     bool clipped;
     bool member;
     TSNode body;
-    TSNode function;   // Inner callable, without decorators or a variable binding.
-    TSNode parameters; // Parameter list of the native function declarator.
+    TSNode function;                      // Inner callable, without decorators or a variable binding.
+    TSNode parameters;                    // Parameter list of the native function declarator.
+    std::span<const TSNode> equations {}; // Consecutive Haskell equations, including the first.
 };
 using DeclarationVisitor = std::function<bool(const Declaration&)>;
 // An optional filter runs before rendering the signature and never prunes children.

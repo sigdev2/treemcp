@@ -60,5 +60,8 @@ wait for its result before running `--kind function`. Stop on any error or denia
 
 For enforceable access restrictions configure permissions in the
 client and restrict the server root. A skill alone cannot enforce either.
+If a task requires CLI-only access, also restrict the client's independent
+file reader and MCP tools for that session. Removing the shell alone can
+still leave source files readable through the client.
 
 For custom Tree-sitter queries and syntax trees see [project selection](tools.md#search-a-project).

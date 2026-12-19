@@ -14,6 +14,16 @@ checks the hashes and rejects missing, unlisted or duplicate files.
 The runtime's `lib/include` and `lib/src`, and each grammar's generated `src`, are
 included directly. Grammar generators are not needed to build the repository.
 
+Ruby, Kotlin, Swift and Zig use ABI 14. PHP, Haskell and C# use ABI 15.
+The embedded runtime accepts ABI 13 through 15. Swift uses the generated
+release tag and its default parser. The two alternate ABI files are
+excluded. PHP uses the mixed markup parser and its shared scanner header.
+Haskell includes its generated Unicode table. Zig needs no external scanner.
+The Kotlin scanner accepts the closing brace after the last member of a
+single-line class. The lock records this local change. The self-check
+loads each grammar, parses an example, checks the capture boundaries
+and rejects an invalid node type.
+
 Local Tree-sitter changes preserve parent constraints when matching wildcard
 roots, retain every negated field assertion, recognize the full `MISSING`
 keyword and release temporary capture data on unknown fields. The compiler

@@ -72,9 +72,8 @@ void handshake(QProcess& server)
     const QJsonObject result = reply.value("result").toObject();
     require(
         reply.value("id") == "init" && result.value("protocolVersion") == "2025-11-25" &&
-            result.value("capabilities").toObject() ==
-                QJsonObject { { "tools", QJsonObject {} } }&& result.value("serverInfo").toObject().value("name") ==
-                "treemcp",
+            result.value("capabilities").toObject() == QJsonObject { { "tools", QJsonObject {} } } &&
+            result.value("serverInfo").toObject().value("name") == "treemcp",
         "Unexpected handshake");
     server.write(message(3, "tools/list"));
     expectError(server, 3, -32002);
@@ -188,7 +187,7 @@ void checkTools(QProcess& server, const QString& schemaPath)
     const QJsonObject result = call.value("result").toObject();
     const QJsonObject data = result.value("structuredContent").toObject();
     const QJsonArray languages = data.value("languages").toArray();
-    require(call.value("id") == "call" && data.size() == 1 && languages.size() == 9, "Incorrect language list");
+    require(call.value("id") == "call" && data.size() == 1 && languages.size() == 16, "Incorrect language list");
     const auto checkLanguage = [](const QJsonObject& entry, const QString& id, const QJsonArray& expected) {
         const auto extensions = entry.value("extensions").toArray();
         require(
@@ -209,6 +208,13 @@ void checkTools(QProcess& server, const QString& schemaPath)
     checkLanguage(languages.at(6).toObject(), "tsx", { ".tsx" });
     checkLanguage(languages.at(7).toObject(), "go", { ".go" });
     checkLanguage(languages.at(8).toObject(), "java", { ".java" });
+    checkLanguage(languages.at(9).toObject(), "ruby", { ".rb" });
+    checkLanguage(languages.at(10).toObject(), "kotlin", { ".kt", ".kts" });
+    checkLanguage(languages.at(11).toObject(), "swift", { ".swift" });
+    checkLanguage(languages.at(12).toObject(), "php", { ".php" });
+    checkLanguage(languages.at(13).toObject(), "haskell", { ".hs" });
+    checkLanguage(languages.at(14).toObject(), "zig", { ".zig" });
+    checkLanguage(languages.at(15).toObject(), "csharp", { ".cs" });
     const QJsonArray content = result.value("content").toArray();
     require(
         content.size() == 1 && content.first().toObject().value("type") == "text" &&

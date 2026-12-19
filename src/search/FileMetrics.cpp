@@ -1,6 +1,7 @@
 #include "FileMetrics.hpp"
 
 #include "FileSkeleton.hpp"
+#include "GrammarRules.hpp"
 #include "Matches.hpp"
 #include "SingleFile.hpp"
 #include "Syntax.hpp"
@@ -43,15 +44,27 @@ bool walk(TSNode root, const SearchStop& stop, const Visitor& visit)
     return false;
 }
 
-bool decision(std::string_view type)
+bool decision(std::string_view type, const QString& language)
 {
+    if (language == "ruby") {
+        return type == "if" || type == "unless" || type == "elsif" || type == "while" || type == "until" ||
+            type == "for" || type == "when" || type == "rescue" || type == "conditional" || type == "if_modifier" ||
+            type == "unless_modifier" || type == "while_modifier" || type == "until_modifier" ||
+            type == "rescue_modifier";
+    }
+    if (language == "haskell") {
+        return type == "conditional" || type == "guards" || type == "alternative";
+    }
     return type == "if_statement" || type == "elif_clause" || type == "if_expression" || type == "for_statement" ||
         type == "for_in_statement" || type == "enhanced_for_statement" || type == "for_range_loop" ||
         type == "for_expression" || type == "while_statement" || type == "while_expression" || type == "do_statement" ||
         type == "loop_expression" || type == "conditional_expression" || type == "ternary_expression" ||
         type == "catch_clause" || type == "except_clause" || type == "match_arm" || type == "case_clause" ||
         type == "expression_case" || type == "type_case" || type == "switch_case" || type == "switch_label" ||
-        type == "case_statement";
+        type == "case_statement" || type == "catch_block" || type == "catch_expression" || type == "when_entry" ||
+        type == "guard_statement" || type == "switch_entry" || type == "repeat_while_statement" ||
+        type == "do_while_statement" || type == "foreach_statement" || type == "else_if_clause" ||
+        type == "match_conditional_expression" || type == "switch_section" || type == "switch_expression_arm";
 }
 
 } // namespace
@@ -134,33 +147,52 @@ QString FileMetrics::collect(TSNode root, const QByteArray& source, const QStrin
     if (!source.isEmpty() && !source.endsWith('\n')) {
         endLine();
     }
+    const auto language = plan.value("language").toString();
+    const bool extended = GrammarRules::handles(language);
     const auto issue = visitDeclarations(root, source, plan, stop, [&](const Declaration& decl) {
         ++counts.declarations;
         if (decl.kind != "function" || ts_node_is_null(decl.body)) {
             return !stop.requested();
         }
         ++counts.functions;
-        const auto end = ts_node_end_point(decl.range);
-        const int lines = static_cast<int>(end.row - ts_node_start_point(decl.range).row) + (end.column != 0);
+        const auto end = decl.range.end_point;
+        const int lines = static_cast<int>(end.row - decl.range.start_point.row) + (end.column != 0);
         int complexity = 1;
         int nesting = 0;
         QList<int> levels;
-        incomplete |= !walk(decl.body, stop, [&](TSNode node, int depth) {
+        const auto count = [&](TSNode node, int depth) {
             // A non-decision sibling also ends the preceding decision's subtree.
             while (!levels.isEmpty() && levels.back() >= depth) {
                 levels.removeLast();
             }
             const auto type = typeOf(node);
-            if (callable(type)) {
+            if (!ts_node_is_named(node)) {
                 return false;
             }
-            if (decision(type)) {
+            if (callable(type) ||
+                (extended &&
+                 (GrammarRules::closure(type) || type == "local_function_statement" || type == "method" ||
+                  type == "singleton_method" || (depth && type == "function"))))
+            {
+                return false;
+            }
+            if (decision(type, language)) {
                 levels.append(depth);
                 ++complexity;
                 nesting = std::max(nesting, static_cast<int>(levels.size()));
             }
             return true;
-        });
+        };
+        if (decl.equations.empty()) {
+            incomplete |= !walk(decl.body, stop, count);
+        } else {
+            for (const auto equation : decl.equations) {
+                incomplete |= !walk(equation, stop, count);
+                if (stop.requested()) {
+                    return false;
+                }
+            }
+        }
         counts.longestFunctionLines = std::max(counts.longestFunctionLines, lines);
         counts.maxComplexity = std::max(counts.maxComplexity, complexity);
         counts.maxNesting = std::max(counts.maxNesting, nesting);

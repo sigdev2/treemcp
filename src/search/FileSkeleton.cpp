@@ -1,5 +1,6 @@
 #include "FileSkeleton.hpp"
 
+#include "GrammarRules.hpp"
 #include "Matches.hpp"
 #include "SingleFile.hpp"
 #include "Syntax.hpp"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace treemcp {
 namespace {
@@ -117,6 +119,8 @@ public:
             language(options.value("language").toString()),
             python(language == "python"),
             native(language == "cpp" || language == "c"),
+            useHeaders(GrammarRules::handles(language)),
+            bindings(options.contains("kinds")),
             separator(native || language == "rust" ? "::" : "."),
             explicitRanges(options.value("explicitRanges").toBool()),
             emitDeclaration(declarations),
@@ -162,6 +166,8 @@ private:
     const QString language;
     const bool python;
     const bool native;
+    const bool useHeaders;
+    const bool bindings;
     const QString separator;
     const bool explicitRanges;
     const DeclarationVisitor* const emitDeclaration;
@@ -201,7 +207,7 @@ private:
         if (type == "compound_statement" || type == "block" || type == "field_declaration_list" ||
             type == "enumerator_list" || type == "statement_block" || type == "class_body" ||
             ((type == "lambda" || type == "lambda_expression" || type == "closure_expression" ||
-              scriptFunctionValue(type) || type == "func_literal") &&
+              scriptFunctionValue(type) || type == "func_literal" || (useHeaders && GrammarRules::closure(type))) &&
              ts_node_end_byte(node) <= end))
         {
             text.append(node, "...", limit);
@@ -229,7 +235,8 @@ private:
             const auto& renderSignature,
             TSNode body = TSNode {},
             TSNode function = TSNode {},
-            TSNode parameters = TSNode {})
+            TSNode parameters = TSNode {},
+            std::span<const TSNode> equations = {})
     {
         if (!emitDeclaration && entries.size() == maxEntries) {
             full = truncated = true;
@@ -242,7 +249,7 @@ private:
         if (ts_node_is_null(nameNode)) {
             spelling = name = QStringLiteral("(anonymous)");
         } else {
-            for (int depth = 0; typeOf(local) == "qualified_identifier"; ++depth) {
+            for (int depth = 0; native && typeOf(local) == "qualified_identifier"; ++depth) {
                 if (depth >= MAX_DEPTH || stop.requested()) {
                     markIncomplete("Declaration depth limit reached");
                     return {};
@@ -271,6 +278,9 @@ private:
                 return {};
             }
             spelling = QString::fromUtf8(qualifiedText.bytes);
+            if (language == "php" && kind == "namespace") {
+                spelling.replace('\\', '.');
+            }
             if (typeOf(local) == "operator_cast") {
                 identifier.end_byte = ts_node_end_byte(qualifiedText.last);
                 identifier.end_point = ts_node_end_point(qualifiedText.last);
@@ -300,13 +310,18 @@ private:
             return {};
         }
         const bool container = kind == "class" || kind == "struct" || kind == "union" || kind == "interface" ||
-            (language == "java" && kind == "enum");
+            ((language == "java" || useHeaders) && kind == "enum") ||
+            (useHeaders && (kind == "extension" || kind == "trait" || kind == "field" || kind == "module"));
+        auto extent = sourceRange(range);
+        if (!equations.empty()) {
+            extent.end_byte = ts_node_end_byte(equations.back());
+            extent.end_point = ts_node_end_point(equations.back());
+        }
         Text signature;
         if (emitDeclaration) {
-            const bool member = parent.member || typeOf(nameNode) == "qualified_identifier";
-            Declaration decl {
-                kind, name, qualified, identifier, range, {}, false, member, body, function, parameters
-            };
+            const bool member = parent.member || (native && typeOf(nameNode) == "qualified_identifier");
+            Declaration decl { kind,  name,   qualified, identifier, extent,     {},
+                               false, member, body,      function,   parameters, equations };
             // A skipped parent still qualifies its children. Render only requested headers.
             if (!ts_node_is_null(local) && (!wanted || (*wanted)(decl))) {
                 if (maxSignature) {
@@ -328,7 +343,7 @@ private:
                             { "parent", parent.index },
                             { "signature", QString::fromUtf8(signature.bytes) },
                             { "signatureTruncated", signature.clipped } };
-        entry.insert(explicitRanges ? "declarationRange" : "range", nodeRange(range));
+        entry.insert(explicitRanges ? "declarationRange" : "range", nodeRange(extent));
         if (explicitRanges && !ts_node_is_null(local)) {
             entry.insert("nameRange", nodeRange(identifier));
         }
@@ -543,6 +558,141 @@ private:
         });
     }
 
+    // The Haskell grammar emits one sibling per equation. Group while the
+    // cursor is on their common parent, never across a lexical boundary.
+    void members(TSNode node, const Scope& parent, int depth)
+    {
+        Scope current = parent;
+        std::vector<TSNode> equations;
+        QByteArrayView previous;
+        const auto flush = [&] {
+            if (!equations.empty()) {
+                inspect(equations.front(), current, depth, equations);
+                equations.clear();
+            }
+        };
+        children(node, [&](TSNode child, std::string_view) {
+            if (full || stop.requested()) {
+                return false;
+            }
+            if (!ts_node_is_named(child) || ts_node_is_extra(child) || isComment(typeOf(child))) {
+                return true;
+            }
+            if (language == "haskell" && typeOf(child) == "function" && !ts_node_is_null(field(child, "match"))) {
+                const auto name = GrammarRules::equationName(child);
+                if (!ts_node_is_null(name)) {
+                    const auto spelling =
+                        source.sliced(ts_node_start_byte(name), ts_node_end_byte(name) - ts_node_start_byte(name));
+                    if (spelling != previous) {
+                        flush();
+                    }
+                    if (equations.size() == 4096) {
+                        markIncomplete("Equation limit reached");
+                        return false;
+                    }
+                    previous = spelling;
+                    equations.push_back(child);
+                    return !full;
+                }
+            }
+            flush();
+            if (language == "php" && typeOf(child) == "namespace_definition") {
+                current = parent;
+            }
+            if (!full) {
+                inspect(child, current, depth);
+            }
+            return !full;
+        });
+        if (!full && !stop.requested()) {
+            flush();
+        }
+    }
+
+    void inspect(TSNode node, Scope& parent, int depth, std::span<const TSNode> equations = {})
+    {
+        if (depth >= MAX_DEPTH) {
+            markIncomplete("Declaration depth limit reached");
+            return;
+        }
+        if (GrammarRules::closure(typeOf(node))) {
+            return;
+        }
+        const auto decl = GrammarRules::header(language, node, source);
+        const bool binding = decl.kind == "variable" || decl.kind == "import";
+        if (decl.kind.isEmpty() || (binding && !bindings)) {
+            if (ts_node_named_child_count(node)) {
+                members(node, parent, depth + 1);
+            }
+            return;
+        }
+        if (binding && ts_node_is_null(decl.name)) {
+            markIncomplete();
+            return;
+        }
+        auto owner = parent;
+        if (!ts_node_is_null(decl.receiver)) {
+            Text receiver;
+            render(receiver, decl.receiver, ts_node_end_byte(decl.receiver), MAX_NAME_BYTES);
+            if (receiver.clipped || receiver.bytes.isEmpty()) {
+                markIncomplete("Incomplete receiver");
+                return;
+            }
+            if (!owner.qualified.isEmpty()) {
+                owner.qualified += separator;
+            }
+            owner.qualified += QString::fromUtf8(receiver.bytes);
+            owner.member = true;
+        }
+        const auto header = [&](Text& signature) {
+            const auto before = ts_node_is_null(decl.stopBefore) ? decl.body : decl.stopBefore;
+            if (binding) {
+                render(signature, decl.name, ts_node_end_byte(decl.name), maxSignature);
+            } else {
+                render(
+                    signature,
+                    node,
+                    ts_node_is_null(before) ? ts_node_end_byte(node) : ts_node_start_byte(before),
+                    maxSignature);
+            }
+        };
+        auto scope =
+            add(owner,
+                decl.kind,
+                decl.name,
+                node,
+                header,
+                decl.body,
+                decl.kind == "function" ? node : TSNode {},
+                {},
+                equations);
+        if (!scope) {
+            return;
+        }
+        if (bindings && language == "kotlin" && typeOf(node) == "class_declaration") {
+            const auto constructor = firstNamed(node, "primary_constructor");
+            if (!ts_node_is_null(constructor)) {
+                members(constructor, *scope, depth + 1);
+            }
+        }
+        if (binding) {
+            members(node, parent, depth + 1);
+        } else if (!equations.empty()) {
+            for (const auto equation : equations) {
+                if (full || stop.requested()) {
+                    break;
+                }
+                members(equation, *scope, depth + 1);
+            }
+        } else if (!ts_node_is_null(decl.body)) {
+            members(decl.body, *scope, depth + 1);
+        } else if (typeOf(node) == "file_scoped_namespace_declaration") {
+            members(node, *scope, depth + 1);
+        } else if (language == "php" && decl.kind == "namespace") {
+            parent = *scope;
+        }
+    }
+
     void walk(TSNode node, const Scope& parent, int depth, TSNode wrapper = TSNode {})
     {
         if (depth >= MAX_DEPTH) {
@@ -551,6 +701,10 @@ private:
         }
         const auto type = typeOf(node);
         const TSNode outer = ts_node_is_null(wrapper) ? node : wrapper;
+        if (useHeaders) {
+            members(node, parent, depth + 1);
+            return;
+        }
         if (!python && !native) {
             otherDefinition(node, outer, parent, depth);
             return;

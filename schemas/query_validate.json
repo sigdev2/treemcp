@@ -8,7 +8,7 @@
       "deadlineMs": {"type": "integer", "minimum": 1, "maximum": 300000, "default": 30000},
       "language": {
         "type": "string",
-        "enum": ["cpp", "python", "c", "rust", "javascript", "typescript", "tsx", "go", "java"]
+        "enum": ["cpp", "python", "c", "rust", "javascript", "typescript", "tsx", "go", "java", "ruby", "kotlin", "swift", "php", "haskell", "zig", "csharp"]
       },
       "explain": {"type": "boolean", "description": "Include static metadata and heuristic warnings for valid queries."},
       "query": {

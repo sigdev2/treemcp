@@ -301,7 +301,7 @@ use fell 12.0% overall, with most savings on scoped line counts.
 
 The checkboxes here track the [shared checks](testing.md#shared-checks-for-stages-1115)
 and their [initial results](shared-trials.md) on the current API. Stages
-11–15 remain planned. Repeat these checks and the
+12–15 remain planned. Repeat these checks and the
 [post-MVP checks](testing.md#post-mvp-acceptance) for each stage with its
 own fixtures before marking it complete. The [user guide](../user/tools.md)
 and runtime discovery describe the shipped API.
@@ -355,18 +355,29 @@ and runtime discovery describe the shipped API.
 
 ## 11. Add seven grammars and qualify all sixteen
 
+[Stage 11 verification](grammar-trials.md) records test coverage, runtime costs
+and local model results. The [language reference](../user/tools.md) describes
+the supported syntax and limits of each grammar.
+
+All seven grammars passed their language tasks on both transports.
+The [combined check](grammar-trials.md#denied-cli-follow-up) passed
+with 32 correct answers and 31 accepted routes across 32 paired tasks.
+The original 30-task comparison alone failed the denied-access check.
+The client sometimes read source when asked to use only an unavailable
+CLI. Enforce access restrictions with [client permissions](../user/opencode.md).
+
 ### 11.1 Integrate the parsers
 
-- [ ] Pin each grammar, scanner, license and source hash under the
+- [x] Pin each grammar, scanner, license and source hash under the
   [dependency policy](dependencies.md). Verify Tree-sitter ABI compatibility,
   offline builds, package notices and runtime isolation on both platforms.
   Measure binary size, startup, parse time and peak memory before and after.
-- [ ] Register language IDs and extensions consistently in discovery, CLI
+- [x] Register language IDs and extensions consistently in discovery, CLI
   inference, directory selection and batch search. Preserve explicit grammar
   selection for ambiguous paths. Check every extension with positive and
   negative scoped searches. Replace any negative test using a newly
   supported language with a genuinely unknown ID.
-- [ ] For each grammar, document the supported definition kinds, name and
+- [x] For each grammar, document the supported definition kinds, name and
   owner rules, imports, callable bodies, decisions counted in `metrics` and
   boundaries of call resolution. Exercise `syntax_tree`, `query_validate`
   with and without explanation, `structural_search`, `batch_search` and all
@@ -378,40 +389,40 @@ and runtime discovery describe the shipped API.
 Each item includes extraction, navigation, metrics, matching CLI and MCP
 results and local model tasks. These are the minimum language-specific cases.
 
-- [ ] **Ruby** (`ruby`, `.rb`). Test nested modules and classes, reopened
+- [x] **Ruby** (`ruby`, `.rb`). Test nested modules and classes, reopened
   classes, instance and singleton methods, predicate and setter names,
   blocks, `require` and `require_relative`. Separate dynamic dispatch from
   direct calls.
-- [ ] **Kotlin** (`kotlin`, `.kt`, `.kts`). Test packages, import aliases,
+- [x] **Kotlin** (`kotlin`, `.kt`, `.kts`). Test packages, import aliases,
   top-level and extension functions, objects, companion members, data
   classes, constructors, overloads, nullable receivers and script bodies.
-- [ ] **Swift** (`swift`, `.swift`). Test structs, classes, protocols,
+- [x] **Swift** (`swift`, `.swift`). Test structs, classes, protocols,
   extensions, initializers, argument labels, overloads, generic and async
   functions, imports and closure boundaries.
-- [ ] **PHP** (`php`, `.php`). Test mixed markup and PHP, namespaces, grouped
+- [x] **PHP** (`php`, `.php`). Test mixed markup and PHP, namespaces, grouped
   `use` aliases, traits, interfaces, static and instance methods, anonymous
   functions and dynamic calls. Define behavior for snippets without tags.
-- [ ] **Haskell** (`haskell`, `.hs`). Test modules, qualified imports, data
+- [x] **Haskell** (`haskell`, `.hs`). Test modules, qualified imports, data
   and type declarations, signatures, multiple equations, guards, local
   `let` and `where` bindings and infix operators. Define how equations
   contribute to one function's ranges and metrics.
-- [ ] **Zig** (`zig`, `.zig`). Test `pub fn`, container declarations,
+- [x] **Zig** (`zig`, `.zig`). Test `pub fn`, container declarations,
   functions in structs, `@import`, `comptime`, error handling and test blocks.
   Distinguish built-ins and indirect calls from resolved functions.
-- [ ] **C#** (`csharp`, `.cs`). Test block and file-scoped namespaces,
+- [x] **C#** (`csharp`, `.cs`). Test block and file-scoped namespaces,
   `using` aliases, partial classes, records, properties and accessors,
   constructors, overloaded and generic methods, local functions and async
   calls. Keep overloads distinct across files.
 
 ### 11.3 Verify coverage and tool selection
 
-- [ ] Extend the shared fixture matrices, query fuzz seeds and package checks.
+- [x] Extend the shared fixture matrices, query fuzz seeds and package checks.
   Hand-label names, signatures, parent indices, spelling and declaration
   ranges, exact call sites and complexity. Include Unicode, CRLF, empty
   files, errors followed by valid declarations, edits, deletion, duplicate
   names, unsupported kinds and resource limits. Run existing languages
   alongside the new ones to catch changes in extension selection.
-- [ ] Teach the skill when to infer a grammar, when to supply it explicitly
+- [x] Teach the skill when to infer a grammar, when to supply it explicitly
   and when discovery is needed. On each new language verify a name lookup,
   a file overview, a call question and a metric question without preliminary
   reads. Use a custom query for a construct outside the advertised kinds.

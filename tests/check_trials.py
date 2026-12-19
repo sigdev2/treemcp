@@ -8,18 +8,60 @@ import sys
 import tempfile
 
 from check_workspace import wire_session
-from paired_trials import scenarios
-from score_trials import compare, expected_results, include_original, overview_costs, score
+from paired_trials import grammar_scenarios, scenarios
+from score_trials import accepted, compare, expected_results, grammar_results, include_original, overview_costs, score
 from trial_cases import SOURCES, TASKS, trials
+from grammar_trials import LANGUAGES, cases
 
 
 def check(binary, root):
     expected = expected_results(binary, root, Path(__file__).parent / "fixtures/opencode")
+    grammars = grammar_results(binary, root, cases())
     with wire_session(binary, root, cwd=root / "modules") as (_, _, request):
         for alternatives in expected.values():
             for args, result in alternatives:
                 call = dict(name="symbol_search", arguments=dict(args, projectRoot=str(root)))
                 assert request("tools/call", call)["structuredContent"] == result
+        for language, variant, _, _, requests, _ in cases():
+            if variant:
+                continue
+            results = []
+            calls = []
+            for args in requests:
+                call = dict(name="symbol_search", arguments=dict(args, projectRoot=str(root)))
+                data = request("tools/call", call)["structuredContent"]
+                assert data["status"] == "complete" and not data["clipped"], data
+                assert data["plan"]["language"] == language
+                results.append(data["evidence"])
+                calls.append(dict(tool="treemcp_symbol_search", state=dict(status="completed", input=call["arguments"],
+                                  metadata={"metadata": {"truncated": False}}, output=json.dumps(data))))
+            record = dict(workspace=str(root))
+            assert accepted(language, "mcp", record, calls[::-1], grammars[language])
+            assert not accepted(language, "mcp", record, calls[:-1], grammars[language])
+            with_owner = deepcopy(calls)
+            lookup = with_owner[0]["state"]
+            lookup["input"]["details"] = True
+            assert not accepted(language, "mcp", record, with_owner, grammars[language])
+            richer = request("tools/call", dict(name="symbol_search", arguments=lookup["input"]))["structuredContent"]
+            lookup["output"] = json.dumps(richer)
+            assert accepted(language, "mcp", record, with_owner, grammars[language])
+            assert not accepted(language, "mcp", record, [*calls, calls[0]], grammars[language])
+            del lookup["input"]["kinds"]
+            implicit = request("tools/call", dict(name="symbol_search", arguments=lookup["input"]))["structuredContent"]
+            lookup["output"] = json.dumps(implicit)
+            assert (implicit == richer) == (language in ("haskell", "zig"))
+            assert accepted(language, "mcp", record, with_owner, grammars[language]) == (implicit == richer)
+            names, api, flow, counts = results
+            ext, _, leaf, run, row = LANGUAGES[language]
+            hit, = names["items"][0]["matches"]
+            assert (hit["path"], hit["name"], hit["range"]["startRow"]) == (f"catalog/demo.{ext}", "leaf", row)
+            assert [(f["signature"], f["range"]["startRow"]) for f in api["entries"]
+                    if f["kind"] == "function"] == [(leaf, row), (run, row+1)]
+            edge, = flow["edges"]
+            assert not flow["unresolved"] and not flow["ambiguous"]
+            assert (edge["caller"], edge["callee"], edge["range"]["startRow"]) == (1, 0, row+1)
+            assert [n["qualifiedName"].split(".")[-1] for n in flow["nodes"]] == ["leaf", "run"]
+            assert [(f["range"]["startRow"], f["complexity"]) for f in counts["functions"]] == [(row, 1), (row+1, 1)]
     partial = expected["partial"][0][1]
     assert partial["scanned"]["files"] == ["review/check.py"] and not partial["clipped"]
     totals = partial["evidence"]["totals"]
@@ -101,6 +143,12 @@ def check(binary, root):
 
 
 def check_comparison():
+    pairs = list(grammar_scenarios({}, cases()))
+    swapped = list(grammar_scenarios({"swapped": True}, cases()))
+    assert len(pairs) == len(swapped) == len(LANGUAGES) * 2
+    for first, second in zip(pairs, swapped):
+        assert first[0] == second[0] and first[2:] == second[2:]
+        assert (first[1], second[1]) == (("mcp", "cli") if first[2] == 0 else ("cli", "mcp"))
     groups = {}
     for task, mode, _, _ in trials():
         groups.setdefault(f"{task}-{mode}", []).append(dict(answer=True, route=True, input=2 if task == "read" else 1))

@@ -180,6 +180,13 @@ complexity. There is no metric selector. Unsupported options are rejected.
 | JavaScript, TypeScript, TSX | `if_statement`, `for_statement`, `for_in_statement`, `while_statement`, `do_statement`, `ternary_expression`, `catch_clause`, `switch_case` |
 | Go | `if_statement`, `for_statement`, `expression_case`, `type_case` |
 | Java | `if_statement`, `for_statement`, `enhanced_for_statement`, `while_statement`, `do_statement`, `ternary_expression`, `catch_clause`, `switch_label` (including default) |
+| Ruby | `if`, `unless`, `elsif`, `while`, `until`, `for`, `when`, `rescue`, `conditional` and the modifier forms of if, unless, while, until and rescue |
+| Kotlin | `if_expression`, `when_entry`, `for_statement`, `while_statement`, `do_while_statement`, `catch_block` |
+| Swift | `if_statement`, `guard_statement`, `for_statement`, `while_statement`, `repeat_while_statement`, `ternary_expression`, `switch_entry`, `catch_block` |
+| PHP | `if_statement`, `else_if_clause`, `for_statement`, `foreach_statement`, `while_statement`, `do_statement`, `conditional_expression`, `case_statement`, `match_conditional_expression`, `catch_clause` |
+| Haskell | `conditional`, `alternative` and each `guards` group. Consecutive equations share one starting point of complexity. |
+| Zig | Statement and expression forms of if, for and while, `switch_case` and `catch_expression`. Plain `try` adds nothing. |
+| C# | `if_statement`, `for_statement`, `foreach_statement`, `while_statement`, `do_statement`, `conditional_expression`, `switch_section`, `switch_expression_arm`, `catch_clause` |
 
 With `details`, `maxEntries` limits functions across all files (default 256,
 range 1–1,024). File and function lists have separate 64 and 96 KiB limits
@@ -221,6 +228,13 @@ before any scan. Use a custom pattern for other syntax.
 | TypeScript, TSX | JavaScript forms, including declarations inside namespaces and ambient classes | Interfaces, aliases and enums, including ambient declarations | Same as JavaScript | Static import source |
 | Go | Functions and receiver methods | Type declarations and aliases | `var`, `const` and simple short declaration names | Import path |
 | Java | Classes, records, constructors (including compact record constructors) and methods with bodies in classes, interfaces, enums and enum constants | Interfaces and enums | Field and local declarators | Identifier or dotted path before any wildcard |
+| Ruby | Classes, instance and singleton methods including empty methods, predicates and setters | Unsupported | Simple assignments including instance variables and constants | Quoted literal in a bare `require` or `require_relative` |
+| Kotlin | Classes, objects, companion objects, functions, extensions and secondary constructors with bodies | Interfaces, enums and type aliases | Simple variable declarations and constructor properties | Alias or dotted import path |
+| Swift | Classes, functions, extension members and initializers | Structs, protocols, enums and aliases | Simple bound identifiers | Import path |
+| PHP | Classes, named functions and methods with bodies | Traits, interfaces and enums | Simple assignments and properties including `$` | Alias or clause name for each namespace import, including grouped imports |
+| Haskell | Function equations, including local definitions and operators. No class or method filter | Data, newtype, type synonym and class declarations | Named value bindings | Alias or module name |
+| Zig | Functions and container methods. No class filter | Named struct, union, enum and opaque containers | Other simple variable declarations | Quoted path in `@import` |
+| C# | Classes, records, constructors, local functions, methods and accessors with bodies | Structs, interfaces and enums | Variable declarators and property names | Alias or namespace/type in a using directive |
 
 For Python, `from __future__ import annotations` yields `annotations` and
 `from pkg import Item as Local` yields `Local`. A wildcard import supplies
@@ -235,8 +249,11 @@ Each hit has a `path`, `name` and `range` for the spelling. With
 `details: true`, declarations from the [outline extractor](#outline-a-file)
 also include `qualifiedName`, `signature`, `signatureTruncated` and
 `declarationRange`. Use `declarationRange.startByte` for a graph root,
-and `range.startByte` to inspect the name. Imports, Python type aliases
-and variables outside C/C++ use spelling captures only. Signatures use
+and `range.startByte` to inspect the name. Python type aliases and the
+query-based import and variable searches in Python, JavaScript, TypeScript,
+TSX, Go, Java and Rust use spelling captures only, as do C and C++ includes.
+For the seven grammars below, import and variable details identify the
+binding and omit its initializer. Signatures use
 the outline byte limits. Name captures can be shortened at 1,024 bytes
 (`nameTruncated`, limit `nameBytes`). Later names can still appear. If a
 declaration or qualified name cannot be extracted, check `analysis` in
@@ -502,6 +519,30 @@ get the source range and text for navigation.
 An empty match list with both `truncated` and `incomplete` false means the search
 finished with no matches in eligible inputs. For a batch, check each item's flags and error.
 
+## Grammar selection
+
+Use `treemcp call languages` or MCP `languages` to check the installed
+IDs, case-sensitive extensions, operations and definition kinds. For a
+file with one matching grammar, all six built-in searches infer the ID.
+Set it explicitly for a directory alone, an unfamiliar suffix or a shared
+header such as `.h`. Custom queries always take a grammar.
+
+| ID | Extensions | Example |
+| --- | --- | --- |
+| `ruby` | `.rb` | `treemcp search definitions --file lib/box.rb --kind method --name 'ready?'` |
+| `kotlin` | `.kt`, `.kts` | `treemcp search metrics --language kotlin --scope src --details` |
+| `swift` | `.swift` | `treemcp search outline --file Sources/Box.swift` |
+| `php` | `.php` | `treemcp search definitions --file app/view.php --kind import` |
+| `haskell` | `.hs` | `treemcp search definitions --file Main.hs --kind function --name run` |
+| `zig` | `.zig` | `treemcp search callees --file src/main.zig --target main --scope src` |
+| `csharp` | `.cs` | `treemcp search callers --file Api.cs --target Box.Run --scope .` |
+
+PHP parses mixed markup. Include `<?php` in a snippet. Text outside PHP
+tags contributes physical lines but supplies no PHP declarations.
+An empty result for an untagged snippet says nothing about the same
+code inside tags. For syntax outside the built-in kinds, use a custom
+query such as `(test_declaration (string) @label)` with `zig`.
+
 ## Outline a file
 
 Use `outline` to locate a declaration before inspecting its implementation.
@@ -531,6 +572,13 @@ declarator ranges so each start is distinct.
 | JavaScript, TypeScript, TSX | Classes, functions, methods and variable-bound arrows and function expressions. TypeScript and TSX also include namespaces, interfaces, aliases and signatures. |
 | Go | Type declarations, functions and methods. Receiver names qualify methods, e.g. `Box.Run`. |
 | Java | Classes, interfaces, records, enums, constructors and methods. Class names qualify methods, e.g. `Main.run`. |
+| Ruby | Modules and classes own methods by dotted path. Reopened classes yield separate entries. Keep `?`, `!` and `=` in local names. The header preserves `self.` on singleton methods. |
+| Kotlin | The package selects a graph domain. A primary constructor stays in the class header. A secondary constructor uses `constructor`. Objects qualify members, including the unnamed `companion` token. Extension functions include the receiver, e.g. `String?.sizeOrZero`. Scripts expose declarations, excluding top-level execution. |
+| Swift | Structs, classes, protocols and extensions own members. Initializers use `init`. Headers retain argument labels, type parameters and async markers. Protocol requirements without a body are prototypes. |
+| PHP | Namespaces, classes, traits and interfaces qualify members with dots. An unbraced namespace entry spans its header and owns later declarations until the next namespace. |
+| Haskell | The module selects a graph domain. Type signatures are prototypes. Consecutive equations with the same name form one function, from the first header through the last equation. The spelling and displayed header come from the first equation. Local functions use the enclosing function as owner. The limit is 4,096 equations per group. |
+| Zig | A container takes the name of its binding. A test block is a `test` entry and contributes no function or graph root. |
+| C# | File-scoped and block namespaces qualify types. Each partial declaration and overload has its own range. Properties own accessors. Automatic accessors are prototypes. Local functions belong to their enclosing function. |
 
 Signatures compact whitespace between tokens and omit comments, docstrings,
 function bodies and member initializers. Lambdas in defaults appear as `...`.
@@ -663,6 +711,18 @@ default arguments and anonymous callback bodies are outside the graph.
 | JavaScript, TypeScript, TSX | Lexical functions, variable-bound arrows, functions and generators, recursive calls by the expression's own name, qualified static methods and named imports from relative modules. Named imports match explicit named exports, including local export aliases. A default export alone supplies no named binding. Each grammar searches its own extensions. An explicit supported extension selects that exact file. Extensionless lookup preserves dots in names such as `lib.test`. If several files share a stem, calls stay ambiguous or unresolved even when just one file exports the name. No package resolution or re-export traversal. |
 | Go | Direct functions in the same directory and package. Receiver methods can be roots. Selector calls stay dynamic. |
 | Java | Lexical classes and explicit class qualification within one package. Follow static, private and final methods. Instance dispatch and external imports are outside the supported rules. |
+| Ruby | Direct calls in method bodies, including ordinary blocks, and constant-qualified singleton calls. Receiver variables and reflective sends stay dynamic. A bare identifier without call syntax is ambiguous with a local variable and is skipped. Loading order and mixins are unknown. |
+| Kotlin | Direct calls in the same package, explicit import aliases and object or companion paths. Nullable receiver dispatch and overload selection need type information. |
+| Swift | Direct names and dotted paths across selected files. Overloads stay ambiguous regardless of labels. No module loading, protocol dispatch or inferred receiver types. |
+| PHP | Direct functions and named static calls including grouped namespace aliases. Variable calls and instance dispatch stay unresolved. No autoloading or trait expansion. |
+| Haskell | Named applications, infix operators, lexical `let` and `where` bindings and qualified module imports. A chain of curried applications contributes one site. No type-class selection, evaluation or implicit Prelude lookup. |
+| Zig | Direct calls, container members and literal relative `.zig` imports. Built-ins and test bodies create no direct edges. Function values can shadow names. No evaluation of `comptime`. |
+| C# | Direct calls, using aliases, local functions and dotted type paths across partial declarations. No overload selection by type, inheritance search or virtual dispatch. |
+
+For all seven grammars, use a signature or declaration start to select an
+overloaded root. This does not disambiguate a call site. Anonymous closures
+have no separate root and their calls and decisions are omitted. Ordinary
+Ruby blocks are counted within the owning method.
 
 ### Graph limits
 

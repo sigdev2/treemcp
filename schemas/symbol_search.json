@@ -15,8 +15,8 @@
         "description": "Names: definitions with file or scope. Line counts and complexity: metrics with file or scope, details for individual functions. Syntax at a position: node_at with file and startByte or row + column. File APIs: outline with file or items. Who calls a method: callers. Calls from a function: callees. Both directions take file, target and scope and return the root definition."
       },
       "language": {
-        "type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java"],
-        "description": "Required for scope alone and unknown extensions. For .h specify c or cpp unless the target uses C++ qualification (::)."
+        "type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java", "ruby", "kotlin", "swift", "php", "haskell", "zig", "csharp"],
+        "description": "Infer from an unambiguous file. Supply for scope alone or unknown extensions. Use csharp for C#, kotlin for .kt and .kts. For .h specify c or cpp unless the target uses C++ qualification (::)."
       },
       "file": {
         "type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096,
@@ -30,7 +30,7 @@
           "properties": {
             "id": {"type": "string", "minLength": 1, "maxLength": 128, "x-maxUtf8Bytes": 128},
             "file": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
-            "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java"]}
+            "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java", "ruby", "kotlin", "swift", "php", "haskell", "zig", "csharp"]}
           }
         }
       },
@@ -116,7 +116,7 @@
         "type": "object",
         "properties": {
           "operation": {"type": "string", "enum": ["definitions", "outline", "callers", "callees", "node_at", "metrics"]},
-          "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java"]},
+          "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java", "ruby", "kotlin", "swift", "php", "haskell", "zig", "csharp"]},
           "file": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
           "items": {
             "type": "array", "minItems": 1, "maxItems": 16,
@@ -125,7 +125,7 @@
               "properties": {
                 "id": {"type": "string", "minLength": 1, "maxLength": 128, "x-maxUtf8Bytes": 128},
                 "file": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
-                "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java"]}
+                "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java", "ruby", "kotlin", "swift", "php", "haskell", "zig", "csharp"]}
               }
             }
           },

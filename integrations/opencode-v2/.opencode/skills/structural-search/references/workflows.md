@@ -7,6 +7,11 @@ Use your own project's paths and results. For the [CLI equivalents](cli-call.md)
 omit the session ID and projectRoot.
 
 When needed, discover grammars with `{"name":"languages","arguments":{}}`.
+For built-in searches a unique extension selects the grammar. For a directory
+give its language ID, for example `csharp` for C# or `kotlin` for both Kotlin
+extensions. Choose `c` or `cpp` for a shared header. When the construct falls
+outside `definitionKinds`, use a custom pattern such as `(block) @body` for
+a Ruby brace block with `language` set to `ruby`.
 For custom file queries and syntax trees send e.g.
 `{"name":"check_workspace","arguments":{"projectRoot":"/example/Project B"}}`
 with the actual absolute editor root. Replace `<id>` with the returned

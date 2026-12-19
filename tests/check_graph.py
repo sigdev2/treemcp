@@ -94,7 +94,7 @@ def début(obj, cb):
                    dict(startByte=-1), dict(startByte=0.5), dict(file="../outside.py"),
                    dict(scope=["../"]), dict(extra=True)):
         call({**incoming, **update}, "invalid")
-    for update in (dict(operation="both"), dict(language="ruby")):
+    for update in (dict(operation="both"), dict(language="unknown")):
         call({**incoming, **update}, "unsupported")
     nested = "def pick(): pass\ndef run():\n    def pick(): pass\n    pick()\ndef via():\n    pick = ref\n    pick()\n"
     write(root, "shadow.py", nested)
@@ -166,6 +166,21 @@ def matrix(root, call):
          "Box.Run", "leaf", "leaf"),
         ("java", "Main.java", "package app; class Main { void run(){ Lib.leaf(); } }",
          "Lib.java", "package app; class Lib { static void leaf(){} }", "Main.run", "Lib.leaf", "Lib.leaf"),
+        ("ruby", "main.rb", "require_relative 'lib'\ndef run; Lib.leaf(); end",
+         "lib.rb", "class Lib\n def self.leaf(); 1; end\nend", "run", "Lib.leaf", "Lib.leaf"),
+        ("kotlin", "main.kt", "package a\nimport lib.leaf as get\nfun run() = get()",
+         "lib.kt", "package lib\nfun leaf() = 1", "run", "leaf", "get"),
+        ("swift", "main.swift", "func run() async { await leaf() }",
+         "lib.swift", "func leaf() async {}", "run", "leaf", "leaf"),
+        ("php", "main.php", "<?php namespace Front; use Lib\\{Box as B, Thing}; function run() { B::leaf(); }",
+         "lib.php", "<?php namespace Lib; class Box { static function leaf() {} }",
+         "Front.run", "Lib.Box.leaf", "B::leaf"),
+        ("haskell", "Main.hs", "module Main where\nimport qualified Lib as L\nrun x = L.leaf()\n",
+         "Lib.hs", "module Lib where\nleaf x = x\n", "run", "leaf", "L.leaf"),
+        ("zig", "main.zig", 'const lib = @import("lib.zig"); pub fn run() void { lib.leaf(); }',
+         "lib.zig", "pub fn leaf() void {}", "run", "leaf", "lib.leaf"),
+        ("csharp", "Main.cs", "using L = Api.Lib;\nnamespace App; class Main { void run(){ L.leaf(); } }",
+         "Lib.cs", "namespace Api { class Lib { static void leaf(){} } }", "App.Main.run", "Api.Lib.leaf", "L.leaf"),
     ]
     for language, path, source, other, body, fn, target, spelling in cases:
         write(root, path, source)
@@ -229,6 +244,74 @@ def lookup_boundaries(root, call):
     def graph(file, source, target="run", operation="callees", status="complete", **opts):
         write(root, file, source)
         return call(dict(file=file, target=target, operation=operation, **opts), status)["evidence"]
+
+    ruby = ("module Shop\n class Box\n def leaf(); end\n end\n class Box\n"
+            " def run(x); leaf(); x.leaf(); send(:leaf); end\n end\nend")
+    result = graph("reopen.rb", ruby)
+    assert [n["qualifiedName"] for n in result["nodes"]] == ["Shop.Box.run", "Shop.Box.leaf"]
+    assert [(c["spelling"], c["reason"]) for c in result["unresolved"]] == [
+        ("x.leaf", "dynamic"), ("send", "dynamic")]
+    assert result["edges"][0]["range"] == span(ruby, "leaf()", 1)
+    both = "class A\n def self.leaf(); end\n def leaf(); end\n def run(); leaf(); A.leaf(); end\nend"
+    result = graph("both.rb", both)
+    assert [n["range"]["startRow"] for n in result["nodes"]] == [3, 2, 1], result
+    assert [e["spelling"] for e in result["edges"]] == ["leaf", "A.leaf"]
+
+    kotlin = ("class Box { companion object { fun leaf() { } } }\n"
+              "fun run(x: Box?) { Box.leaf(); x?.leaf() }\n")
+    result = graph("nullable.kt", kotlin)
+    assert result["nodes"][1]["qualifiedName"] == "Box.companion.leaf", result
+    assert len(result["edges"]) == 1 and result["unresolved"][0]["reason"] == "dynamic", result
+
+    swift = ("func leaf() {}\nfunc run() async { let action = { leaf() }; await leaf() }\n")
+    result = graph("closure.swift", swift)
+    edge, = result["edges"]
+    assert edge["range"] == span(swift, "leaf()", 2)
+
+    php = ("<b><?php namespace Api; function leaf() {} class Box { function leaf() {} "
+           "function run($obj) { $f = function() { leaf(); }; $f(); $obj->leaf(); leaf(); } } ?>")
+    result = graph("view.php", php)
+    assert [n["qualifiedName"] for n in result["nodes"]] == ["Api.Box.run", "Api.leaf"], result
+    assert [c["reason"] for c in result["unresolved"]] == ["indirect", "dynamic"]
+    assert result["edges"][0]["range"] == span(php, "leaf()", 4)
+    for filename, source in [
+        ("regions.php", "<?php namespace Api; class C { static function leaf() {} } "
+         "namespace A; use Api\\C as X; function run(){ X::leaf(); } namespace B; function test(){ X::leaf(); }"),
+        ("regions.cs", "namespace Api { class C { public static void leaf() {} } } "
+         "namespace A { using X = Api.C; class Box { void run(){ X.leaf(); } } } "
+         "namespace B { class Box { void test(){ X.leaf(); } } }"),
+    ]:
+        assert graph(filename, source)["nodes"][1]["qualifiedName"] == "Api.C.leaf"
+        result = graph(filename, source, "test")
+        assert not result["edges"] and result["unresolved"][0]["reason"] == "dynamic", result
+
+    hs = ("module Demo where\nleaf x = x\nrun 0 = leaf 1\nrun x | x > 0 = let inc n = leaf n in inc x\n"
+          "      | otherwise = local x\n  where local n = leaf n\na <+> b = a + b\nuse a b = a <+> b\n")
+    result = graph("equations.hs", hs)
+    assert [n["qualifiedName"] for n in result["nodes"]] == ["run", "leaf", "run.inc", "run.local"]
+    assert result["nodes"][0]["range"] == span(hs, "run 0", last="where local n = leaf n")
+    assert [e["range"] for e in result["edges"]] == [span(hs, s) for s in ("leaf 1", "inc x", "local x")]
+    result = graph("equations.hs", hs, "use")
+    assert result["edges"][0]["spelling"] == "<+>" and result["nodes"][1]["qualifiedName"] == "<+>"
+
+    zig = ("fn leaf() void {}\nfn run(comptime T: type) void { const f = leaf; f(); leaf(); @panic(\"x\"); }"
+           "\ntest \"smoke\" { leaf(); }")
+    result = graph("indirect.zig", zig)
+    assert [c["reason"] for c in result["unresolved"]] == ["shadowed"]
+    assert [e["spelling"] for e in result["edges"]] == ["leaf"]
+    assert len(graph("indirect.zig", zig, "leaf", "callers")["edges"]) == 1
+    parameter = "fn leaf() void {}\nfn run(leaf: *const fn() void) void { leaf(); }"
+    result = graph("parameter.zig", parameter)
+    assert not result["edges"] and result["unresolved"][0]["reason"] == "shadowed", result
+
+    first = "namespace A; partial class Box { static void leaf() {} async Task run() { await leaf(); } }"
+    second = "namespace A { partial class Box { static void leaf(int n) {} } }"
+    write(root, "Part2.cs", second)
+    result = graph("Part1.cs", first, scope=["Part1.cs", "Part2.cs"])
+    assert not result["edges"] and len(result["ambiguous"]) == 1, result
+    assert {c["path"] for c in result["ambiguous"][0]["candidates"]} == {"Part1.cs", "Part2.cs"}
+    local = "class Box { int run() { int leaf() => 7; return leaf(); } }"
+    assert graph("local.cs", local)["nodes"][1]["qualifiedName"] == "Box.run.leaf"
 
     for file, source in [
         ("scope.js", "function leaf(){} function run(){ {const leaf=()=>{}; leaf();} leaf(); }"),

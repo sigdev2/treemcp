@@ -94,12 +94,20 @@ the transport. The session keeps up to 16,384 admitted IDs to reject reuse.
 ## File skeletons
 
 The `outline` operation uses the single-input admission path, workspace reader and
-one request-local parse. All nine grammars expose skeleton and graph
+one request-local parse. All sixteen grammars expose skeleton and graph
 support through discovery. The extractor follows declaration fields and walks header tokens
 up to the grammar's body boundary. It visits Python blocks for nested
 definitions and C++ declaration lists for members. A scope carries the
 parent entry index and qualified spelling. A template or decorator wrapper
 supplies the range start. No symbol table survives the call.
+
+`GrammarRules` maps Ruby, Kotlin, Swift, PHP, Haskell, Zig and C# syntax
+to names, receivers, bodies and header boundaries. The same declaration
+stream supplies graph roots, definition ranges, outlines and metrics.
+For Haskell, a cursor groups consecutive equations under their common
+parent. Consumers borrow the equation nodes for one callback and keep
+only the combined range and any request-local graph records afterwards.
+Each equation gets a separate scope for parameters and local bindings.
 
 Bound traversal, name resolution and signature walks to 96 levels each.
 Skip names that cannot be represented within 1,024 UTF-8 bytes and mark

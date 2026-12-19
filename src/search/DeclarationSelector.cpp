@@ -79,7 +79,7 @@ QJsonObject DeclarationSelector::finish(
     auto options = args;
     options.insert("maxSignatureBytes", 2048);
     const auto candidate = [&](const Declaration& decl) {
-        const auto it = offsets.constFind(ts_node_start_byte(decl.range));
+        const auto it = offsets.constFind(decl.range.start_byte);
         return it != offsets.cend() && it->qualified == decl.qualified;
     };
     const auto issue = visitDeclarations(
@@ -88,7 +88,7 @@ QJsonObject DeclarationSelector::finish(
         options,
         stop,
         [&](const Declaration& decl) {
-            const auto offset = ts_node_start_byte(decl.range);
+            const auto offset = decl.range.start_byte;
             const auto id = offsets.value(offset).id;
             if (decl.clipped) {
                 signatureClipped = decl.clipped;
@@ -105,7 +105,7 @@ QJsonObject DeclarationSelector::finish(
             if (candidates.size() < 8) {
                 candidates.append(QJsonObject { { "qualifiedName", decl.qualified },
                                                 { "signature", text },
-                                                { "startRow", qint64 { ts_node_start_point(decl.range).row } },
+                                                { "startRow", qint64 { decl.range.start_point.row } },
                                                 { "startByte", qint64 { offset } } });
             } else {
                 clipped = true;

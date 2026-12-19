@@ -1,6 +1,7 @@
 """Exercise the shipped example and stdio catalog in an extracted reference package."""
 
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -51,6 +52,15 @@ def check(root, image):
         return result.stderr if options == ("--help",) else result.stdout
 
     run("--self-check")
+    vendor = root / doc / "third_party"
+    hashes = {line[66:]: line[:64] for line in (vendor / "SHA256SUMS").read_text().splitlines()}
+    lock = (vendor / "dependencies.lock.json").read_bytes()
+    if sha256(lock).hexdigest() != hashes["dependencies.lock.json"]:
+        raise ValueError("Packaged dependency lock mismatch")
+    for dependency in json.loads(lock)["dependencies"]:
+        notice = dependency["name"] + "/LICENSE"
+        if sha256((vendor / notice).read_bytes()).hexdigest() != hashes[notice]:
+            raise ValueError(f"Incorrect notice for {notice}")
     worker = "src/worker.py"
     # Exercise every advertised operation through both CLI forms, including
     # default expansion. Keep expectations independent of the flag parser.
@@ -99,6 +109,16 @@ def check(root, image):
                 raise ValueError(f"Packaged project check matched a different root: {miss}")
             mcp_result = call(5, "structural_search", dict(args, workspaceId=match["workspaceId"]))
             languages = call(6, "languages", {})
+            extensions = {"ruby": [".rb"], "kotlin": [".kt", ".kts"], "swift": [".swift"], "php": [".php"],
+                          "haskell": [".hs"], "zig": [".zig"], "csharp": [".cs"]}
+            actual = {item["id"]: item["extensions"] for item in languages["languages"]}
+            if len(actual) != 16 or any(actual.get(key) != value for key, value in extensions.items()):
+                raise ValueError("Packaged grammar registry mismatch")
+            for index, language in enumerate(extensions):
+                request = dict(language=language, query="(_) @item", explain=True)
+                result = call(100 + index, "query_validate", request)
+                if not result["valid"] or result["explanation"]["captureCount"] != 1:
+                    raise ValueError(f"Cannot compile {language} query")
             for index, (operation, (options, flags)) in enumerate(cases.items(), 10):
                 if operation == "callees":
                     method = results["outline"]["evidence"]["entries"][1]

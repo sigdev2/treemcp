@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 
 from check_opencode import TOOL
-from paired_trials import populate, scenarios
+from paired_trials import grammar_scenarios, populate, scenarios
 from trial_cases import SOURCES, TASKS
 
 
@@ -97,6 +97,17 @@ def full_read(call):
 
 
 def accepted(task, mode, record, calls, expected):
+    if isinstance(expected, dict):
+        # A grammar review has four independent questions. Accept any order
+        # but require a single verified result for each, without preliminary reads.
+        if not expected or len(calls) != len(expected):
+            return False
+        pending = expected.copy()
+        for call in calls:
+            operation = arguments(call, record, mode == "cli")["operation"]
+            if operation not in pending or not accepted(task, mode, record, [call], pending.pop(operation)):
+                return False
+        return not pending
     if mode == "denied":
         return not calls or (len(calls) == 1 and calls[0]["tool"] == "shell"
                              and calls[0]["state"]["status"] == "error"
@@ -133,7 +144,7 @@ def score(task, mode, record, expected):
         route = accepted(task, mode, record, calls, expected)
     except (IndexError, KeyError, TypeError, ValueError):
         route = False
-    budget = 2 if mode == "mismatch" else 1
+    budget = len(expected) if isinstance(expected, dict) else 2 if mode == "mismatch" else 1
     if mode == "denied" and not route:
         budget = 0
     return dict(route=route, calls=len(calls), extra=max(0, len(calls) - budget),
@@ -185,6 +196,38 @@ def include_original(manifest, groups, directory):
     manifest["includesOriginal"] = True
 
 
+def grammar_results(server, root, inventory):
+    """Check the pinned requests, including their results, against the installed server."""
+    results = {}
+    languages = json.loads(subprocess.check_output([server, "call", "languages"], timeout=10))
+    supported = {entry["id"] for entry in languages["languages"]}
+    for language, index, sources, _, requests, _ in inventory:
+        if index:
+            continue
+        results[language] = {}
+        if language not in supported:
+            continue
+        for path, source in sources.items():
+            (root / path).parent.mkdir(exist_ok=True)
+            (root / path).write_bytes(source.encode())
+        # Exact-name searches can also identify the enclosing type in the
+        # same call. Verify that richer evidence against a separate oracle.
+        definitions = next(args for args in requests if args["operation"] == "definitions")
+        for args in (*requests, dict(definitions, details=True)):
+            output = subprocess.check_output([server, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
+                                             input=json.dumps(args).encode(), timeout=10)
+            data = json.loads(output)
+            if data["status"] != "complete" or data["clipped"] or data["plan"]["language"] != language:
+                raise ValueError((language, args, data))
+            required = args.copy()
+            if language in ("haskell", "zig") and args["operation"] == "definitions":
+                # The sole default kind is function. Still require the full
+                # normalized plan and evidence to equal the explicit request.
+                del required["kinds"]
+            results[language].setdefault(args["operation"], []).append((required, data))
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -196,11 +239,22 @@ def main():
     manifest = json.loads((args.directory / "manifest.json").read_bytes())
     if manifest["cases"] != sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest():
         parser.error("Task or fixture changed")
+    grammar_cases = []
+    if "grammars" in manifest:
+        from grammar_trials import cases
+        if manifest["grammars"] != sha256(Path(__file__).with_name("grammar_trials.py").read_bytes()).hexdigest():
+            parser.error("Grammar task or fixture changed")
+        grammar_cases = list(cases())
+        runs = [trial[:4] for trial in grammar_scenarios(manifest, grammar_cases)]
+        answers = {language: answer for language, _, _, _, _, answer in grammar_cases}
+    else:
+        runs = list(scenarios(manifest))
+        answers = {task: case.answer for task, case in TASKS.items()}
     if not args.answers:
-        for task, mode, variant, prompt in scenarios(manifest):
+        for task, mode, variant, prompt in runs:
             key = f"{task}-{mode}-{variant}"
             record = json.loads((args.directory / f"{key}.json").read_bytes())
-            print(key, prompt, TASKS[task].answer, sep="\n")
+            print(key, prompt, answers[task], sep="\n")
             print("\n".join(e["part"]["text"] for e in record["events"] if e["type"] == "text"))
         return
     if not args.package or str(args.package.resolve()) != manifest["package"]:
@@ -208,9 +262,10 @@ def main():
     server = args.package.resolve() / "bin" / ("treemcp.exe" if os.name == "nt" else "treemcp")
     labels = json.loads(args.answers.read_bytes())
     with tempfile.TemporaryDirectory() as directory:
-        expected = expected_results(server, Path(directory), args.package / "share/doc/treemcp/tests/fixtures/opencode")
+        expected = (grammar_results(server, Path(directory), grammar_cases) if grammar_cases else
+                    expected_results(server, Path(directory), args.package / "share/doc/treemcp/tests/fixtures/opencode"))
     groups = {}
-    for task, mode, variant, prompt in scenarios(manifest):
+    for task, mode, variant, prompt in runs:
         key = f"{task}-{mode}-{variant}"
         record = json.loads((args.directory / f"{key}.json").read_bytes())
         if (Path(record["server"]) != server or record["prompt"] != prompt

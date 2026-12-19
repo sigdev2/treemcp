@@ -7,11 +7,20 @@ description: Measure code, explain queries and find syntax nodes, imports, defin
 
 If multiple editor projects fit and none is selected, ask which one and wait without calling tools.
 
-**Use the editor project root.** A bare `api.py` means `file: "api.py"` even from a subdirectory. Never prepend the shell directory or probe paths.
+**All paths start at the editor project root.** Copy each supplied file or directory verbatim, even when the working directory is nested. A bare `api.py` means `file: "api.py"`. “Under review” selects the root directory `review` even if another directory with the same name exists under the shell directory. Skip all path probes.
 
 ## Make one search
 
-Start directly with the search. It checks the project and supplied paths. Skip skill reloads, guide reads, directory listings, workspace checks, previews and verification calls.
+This skill is already loaded. Start directly with the search. It checks the project and supplied paths. Use the settings provided in the session. Skip configuration probes, skill reloads, guide reads, directory listings, workspace checks, previews and verification calls.
+
+For a known file omit language when its extension is unique. For a directory alone or an unknown extension supply the grammar ID. Use ruby (.rb), kotlin (.kt and .kts), swift (.swift), php (.php), haskell (.hs), zig (.zig) or csharp (.cs). Discover with `languages` only when the ID, kind or capability is uncertain.
+
+**Independent questions** need one targeted call each. On CLI use separate shell calls, each starting with the configured executable and `--workspace-root`. Skip `ls`, `pwd`, chained commands and skill loading. For calls within one file supply its path twice, as both file and scope. A definition from an independent question belongs to a different search.
+
+In every grammar `function` already includes methods. To find a function by name including methods, use `function` alone with `name`. A second method search duplicates the work. Use `method` only for a methods-only request in a grammar that advertises it.
+
+`"<exe>" --workspace-root "<root>" search definitions --language ruby --scope lib --kind function --name save`
+`"<exe>" --workspace-root "<root>" search callers --file lib/store.rb --scope lib/store.rb --target save`
 
 - **Default to MCP.** A configured executable alone does not request CLI. Call `symbol_search` (often `treemcp_symbol_search`) with the absolute editor root as `projectRoot` in every call, replacing `<root>`.
 - **Explicit CLI or missing MCP.** Run the CLI directly. Repeat configured exclusions, worker, batch and source size limits before `search` or `call` each time. CLI only is binding. If the shell is unavailable or denied, report it and stop without any fallback.
@@ -63,10 +72,10 @@ For line counts, complexity, nesting or function sizes, use one `metrics` search
 `{"projectRoot":"<root>","operation":"metrics","file":"lib/api.py","details":true}`
 `"<exe>" --workspace-root "<root>" search metrics --file lib/api.py --details`
 
-**Overall line counts across files** require one scoped `metrics` call with `totalsOnly: true` or `--totals-only`. Use the literal directory, including ordinary words like `review` or `test` after `under`. Only a whole-project question uses `.`. Ask if unclear.
-`{"projectRoot":"<root>","operation":"metrics","language":"python","scope":"lib","totalsOnly":true}`
-`"<exe>" --workspace-root "<root>" search metrics --language python --scope lib --totals-only`
-Report every requested category alongside the total, even for combined counts. Copy the values in `evidence.totals` directly. `totalLines` already includes code, comment-only and blank lines. For aggregates stop after one result. Citation formatting alone never requires a declaration list. Counts cannot establish declaration rows. Omit totalsOnly for file comparisons. If given a file budget add `maxFiles` or `--max-files` and stop there. Report partial counts with scanned.files. The first skipped path leaves the directory total and coverage percentage unknown. Clipped details can omit functions.
+**Overall line counts across files** need one `metrics` call. Include language, scope, totalsOnly and any requested file budget together on the first call. “Under lib” means `lib` at the editor root. Only a whole-project question uses `.`. This example limits Python to two files. Replace the scope and budget with the requested values. Omit maxFiles for the default budget.
+`{"projectRoot":"<root>","operation":"metrics","language":"python","scope":"lib","totalsOnly":true,"maxFiles":2}`
+`"<exe>" --workspace-root "<root>" search metrics --language python --scope lib --totals-only --max-files 2`
+Report every requested category alongside the total, even for combined counts. Copy the values in `evidence.totals` directly. `totalLines` already includes code, comment-only and blank lines. For aggregates stop after one result. Citation formatting alone never requires a declaration list. Counts cannot establish declaration rows. Omit totalsOnly for file comparisons. Report partial counts with scanned.files. The first skipped path leaves the directory total and coverage percentage unknown. Clipped details can omit functions.
 
 ## File API overview
 
@@ -81,7 +90,7 @@ Report every requested category alongside the total, even for combined counts. C
 
 A complete outline covers supported declarations through EOF, even with one entry. Give only typed signatures, paths and zero-based `range.startRow`. Omit bodies and return statements. Python public module functions have `parent: null` and no leading `_`. Check `__all__` only for explicit export questions.
 
-If explicitly asked to read the whole file use one read with the absolute path (`<editor root>/<supplied filename>`). Skip directory checks.
+If explicitly asked to read the whole file use one read with the absolute path (`<editor root>/<supplied filename>`). Skip directory checks. For signatures, even after a full read, give one line per public function in the form `path:row signature` and stop. Omit file lengths, bodies, return statements and notes.
 
 ## Syntax at a position
 
@@ -121,7 +130,12 @@ For classes alone replace `function` with `class`. For [both groups](#python-cla
 
 For coordinates shared between outlines and definitions request `explicitRanges: true` or `--explicit-ranges`. Use `nameRange.startByte` for syntax and `declarationRange.startByte` for call targets. A spelling alone cannot select an overload.
 
-Keep `file` as the defining file and `scope` as the requested directory, even for a one-file budget. Use `.` only for the entire project. For .h always pass `language` or `--language` (`c` or `cpp`) with a local name. Only qualified targets like `Type::method` imply C++.
+**Within one file** means the definition and callers are both in that file. Use that exact path for both `file` and `scope`. An earlier search may have found the same name elsewhere. Using that other file adds it to the graph and can create a false ambiguity.
+
+`{"projectRoot":"<root>","operation":"callers","file":"lib/store.rb","scope":"lib/store.rb","target":"save"}`
+`"<exe>" --workspace-root "<root>" search callers --file lib/store.rb --scope lib/store.rb --target save`
+
+**Across files** keep `file` as the specified defining file and `scope` as the requested search area, even for a one-file budget. Use `.` only for the entire project. For .h always pass `language` or `--language` (`c` or `cpp`) with a local name. Only qualified targets like `Type::method` imply C++.
 
 **Which tests directly call a known function in this project?** Use one project-wide `callers` search. Skip test discovery and name lookups.
 
@@ -158,9 +172,15 @@ When `next` is `cite`, finish without any more calls. Cite path and range.startR
 
 ## Custom Tree-sitter queries
 
-For query questions always call `query_validate` directly, even without source. Preserve the exact query. For explanations, captures or risks include `explain`. For validity alone omit explain. No workspace check, source or query execution. Report an invalid query's diagnostic and byteOffset and stop. Warnings are heuristic. For a leading wildcard, `(_)` matches named nodes only, while bare `_` also matches anonymous tokens.
+For questions about a query's validity, meaning or risk call `query_validate` directly, even without source. Preserve the exact query. For explanations, captures or risks include `explain`. For validity alone omit explain. No workspace check, source or query execution. Report an invalid query's diagnostic and byteOffset and stop. Warnings are heuristic. For a leading wildcard, `(_)` matches named nodes only, while bare `_` also matches anonymous tokens.
 `{"language":"python","query":"(identifier) @name","explain":true}`
 CLI only or MCP disabled, pass this fixed example as one command. For a supplied query use JSON on standard input as shown above.
 `"<exe>" --workspace-root "<root>" call query_validate --args '{"language":"python","query":"(identifier) @name","explain":true}'`
 
-For custom file searches, use structural_search or batch_search. For these MCP file calls first use check_workspace with projectRoot and pass workspaceId on a confirmed match. On matches=false use CLI if allowed. Stop on failed or malformed checks. See [custom queries](references/workflows.md) and [CLI syntax](references/cli-call.md).
+For custom file searches outside the built-in kinds use `structural_search` with `language`, `path` and `query`, or `batch_search` for multiple patterns. A supplied pattern can run directly without separate validation. For these MCP file calls first use check_workspace with projectRoot and pass workspaceId on a confirmed match. On matches=false use CLI if allowed. Stop on failed or malformed checks. See [custom queries](references/workflows.md) and [CLI syntax](references/cli-call.md).
+
+## Before any call
+
+- A CLI-only request with no shell tool available ends immediately. Give the user a short explanation of the unavailable shell. Make zero calls. Even a read of the source, executable or configuration would be a fallback.
+- Use paths relative to the editor root, including from a subdirectory. For a requested full read, join the absolute editor root directly to the supplied path.
+- A complete outline answers a signature question. Finish after the outline. Skip verification searches, body details and reads.

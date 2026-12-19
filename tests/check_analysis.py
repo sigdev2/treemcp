@@ -19,6 +19,13 @@ FIXTURES = {
     "javascript": ("js", "// note\n" + SCRIPT, 1, 1),
     "typescript": ("ts", "// note\n" + SCRIPT, 1, 1),
     "tsx": ("tsx", "// note\n" + SCRIPT, 1, 1),
+    "ruby": ("rb", "# note\ndef run(x); if x; while x; break; end; end; end", 1, 1),
+    "kotlin": ("kts", "// note\nfun run(x: Boolean) { if (x) { while (x) {} } }\nrun(true)", 1, 1),
+    "swift": ("swift", "/* note */\nfunc run(_ x: Bool) { if x { while x {} } }", 1, 1),
+    "php": ("php", "<?php\n// note\nfunction run($x) { if ($x) { while ($x) {} } }", 1, 1),
+    "haskell": ("hs", "-- note\nrun x = if x then (if x then 1 else 2) else 0\n", 1, 1),
+    "zig": ("zig", "// note\nfn run(x: bool) void { if (x) { while (x) {} } }", 1, 1),
+    "csharp": ("cs", "// note\nclass Box { void run(bool x) { if (x) { while (x) {} } } }", 1, 2),
 }
 
 
@@ -69,6 +76,13 @@ func f(x any) {
         return x > 0 ? 1 : 0;
     }}""", 8, 2),
     **{lang: (SCRIPT_BRANCHES, 7, 2) for lang in ("javascript", "typescript", "tsx")},
+    "ruby": ("def f(x); x.each { |n| puts n if n }; unless x; a; end; end", 3, 1),
+    "kotlin": ("fun f(x: Int) = when(x) { 1 -> 2\n else -> 0 }", 3, 1),
+    "swift": ("func f(_ x: Bool) { guard x else { return }; let g = { if x {} } }", 2, 1),
+    "php": ("<?php function f($x) { $g = function() { if (true) {} }; return $x ? 1 : 0; }", 2, 1),
+    "haskell": ("f 0 = 1\nf x | x > 0 = 2\n    | otherwise = 3\n", 3, 1),
+    "zig": ("fn f() void { const v = leaf() catch 0; if (v > 0) { return; } }\ntest \"a\" { if (true) {} }", 3, 1),
+    "csharp": ("class C { int f(int x) { Action a = () => { if(true) {} }; return x > 0 ? 1 : 0; } }", 2, 1),
 }
 
 
@@ -102,9 +116,9 @@ def check(binary, root, request):
             functions=1, declarations=declarations, errorNodes=0, missingNodes=0, longestFunctionLines=size,
             maxComplexity=3, maxNesting=2), data
         function, = data["evidence"]["functions"]
-        assert function["qualifiedName"] == ("Box.run" if language == "java" else "run")
+        assert function["qualifiedName"] == ("Box.run" if language in ("java", "csharp") else "run")
         assert (function["lines"], function["complexity"], function["maxNesting"]) == (size, 3, 2)
-        assert function["range"]["startRow"] == (2 if language == "go" else 1)
+        assert function["range"]["startRow"] == (2 if language in ("go", "php") else 1)
         branches, complexity, nesting = BRANCHES[language]
         write(root, file, branches)
         evidence = metrics(file=file, details=True)["evidence"]
@@ -112,7 +126,7 @@ def check(binary, root, request):
         if language in ("javascript", "typescript", "tsx"):
             expected = [("run", complexity, nesting), ("run.nested", 2, 1)]
         else:
-            expected = [("C.f" if language == "java" else "f", complexity, nesting)]
+            expected = [("C.f" if language in ("java", "csharp") else "f", complexity, nesting)]
         assert details == expected and evidence["totals"]["functions"] == len(expected), (language, details)
         for pattern in ("(_) @item", "_ @item"):
             explanation = validate(pattern, language)["explanation"]

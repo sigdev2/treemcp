@@ -93,7 +93,14 @@ QStringList run()
         { "typescript", "interface Answer { value: number }", "(interface_declaration) @node" },
         { "tsx", "const answer = <Answer value={42} />;", "(lexical_declaration) @node" },
         { "go", "package answer", "(package_clause) @node" },
-        { "java", "class Answer { int value() { return 42; } }", "(class_declaration) @node" }
+        { "java", "class Answer { int value() { return 42; } }", "(class_declaration) @node" },
+        { "ruby", "def answer; 42; end", "(method) @node" },
+        { "kotlin", "fun answer() = 42", "(function_declaration) @node" },
+        { "swift", "func answer() -> Int { 42 }", "(function_declaration) @node" },
+        { "php", "<?php function answer() { return 42; }", "(program (php_tag) (function_definition)) @node" },
+        { "haskell", "answer x = x", "(function) @node" },
+        { "zig", "pub fn answer() u8 { return 42; }", "(function_declaration) @node" },
+        { "csharp", "record Answer(int Value);", "(record_declaration) @node" }
     };
     if (std::ssize(fixtures) != LanguageRegistry::getLanguages().size()) {
         failures.append(QStringLiteral("Expected one self-check fixture per registered grammar."));

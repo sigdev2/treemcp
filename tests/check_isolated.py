@@ -7,6 +7,8 @@ import sys
 import tempfile
 import uuid
 
+from grammar_trials import LANGUAGES
+
 PROBE = r"""
 #include <assert.h>
 #include <errno.h>
@@ -43,6 +45,10 @@ def check(package, tmp):
     api = project / "api.py"
     api.write_text("def target(): pass\n")
     api.chmod(0o666)
+    for ext, source, *_ in LANGUAGES.values():
+        fixture = project / f"api.{ext}"
+        fixture.write_bytes(source.encode())
+        fixture.chmod(0o644)
     dense = project / "dense.py"
     dense.write_bytes(b"a=b\n"*2097152)
     dense.chmod(0o644)
@@ -76,6 +82,11 @@ def check(package, tmp):
         result = call(2, "tools/call", dict(name="symbol_search", arguments=dict(
             projectRoot="/work", operation="outline", file="api.py")))["structuredContent"]
         assert result["status"] == "complete" and result["evidence"]["entries"][0]["name"] == "target", result
+        for ident, (ext, _, leaf, run, _) in enumerate(LANGUAGES.values(), 10):
+            result = call(ident, "tools/call", dict(name="symbol_search", arguments=dict(
+                projectRoot="/work", operation="outline", file=f"api.{ext}")))["structuredContent"]
+            assert result["status"] == "complete", result
+            assert [e["signature"] for e in result["evidence"]["entries"] if e["kind"] == "function"] == [leaf, run]
         for ident, args in [(6, dict(operation="node_at", language="python", startByte=4, maxTextBytes=6)),
                             (8, dict(operation="metrics", details=True)),
                             (7, dict(operation="definitions", kinds=["function", "variable"], details=True))]:

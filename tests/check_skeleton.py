@@ -88,6 +88,45 @@ def cpp_outline():
 
 
 def other_outlines():
+    source = "# π\r\nmodule M\nclass Box\n def self.ready?(); SKEL_BODY_ded27a(); end\nend\nend"
+    yield "ruby", source, [
+        entry(source, "module", "M", "M", None, "module M", "module M", "\nend\nend"),
+        entry(source, "class", "Box", "M.Box", 0, "class Box", "class Box", "\nend"),
+        entry(source, "function", "ready?", "M.Box.ready?", 1, "def self.ready?()", "def self", "end"),
+    ]
+    source = "// π\r\ndata class Box(val x: Int) { fun run() { SKEL_BODY_ded27a() } }"
+    yield "kotlin", source, [
+        entry(source, "class", "Box", "Box", None, "data class Box(val x: Int)", "data", "} }"),
+        entry(source, "function", "run", "Box.run", 0, "fun run()", "fun run", "}"),
+    ]
+    source = "// π\r\nextension Box { func run(_ n: Int) async { SKEL_BODY_ded27a() } }"
+    yield "swift", source, [
+        entry(source, "extension", "Box", "Box", None, "extension Box", "extension", "} }"),
+        entry(source, "function", "run", "Box.run", 0, "func run(_ n: Int) async", "func run", "}"),
+    ]
+    source = "<b>π</b>\r\n<?php trait Box { public static function run() { SKEL_BODY_ded27a(); } }"
+    yield "php", source, [
+        entry(source, "trait", "Box", "Box", None, "trait Box", "trait", "} }"),
+        entry(source, "function", "run", "Box.run", 0, "public static function run()", "public", "}"),
+    ]
+    source = "-- π\r\nrun :: Int -> Int\nrun 0 = 1\nrun x = local x where local y = SKEL_BODY_ded27a y"
+    yield "haskell", source, [
+        entry(source, "prototype", "run", "run", None, "run :: Int -> Int", "run ::", "-> Int"),
+        entry(source, "function", "run", "run", None, "run 0", "run 0", "ded27a y"),
+        entry(source, "function", "local", "run.local", 1, "local y", "local y", "ded27a y"),
+    ]
+    source = '// π\r\nconst Box = struct { pub fn run() void { SKEL_BODY_ded27a(); } };\ntest "api" { run(); }'
+    yield "zig", source, [
+        entry(source, "struct", "Box", "Box", None, "const Box = struct", "const", "};"),
+        entry(source, "function", "run", "Box.run", 0, "pub fn run() void", "pub fn", "}"),
+        entry(source, "test", '"api"', '"api"', None, 'test "api"', "test", "}"),
+    ]
+    source = "// π\r\nnamespace A;\npartial class Box { void run<T>() { SKEL_BODY_ded27a(); } }"
+    yield "csharp", source, [
+        entry(source, "namespace", "A", "A", None, "namespace A", "namespace", "} }"),
+        entry(source, "class", "Box", "A.Box", 0, "partial class Box", "partial", "} }"),
+        entry(source, "function", "run", "A.Box.run", 1, "void run<T>()", "void run", "}"),
+    ]
     # The multibyte prefix makes character offsets wrong even for ASCII names.
     prefix = "// π\r\n"
     source = prefix + """typedef unsigned Count;
@@ -212,6 +251,11 @@ def check(program, root, request, sizes):
         assert call(args, "empty")["evidence"]["entries"] == []
         target.unlink()
         call(args, "failed")
+    # Combining equations is bounded even when the result would have a
+    # single entry. The range cannot be considered exhaustive at the cap.
+    write(root, path, "f 0 = 1\n" * 4097)
+    limited = call(dict(base, language="haskell"), "partial")
+    assert "analysis" in limited["limitsReached"] and not limited["absenceSupported"]
     write(root, path, "def café(): pass\n")
     assert "python, cpp" in call(dict(base, language="unknown"), "unsupported")["message"]
     for bad in [{}, {"language": "cpp"}, {"file": path}, dict(base, source="pass"),

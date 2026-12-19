@@ -8,7 +8,7 @@
       "deadlineMs": {"type": "integer", "minimum": 1, "maximum": 300000, "default": 30000},
       "language": {
         "type": "string",
-        "enum": ["cpp", "python", "c", "rust", "javascript", "typescript", "tsx", "go", "java"]
+        "enum": ["cpp", "python", "c", "rust", "javascript", "typescript", "tsx", "go", "java", "ruby", "kotlin", "swift", "php", "haskell", "zig", "csharp"]
       },
       "path": { "type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096 },
       "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64, "x-maxUtf8Bytes": 64 },

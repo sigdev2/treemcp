@@ -14,7 +14,8 @@ inline std::string_view typeOf(TSNode node)
 
 inline bool isComment(std::string_view type)
 {
-    return type == "comment" || type == "line_comment" || type == "block_comment" || type == "html_comment";
+    return type == "comment" || type == "line_comment" || type == "block_comment" || type == "html_comment" ||
+        type == "multiline_comment" || type == "documentation_comment";
 }
 
 inline bool scriptFunctionValue(std::string_view type)
@@ -43,6 +44,9 @@ inline TSNode field(TSNode node, std::string_view key)
 template<class Visitor>
 void children(TSNode node, const Visitor& visit)
 {
+    if (ts_node_is_null(node)) {
+        return;
+    }
     TSTreeCursor cursor = ts_tree_cursor_new(node);
     const auto guard = qScopeGuard([&cursor] { ts_tree_cursor_delete(&cursor); });
     if (ts_tree_cursor_goto_first_child(&cursor)) {
@@ -53,6 +57,19 @@ void children(TSNode node, const Visitor& visit)
             }
         } while (ts_tree_cursor_goto_next_sibling(&cursor));
     }
+}
+
+inline TSNode token(TSNode node, std::string_view type)
+{
+    TSNode result {};
+    children(node, [&](TSNode child, std::string_view) {
+        if (typeOf(child) == type) {
+            result = child;
+            return false;
+        }
+        return true;
+    });
+    return result;
 }
 
 // Comments can occupy any named child position, including the first.

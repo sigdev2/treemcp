@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from check_workspace import captures, check_invalid_workspace, wire_session
+from grammar_trials import LANGUAGES
 
 
 def drop_write_override():
@@ -79,7 +80,10 @@ def exercise(program, prefix=()):
                     assert hint is (tool["name"] in read_only_tools), tool["name"]
 
                 languages = call("languages")["languages"]
-                assert "python" in {entry["id"] for entry in languages}
+                assert {"python", *LANGUAGES} <= {entry["id"] for entry in languages}
+                for language, (_, example, *_) in LANGUAGES.items():
+                    tree = call("syntax_tree", language=language, source=example, maxDepth=2)
+                    assert tree["nodes"] and not tree["hasSyntaxErrors"], (language, tree)
                 query = dict(language="python", query="(identifier) @name")
                 assert call("query_validate", **query)["valid"]
                 assert call("query_validate", explain=True, **query)["explanation"]["captureCount"] == 1

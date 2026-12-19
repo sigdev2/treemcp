@@ -6,6 +6,13 @@ worker, batch and source size limits before the command. Preserve an
 operator-supplied `--max-file-size` without raising it on errors. Use one shell invocation per
 search. Never pass projectRoot or workspaceId in CLI JSON.
 
+Omit `--language` for known unique file extensions. Set it on directory
+searches, unknown suffixes and ambiguous headers. For example,
+`search definitions --language csharp --scope src --kind function --name Run`
+includes methods. Both `.kt` and `.kts` use `kotlin`. When unsure, run
+`call languages` for IDs, extensions, operations and kinds. For Ruby brace
+blocks use `call structural_search` with `ruby` and `(block) @body`.
+
 For JSON use `call symbol_search --args -` and the same fields as in the
 skill. Custom patterns use the tools below. On Windows use forward slashes
 in Bash and the configured absolute executable path when available.

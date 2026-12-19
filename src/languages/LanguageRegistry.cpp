@@ -12,6 +12,13 @@ const TSLanguage* tree_sitter_typescript();
 const TSLanguage* tree_sitter_tsx();
 const TSLanguage* tree_sitter_go();
 const TSLanguage* tree_sitter_java();
+const TSLanguage* tree_sitter_ruby();
+const TSLanguage* tree_sitter_kotlin();
+const TSLanguage* tree_sitter_swift();
+const TSLanguage* tree_sitter_php();
+const TSLanguage* tree_sitter_haskell();
+const TSLanguage* tree_sitter_zig();
+const TSLanguage* tree_sitter_c_sharp();
 }
 
 namespace treemcp::LanguageRegistry {
@@ -60,7 +67,26 @@ const QList<LanguageDefinition>& getLanguages()
           classes },
         { QStringLiteral("tsx"), { QStringLiteral(".tsx") }, tree_sitter_tsx(), navigation, classes },
         { QStringLiteral("go"), { QStringLiteral(".go") }, tree_sitter_go(), navigation, functions },
-        { QStringLiteral("java"), { QStringLiteral(".java") }, tree_sitter_java(), navigation, classes }
+        { QStringLiteral("java"), { QStringLiteral(".java") }, tree_sitter_java(), navigation, classes },
+        { QStringLiteral("ruby"),
+          { QStringLiteral(".rb") },
+          tree_sitter_ruby(),
+          navigation,
+          { "class", "function", "method", "variable", "import" } },
+        { QStringLiteral("kotlin"),
+          { QStringLiteral(".kt"), QStringLiteral(".kts") },
+          tree_sitter_kotlin(),
+          navigation,
+          classes },
+        { QStringLiteral("swift"), { QStringLiteral(".swift") }, tree_sitter_swift(), navigation, classes },
+        { QStringLiteral("php"), { QStringLiteral(".php") }, tree_sitter_php(), navigation, classes },
+        { QStringLiteral("haskell"),
+          { QStringLiteral(".hs") },
+          tree_sitter_haskell(),
+          navigation,
+          { "function", "type", "variable", "import" } },
+        { QStringLiteral("zig"), { QStringLiteral(".zig") }, tree_sitter_zig(), navigation, functions },
+        { QStringLiteral("csharp"), { QStringLiteral(".cs") }, tree_sitter_c_sharp(), navigation, classes }
     };
     return LANGUAGES;
 }
