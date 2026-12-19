@@ -67,6 +67,9 @@ def check(root, image):
     cases = {
         "definitions": (dict(file=worker, kinds="function"), ["--file", worker, "--kind", "function"]),
         "outline": (dict(file=worker, documentation=True), ["--file", worker, "--documentation"]),
+        "repository_map": (dict(scope="navigation"), ["--scope", "navigation"]),
+        "dependencies": (dict(scope="navigation", file="navigation/jobs.cpp", destination="navigation/cache.h"),
+                         ["--scope", "navigation", "--file", "navigation/jobs.cpp", "--destination", "navigation/cache.h"]),
         "references": (dict(file=worker, name="refresh"), ["--file", worker, "--name", "refresh"]),
         "source": (dict(file=worker, target="Worker.refresh", kind="method"),
                    ["--file", worker, "--target", "Worker.refresh", "--kind", "method"]),
@@ -212,6 +215,11 @@ def check(root, image):
         raise ValueError("Unexpected packaged graph")
     if json.loads(run(*base, "call", "query_validate", "--args", "-", data=json.dumps(explain_args))) != explained:
         raise ValueError("Packaged query explanations differ")
+    inventory = results["repository_map"]["evidence"]["inventory"]
+    route = results["dependencies"]["evidence"]
+    if (inventory["files"] != 3 or inventory["entryPoints"][0]["qualifiedName"] != "main"
+            or route["edgePath"] != [0] or route["imports"][0]["destination"] != "navigation/cache.h"):
+        raise ValueError("Incorrect repository inventory or import path")
     ref, = results["references"]["evidence"]["references"]
     if (ref["role"], ref["enclosing"], ref["range"]["startRow"]) != ("definition", "Worker", 1):
         raise ValueError("Unexpected packaged identifier occurrence")

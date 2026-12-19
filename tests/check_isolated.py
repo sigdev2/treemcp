@@ -117,6 +117,12 @@ def check(package, tmp):
                 assert data["evidence"]["functions"][0]["qualifiedName"] == "target"
             else:
                 assert data["evidence"]["items"][0]["matches"][0]["name"] == "target"
+        survey = call(32, "tools/call", dict(name="symbol_search", arguments=dict(
+            projectRoot="/work", operation="repository_map", scope=["api.py", "test_api.py"])))["structuredContent"]
+        assert survey["evidence"]["inventory"]["files"] == 2
+        imports = call(33, "tools/call", dict(name="symbol_search", arguments=dict(
+            projectRoot="/work", operation="dependencies", scope="api.py", file="test_api.py")))["structuredContent"]
+        assert imports["evidence"]["imports"][0]["destination"] == "api.py"
         explanation = call(9, "tools/call", dict(name="query_validate", arguments=dict(
             language="python", query="(_) @node", explain=True)))["structuredContent"]["explanation"]
         assert explanation["patterns"][0]["warnings"] == ["leadingWildcard"]

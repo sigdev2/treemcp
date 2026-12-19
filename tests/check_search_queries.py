@@ -420,6 +420,13 @@ def check_skill_examples(executable):
         _, metrics = example("symbol_search")
         fn, = metrics["evidence"]["functions"]
         assert fn["breakdown"] == dict(base=1, decisions={}) and fn["complexity"] == 1
+        _, survey = example("symbol_search")
+        inventory = survey["evidence"]["inventory"]
+        assert inventory["files"] == 3 and inventory["entryPoints"][0]["range"]["startRow"] == 2
+        _, route = example("symbol_search")
+        site, = route["evidence"]["imports"]
+        assert site["range"]["startRow"] == 0 and site["destination"] == "navigation/cache.h"
+        assert route["evidence"]["edgePath"] == [0]
         assert not examples and not commands, (examples, commands)
 
         # Every inline MCP search must work as written after expanding placeholders.
@@ -436,7 +443,7 @@ def check_skill_examples(executable):
             result = request("tools/call", dict(name="symbol_search", arguments=preview))["structuredContent"]
             assert result["status"] == "planned" and result["plan"]["operation"] == args["operation"], result
             operations.add(args["operation"])
-        assert operations == {"definitions", "references", "node_at", "outline", "source", "metrics", "callers", "callees", "tests"}
+        assert operations == {"definitions", "references", "node_at", "outline", "source", "metrics", "callers", "callees", "tests", "dependencies", "repository_map"}
 
         # Check the combined inventory and the two explicit single-kind examples.
         section = skill.split("### Python classes and functions together\n", 1)[1].split("\n## ", 1)[0]

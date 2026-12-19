@@ -80,9 +80,10 @@ plan boundary, the 16-entry diagnostic limit and evidence from files beyond
 the displayed path list. `search.queries` checks the shipped examples, including
 the method-to-node sequence. `scheduler.stdio-gates` fills the admission
 budget with a node lookup, six definition kinds and competing work.
-The read-only trace checks the advertised hints and expects thirteen source
-reads, including one for each of the seven `symbol_search` operations and
-one for an impact request with overlapping changes.
+The read-only trace checks the advertised hints and expects nineteen source
+reads. Fourteen exercise `symbol_search`, including all eleven operations,
+grouped source, filtered definitions and overlapping changes. The rest
+exercise the syntax tree and the single and batch query interfaces.
 On a [profiling build](search-performance.md#profile-a-test-build),
 `benchmark.serialization` verifies that recording suppresses the hints
 and `package.reject-profile` checks the CPack refusal.
@@ -244,7 +245,7 @@ CLI at the editor root and MCP with the second wording in a subdirectory.
 
 Apply the [post-MVP checks](#post-mvp-acceptance) and repeat this procedure
 for each stage. The [shared trial record](shared-trials.md) covers the
-current API. Future features need their own fixtures and results.
+initial API. Each stage adds its own fixtures and results.
 
 1. Run the required CTest inventory on both platforms. `search.symbols`
    compares the schemas, discovery and all operation previews with the
@@ -342,6 +343,23 @@ collector. Keep earlier attempts in the comparison. `search.analysis` also verif
 hand-counted scores. Compare the plain and detailed API, name and
 function requests over the same 160-function file.
 
+For stage 15 use `--repository` with the paired collector and the runtime
+matrix. The [task list](../../tests/repository_trials.py) covers onboarding,
+a partial map, a two-hop import path, reverse dependencies and confirmed
+calls. The shared overview control covers a known file API. Require one
+request per question, correct project paths, and an explicit warning
+when the one-file map cannot exclude another language. `search.repository`
+checks the sixteen grammars, import spellings, path indices, rankings,
+freshness and limits. The runtime matrix generates four module sets
+with known file counts and fan-out. Compare both scan and reverse lookup
+costs and check the totals before display limits. For the follow-up
+questions pass `--variants tests/fixtures/repository-variants.json` to
+the paired collector alongside `--repository`. To exercise additional
+orientation and path questions use `--variants tests/fixtures/repository-evidence.json`
+instead. See the
+[stage 15 verification](repository-trials.md) for measurements and
+routing errors.
+
 ## Sanitizers and fuzzing
 
 - **ASan/UBSan:** use the `linux-asan` configure, build and test presets. The vendored parsers are instrumented.
@@ -418,6 +436,7 @@ structural-search skill as each capability ships. Preserve the existing release 
 | --- | --- |
 | All new tools | Strict schemas, MCP/CLI parity, explicit grammar coverage, zero-based UTF-8 ranges, fresh results after edit/delete, read-only execution, unsupported combinations, bounded output, deadlines, cancellation and request cleanup. |
 | Outlines and call graphs | Hand-labelled outlines and graphs; overloads, nesting, qualification, imports, cycles, ambiguity, unresolved calls, stale roots, bounded expansion and no leakage of omitted bodies. |
+| Repository maps and dependencies | Mixed grammars and shared headers, partial inventories, stable rankings, import spellings, reverse and bounded paths, ambiguous modules and separate call evidence. |
 | `node_at` | Hand-labelled positions in nested nodes, punctuation, whitespace, empty inputs, UTF-8 multibyte boundaries, EOF, malformed source and invalid coordinates; bounded parent/child context. |
 | `symbol_search` | Per-grammar and symbol-kind fixtures, exact names and qualification rules, negative matches, template coverage, safe literal binding, traversal filters and consistent clipping/partial flags. |
 | `symbol_search` metrics | Hand-calculated values for empty and mixed-line-ending files, multiline comments, nested declarations, branches, syntax errors and unsupported metrics; deterministic aggregation without double-counting overlapping paths. |

@@ -46,6 +46,8 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                                    "name": "answer", "kinds": ["function", "method", "variable", "import"]},
                                   {"operation": "metrics", "file": "example.py", "details": True},
                                   {"operation": "metrics", "scope": ".", "language": "python", "breakdown": True, "minLines": 1},
+                                  {"operation": "repository_map", "scope": "."},
+                                  {"operation": "dependencies", "file": "example.py", "scope": "."},
                                   {"operation": "references", "file": "example.py", "name": "answer"},
                                   {"operation": "outline", "file": "example.py", "missingDocs": True},
                                   {"operation": "definitions", "file": "example.py", "prefix": "ans", "documentation": True},
@@ -112,7 +114,7 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                     assert json.loads(result.content[0].text) == result.structuredContent
                     if tool.name == "symbol_search":
                         # The sole function returns a literal and has no callers.
-                        empty = args["operation"] in ("callers", "callees", "tests")
+                        empty = args["operation"] in ("callers", "callees", "tests", "dependencies")
                         assert result.structuredContent["status"] == ("empty" if empty else "complete"), args
                         assert result.structuredContent["absenceSupported"] == empty
                         other = dict(args, projectRoot=str(root.parent))

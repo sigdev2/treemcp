@@ -21,13 +21,16 @@ def grammar_scenarios(manifest, inventory):
 
 
 def inspection_scenarios(manifest):
-    from inspection_trials import TASKS, cases
+    if "repository" in manifest:
+        from repository_trials import TASKS, cases
+    else:
+        from inspection_trials import TASKS, cases
     variants = manifest.get("variants")
     if variants is None:
         yield from cases()
         return
     if not isinstance(variants, dict) or not variants or not variants.keys() <= TASKS.keys():
-        raise ValueError("Expected inspection task names")
+        raise ValueError("Expected known task names")
     for task, mode, variant, prompt, sources in cases():
         if task in variants:
             pair = variants[task]
@@ -107,7 +110,9 @@ def collect(args):
     args.output.mkdir(parents=True, exist_ok=False)
     manifest = dict(client=version, model=args.model, package=str(args.package.resolve()),
                     cases=sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest())
-    if args.inspection:
+    if args.repository:
+        manifest["repository"] = sha256(Path(__file__).with_name("repository_trials.py").read_bytes()).hexdigest()
+    elif args.inspection:
         manifest["inspection"] = sha256(Path(__file__).with_name("inspection_trials.py").read_bytes()).hexdigest()
     elif args.source:
         from source_trials import cases
@@ -125,7 +130,7 @@ def collect(args):
     if args.settings:
         manifest["settings"] = sha256(args.settings.read_bytes()).hexdigest()
     (args.output / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    if "inspection" in manifest:
+    if "inspection" in manifest or "repository" in manifest:
         runs = inspection_scenarios(manifest)
     elif "impact" in manifest or "source" in manifest:
         runs = cases()
@@ -151,6 +156,7 @@ if __name__ == "__main__":
     parser.add_argument("--base-url", required=True, help="Local endpoint, optionally with a {variant} seed selector")
     parser.add_argument("--settings", type=Path, help="Private model and seed settings file to fingerprint")
     runs = parser.add_mutually_exclusive_group()
+    runs.add_argument("--repository", action="store_true", help="Run stage 15 repository and module questions")
     runs.add_argument("--inspection", action="store_true", help="Run stage 14 declaration and analysis questions")
     runs.add_argument("--source", action="store_true", help="Run the stage 13 declaration and read questions")
     runs.add_argument("--impact", action="store_true", help="Run the stage 12 call and impact questions")
@@ -159,5 +165,5 @@ if __name__ == "__main__":
     runs.add_argument("--swap-grammars", action="store_true", help="Use the other wording and directory for each transport")
     options = parser.parse_args()
     if options.variants and (options.source or options.impact or options.grammars or options.swap_grammars):
-        parser.error("--variants supports shared and inspection tasks only")
+        parser.error("--variants supports shared, inspection and repository tasks only")
     collect(options)

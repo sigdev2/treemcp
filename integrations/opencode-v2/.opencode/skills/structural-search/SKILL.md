@@ -1,6 +1,6 @@
 ---
 name: structural-search
-description: Read implementations, measure code, explain queries and find syntax nodes, imports, definitions, identifier uses, documentation, signatures and calls with TreeMCP via direct MCP or standalone CLI.
+description: Map repositories, trace module dependencies, read implementations, measure code, explain queries and find syntax nodes, imports, definitions, identifier uses, documentation, signatures and calls with TreeMCP via direct MCP or standalone CLI.
 ---
 
 # TreeMCP source lookup
@@ -9,13 +9,13 @@ description: Read implementations, measure code, explain queries and find syntax
 
 If multiple editor projects fit and none is selected, ask which one and wait without calling tools.
 
-**Copy the user's file path exactly.** Every supplied path starts at the editor project root. From a nested working directory, `api.py` still means `file: "api.py"` or `--file api.py`. Never prepend the current directory. “Under review” selects the root directory `review` even if another directory with the same name exists under the shell directory. Skip all path probes.
+**Copy the user's directory or file path exactly.** Every supplied path starts at the editor project root. From a nested working directory, `api.py` still means `file: "api.py"` or `--file api.py`. Never prepend the current directory. “Under review” selects the root directory `review` even if another directory with the same name exists under the shell directory. Skip all path probes.
 
 ## Make one search
 
 This skill is already loaded. Start directly with the search. It checks the project and supplied paths. Use the settings provided in the session. Skip configuration probes, skill reloads, guide reads, directory listings, workspace checks, previews and verification calls.
 
-For a known file omit language when its extension is unique. For a directory alone or an unknown extension supply the grammar ID. Use ruby (.rb), kotlin (.kt and .kts), swift (.swift), php (.php), haskell (.hs), zig (.zig) or csharp (.cs). Discover with `languages` only when the ID, kind or capability is uncertain.
+For a known file omit language when its extension is unique. For a directory alone supply the grammar ID except for repository_map and dependencies. For an unknown extension supply the grammar ID for a single file. Use ruby (.rb), kotlin (.kt and .kts), swift (.swift), php (.php), haskell (.hs), zig (.zig) or csharp (.cs). Discover with `languages` only when the ID, kind or capability is uncertain.
 
 Group independent implementations in one `source` call and independent file APIs in one `outline`. For different questions use one targeted call each. On CLI start every shell call with the configured executable and `--workspace-root`. Skip `ls`, `pwd`, chained commands and skill loading. For calls within one file supply its path twice, as both file and scope.
 
@@ -29,6 +29,26 @@ In every grammar `function` already includes methods. To find a function by name
 - Only on `status: projectMismatch`, if permitted, retry once via CLI for the original root. Never change server roots. On any denial, failure or invalid result report the first diagnostic and stop.
 
 For callers of a local method in a C++ `.h` file, start with `callers`, `language: "cpp"`, the local name as `target`, the requested `scope` and on MCP the absolute `projectRoot`. Ask the user to choose among ambiguous definitions. Skip header reads and candidate searches.
+
+### Choose the scope once
+
+For **project orientation, languages, source file counts, candidate entry points or most imported modules**, use one `repository_map`. This is the complete structural-search guide. Your first tool is `symbol_search` on MCP or `shell` on CLI. Never invoke `skill` to reload this guide.
+
+A bare name is a project-relative directory. Both “overview of app” and “languages under app” require `scope: "app"` or `--scope app`, even from a subdirectory. Never replace a named scope with `.`. Reserve `.` for an entire project. The map checks the directory itself. Skip listings and reads.
+
+Omit language for mixed code. Keep the named scope when applying a file budget. For example, a one-file survey of `app` takes one call.
+`{"projectRoot":"<root>","operation":"repository_map","scope":"app","maxFiles":1}`
+`"<exe>" --workspace-root "<root>" search repository_map --scope app --max-files 1`
+
+Omit `maxFiles` or `--max-files` for ordinary maps. Report static counts and inferred candidates from `evidence.inventory`. Cite the example's source and row. Quote only its exact `spelling` without reconstructing an import or re-export statement. Stop even if partial. Give `scanned.files` and state that unscanned languages or files cannot be ruled out.
+
+For **module relationships** go straight to `dependencies` with file and scope. Direct imports use the default forward direction. To find files that import or re-export a file use reverse from that file. Both default to depth 1. When the user names both endpoints, pass the start as `file` and the end as `destination` (`--destination` on CLI) with the requested depth. Cite each source and `range.startRow` from `evidence.imports` in `edgePath` order. A first shortest path cannot prove uniqueness. Stop after one search.
+`{"projectRoot":"<root>","operation":"dependencies","scope":"app","file":"app/lib.ts","direction":"reverse"}`
+`"<exe>" --workspace-root "<root>" search dependencies --scope app --file app/lib.ts --direction reverse`
+`{"projectRoot":"<root>","operation":"dependencies","scope":"app","file":"app/start.ts","destination":"app/lib.ts","depth":2}`
+`"<exe>" --workspace-root "<root>" search dependencies --scope app --file app/start.ts --destination app/lib.ts --depth 2`
+
+For a known file API use `outline` directly. For confirmed calls use `callers` directly. Skip the map and import search for either question.
 
 ### Pass CLI arguments safely
 
@@ -95,7 +115,7 @@ Apply requested minimums with minComplexity, minLines or minNesting. To explain 
 `{"projectRoot":"<root>","operation":"metrics","file":"lib/api.py","minComplexity":4,"breakdown":true}`
 `"<exe>" --workspace-root "<root>" search metrics --file lib/api.py --min-complexity 4 --breakdown`
 
-**Overall line counts across files** need one `metrics` call. Include language, scope, totalsOnly and any requested file budget together on the first call. “Under lib” means `lib` at the editor root. Only a whole-project question uses `.`. This example limits Python to two files. Replace the scope and budget with the requested values. Omit maxFiles for the default budget.
+**Overall line counts across files** need one `metrics` call. Include language, scope, totalsOnly and any requested file budget together on the first call. “Under” introduces the directory to count. For example, “Python under review” selects `scope: "review"` or `--scope review` at the editor root. Keep that scope even with a one-file limit. Use `.` only when asked about the whole project. This example limits `lib` to two files. Replace the scope and budget with the requested values. Omit maxFiles for the default budget.
 `{"projectRoot":"<root>","operation":"metrics","language":"python","scope":"lib","totalsOnly":true,"maxFiles":2}`
 `"<exe>" --workspace-root "<root>" search metrics --language python --scope lib --totals-only --max-files 2`
 Report every requested category alongside the total, even for combined counts. Copy the values in `evidence.totals` directly. `totalLines` already includes code, comment-only and blank lines. For aggregates stop after one result. Citation formatting alone never requires a declaration list. Counts cannot establish declaration rows. Omit totalsOnly for file comparisons. Report partial counts with scanned.files. The first skipped path leaves the directory total and coverage percentage unknown. Clipped details can omit functions.
@@ -145,7 +165,7 @@ For name lookups use `definitions` before writing custom queries. For **method d
 `{"projectRoot":"<root>","operation":"definitions","language":"cpp","scope":"lib","kinds":"method","name":"save","details":true}`
 `"<exe>" --workspace-root "<root>" search definitions --language cpp --scope lib --kind method --name save --details`
 
-For imported names or module paths use one `definitions` search with kind `import`. Python returns names or local aliases including future imports. JavaScript and TypeScript return quoted module paths, including side effects and type imports.
+For just the names or literal import spellings in a file use one `definitions` search with kind `import`. Python returns names or local aliases including future imports. JavaScript and TypeScript return quoted module paths, including side effects and type imports.
 `{"projectRoot":"<root>","operation":"definitions","file":"lib/api.py","kinds":"import"}`
 `"<exe>" --workspace-root "<root>" search definitions --file lib/api.py --kind import`
 

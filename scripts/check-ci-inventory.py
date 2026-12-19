@@ -9,7 +9,7 @@ COMMON = {
     "bootstrap.runtime", "bootstrap.cli", "bootstrap.broken-grammar", "docs.examples",
     "protocol.decoder", "protocol.stdio", "search.stdio", "search.cli",
     "search.queries", "search.skeleton", "search.graph", "search.trials", "scheduler.workers", "scheduler.stdio",
-    "workspace.source-limits", "search.plan", "search.analysis", "search.symbols", "search.inspection", "workspace.ignore-pattern", "workspace.ignore", "workspace.stdio",
+    "workspace.source-limits", "search.plan", "search.analysis", "search.symbols", "search.inspection", "search.repository", "workspace.ignore-pattern", "workspace.ignore", "workspace.stdio",
     "batch.correctness", "batch.corpus", "scheduler.publication", "benchmark.mixed",
     "workspace.changed-read", "workspace.read-only", "workspace.entry-replacement", "benchmark.thresholds",
     "scheduler.thread-start", "scheduler.stdio-gates", "search.query-compile", "installer.local-release",

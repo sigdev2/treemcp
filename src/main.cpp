@@ -264,7 +264,7 @@ int main(int argc, char* argv[])
     arguments.addPositionalArgument(
         QStringLiteral("search"),
         QStringLiteral(
-            "Find definitions, identifier references or syntax nodes, read source, measure or outline code, trace calls, find tests or review impact."),
+            "Find definitions, identifier references or syntax nodes, read source, measure or outline code, trace calls, find tests, review impact, map repositories or trace imports."),
         QStringLiteral("[search %1]").arg(treemcp::SearchCatalog::names().join('|')));
     QStringList textFlags { "--workspace-root" };
     for (const auto& option : treemcp::SearchCatalog::options()) {

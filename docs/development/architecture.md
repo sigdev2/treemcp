@@ -30,7 +30,7 @@ flowchart LR
 `W + max(32, 4 × W)` searches and four times that number in cost units.
 Charge the normalized operation before queueing. A workspace check or
 validation costs 1 unit, an inline or single file costs 2, a scope costs 4,
-a batch costs 6 and a call graph costs 12. Add one per query or normalized
+a batch costs 6 and a call or module graph costs 12. Add one per query or normalized
 definition kind, one per full 64 KiB of incoming frame and, for workspace
 source calls, one per additional started 8 MiB of the configured file cap.
 A graph replaces the scope charge. Count completed replies awaiting publication.
@@ -119,8 +119,8 @@ wire check. Cancellation and deadline expiry follow the single-call policy.
 
 ## Call graphs
 
-A `callers`, `callees` or `tests` search occupies one worker and one graph slot until publication or
-cleanup. It uses the same deadline, cancellation and wire checks as a single
+A `callers`, `callees`, `tests`, `repository_map` or `dependencies` search
+occupies one worker and the session's graph slot until publication or cleanup. It uses the same deadline, cancellation and wire checks as a single
 search. The scanner orders directory entries for graphs, definitions, references and metrics
 within the existing scan-wide entry limit. Read the root first and skip that exact
 relative path in the filtered traversal.
@@ -246,7 +246,17 @@ skipped in their original positions.
 A preview opens no files. `totalsOnly` skips the per-file metrics list
 while keeping the same analysis, diagnostics and scan accounting.
 
-Call traces share the graph admission slot. `DeclarationSelector` matches
+`Repository` uses the ordered scope scanner for both module operations.
+It parses a starting file first for dependencies and skips that path
+during scope traversal. Each tree feeds `ModuleImports` and, for maps or
+declaration-based resolution, the existing declaration visitor.
+`ModulePaths` supplies Python module names and script path rules to both
+the call index and the module index. Keep only bounded provider keys,
+spelling ranges, counts and ranked evidence. Resolve after the scan,
+then build the adjacency list for the requested direction or count
+distinct importing files. No module lookup opens another path.
+
+Call traces and module searches share the graph admission slot. `DeclarationSelector` matches
 qualified names and declaration offsets from eligible candidates before
 rendering any signatures needed to disambiguate them. A unique definition
 needs no outline. For signature selection and ambiguous names the graph
@@ -314,7 +324,7 @@ actual arguments and declared bounds, not just its tool name.
 | Query-only | `query_validate` with or without explanation |
 | Single input | `syntax_tree`, `node_at`, outlines, single-file metrics and searches |
 | Scoped scan | Scoped `structural_search`, `symbol_search` including metrics, grouped outlines and source with one additional unit per item |
-| Heavy aggregation | `batch_search`, call traces |
+| Heavy aggregation | `batch_search`, call traces, repository maps and dependency searches |
 
 Each file job occupies one of W worker slots, including an inline loan to
 a coordinator. Keep one source and one current grammar tree per slot.

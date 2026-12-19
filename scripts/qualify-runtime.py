@@ -33,7 +33,7 @@ def fixtures(root, holdout):
 
 
 def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=False, analysis=False, impact=False,
-             declarations=False, inspection=False):
+             declarations=False, inspection=False, repository=False):
     def plan(operation, **kw):
         return dict(name="symbol_search", arguments=dict(projectRoot=str(root), operation=operation, **kw))
 
@@ -80,6 +80,18 @@ def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=Fals
             documentedNames=plan("definitions", file=file, kinds="function", maxMatches=200, documentation=True),
             filteredNames=plan("definitions", file=file, kinds="function", prefix="f15", missingDocs=True),
             occurrences=plan("references", file="graph/f000.py", name="target", maxMatches=200))
+    inventories = {}
+    if repository:
+        # A ring with a fixed fan-out gives an independent edge count and no self imports.
+        for name, size, degree in (("tiny", 4, 1), ("large", 1024, 0), ("sparse", 256, 1), ("connected", 96, 95)):
+            inventories[name] = size, degree
+            for i in range(size):
+                imports = "".join(f'import "./m{(i+j) % size:04}";\n' for j in range(1, degree+1))
+                write(root, f"{name}/m{i:04}.ts", imports + "export function run() {}\n")
+            cases[name] = plan("repository_map", scope=name, maxFiles=size)
+            if degree:
+                cases[name+"Reverse"] = plan("dependencies", scope=name, file=f"{name}/m0000.ts",
+                                             direction="reverse", maxFiles=size)
     flags = ["--workers", str(workers), "--max-batch-queries", "64"]
     if cap:
         flags += ["--max-file-size", str(cap*MIB)]
@@ -155,6 +167,18 @@ def exercise(binary, workers, root, count, repeats, profile, cap=0, symbols=Fals
                         assert all(("documentation" in r) != name.startswith("plain") for r in rows)
                         if name.startswith("documented"):
                             assert sum("summary" in r["documentation"] for r in rows) == 80
+                elif name.removesuffix("Reverse") in inventories:
+                    files, degree = inventories[name.removesuffix("Reverse")]
+                    assert data["scanned"]["treeBuilds"] == data["scanned"]["filesRead"] == files
+                    if name.endswith("Reverse"):
+                        assert data["status"] == "complete" and len(data["evidence"]["imports"]) == degree
+                    else:
+                        inventory = data["evidence"]["inventory"]
+                        assert inventory["files"] == inventory["declarations"] == files
+                        assert inventory["importCount"] == inventory["resolvedImportCount"] == files * degree
+                        assert inventory["referencedModuleCount"] == (files if degree else 0)
+                        assert data["status"] == ("clipped" if degree and files > 10 else "complete")
+                        assert all(row["importers"] == degree for row in inventory["frequentlyReferenced"])
                 elif name in ("source", "group"):
                     assert data["status"] == "complete" and data["scanned"]["filesRead"] == data["scanned"]["treeBuilds"] == 1
                     rows = data["evidence"]["results"] if name == "group" else [data["evidence"]]
@@ -286,14 +310,15 @@ def main():
     parser.add_argument("--analysis", action="store_true", help="Measure metrics and query explanation")
     parser.add_argument("--symbols", action="store_true", help="Exercise stage 9 on a candidate build")
     parser.add_argument("--impact", action="store_true", help="Measure related tests and multi-root impact")
+    parser.add_argument("--repository", action="store_true", help="Measure module scans and reverse traversal")
     parser.add_argument("--inspection", action="store_true", help="Compare optional documentation and decision detail")
     parser.add_argument("--source", action="store_true", help="Measure one and sixteen declaration selections")
     parser.add_argument("--sizes", action="store_true")
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 2, 4, 8])
     args = parser.parse_args()
-    if (args.analysis or args.symbols or args.impact or args.source or args.inspection) and (args.sizes or args.reference):
-        parser.error("--analysis, --symbols, --impact, --source and --inspection require a candidate without --sizes or --reference")
+    if (args.analysis or args.symbols or args.impact or args.source or args.inspection or args.repository) and (args.sizes or args.reference):
+        parser.error("--analysis, --symbols, --impact, --source, --inspection and --repository require a candidate without --sizes or --reference")
     if args.repeats < 1 or args.reference and (args.sizes or args.profile):
         parser.error("Use positive repeats and compare reference builds only in the default Release matrix")
     runs = []
@@ -310,7 +335,7 @@ def main():
                         continue
                     print(label, workers, cap, flush=True)
                     run = exercise(program.resolve(), workers, root, count, args.repeats, args.profile, cap, args.symbols,
-                                   args.analysis, args.impact, args.source, args.inspection)
+                                   args.analysis, args.impact, args.source, args.inspection, args.repository)
                     runs.append(dict(build=label, sha256=hashlib.sha256(program.read_bytes()).hexdigest(), **run))
                     args.output.write_text(json.dumps(dict(files=count, runs=runs))+"\n")
     check(runs)

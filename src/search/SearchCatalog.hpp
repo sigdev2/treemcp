@@ -17,7 +17,9 @@ enum class Operation {
     Metrics = 32,
     Tests = 64,
     Source = 128,
-    References = 256
+    References = 256,
+    RepositoryMap = 512,
+    Dependencies = 1024
 };
 using Operations = QFlags<Operation>;
 
@@ -25,7 +27,8 @@ enum class Input {
     File,
     FileOrScope,
     FileOrItems,
-    CallRoot
+    CallRoot,
+    Repository
 };
 
 struct Spec {

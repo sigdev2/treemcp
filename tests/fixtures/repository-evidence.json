@@ -1,0 +1,10 @@
+{
+  "onboard": [
+    "Introduce the code in kit. Give file counts for each language, a likely starting function and the file with the most importers.",
+    "For an overview of kit, which languages occur and in how many files each? Include the likely entry and the most frequently imported file."
+  ],
+  "chain": [
+    "In kit, show one import chain from kit/main.ts to kit/core.ts using at most two links. Cite both sites.",
+    "Follow dependencies under kit from kit/main.ts to kit/core.ts within two steps. Where is each import or re-export?"
+  ]
+}

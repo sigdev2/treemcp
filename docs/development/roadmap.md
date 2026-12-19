@@ -300,8 +300,8 @@ use fell 12.0% overall, with most savings on scoped line counts.
 ## Shared requirements for stages 11–15
 
 The checkboxes here track the [shared checks](testing.md#shared-checks-for-stages-1115)
-and their [initial results](shared-trials.md) on the current API. Stage 15
-remains planned. Repeat these checks and the
+and their [initial results](shared-trials.md). Stages 11–15 each have
+separate verification records below. Repeat these checks and the
 [post-MVP checks](testing.md#post-mvp-acceptance) for each stage with its
 own fixtures before marking it complete. The [user guide](../user/tools.md)
 and runtime discovery describe the shipped API.
@@ -536,29 +536,38 @@ to the project after a path error.
 
 ## 15. Map repositories and trace module dependencies
 
-- [ ] Add `dependencies` to `symbol_search` for direct imports, reverse
+The [repository map](../user/tools.md#map-a-repository) and
+[module searches](../user/tools.md#trace-module-dependencies) support
+all sixteen grammars through MCP and CLI.
+[Stage 15 verification](repository-trials.md) records the inventories,
+resource measurements and paired sessions. Correct answers on accepted
+routes rose from 4 to 19 of 20. The missed CLI overview broadened the
+scope. The follow-up also records a missed file budget. All 30 shared
+controls passed after clarifying the directory for line counts.
+
+- [x] Add `dependencies` to `symbol_search` for direct imports, reverse
   dependencies and bounded paths between modules. Accept a file, scope,
   direction and depth. Reuse the import and export rules of the graph.
   Report the source path, import spelling and range, destination when
   resolved and evidence for each step. Distinguish external, ambiguous,
   type-only, side-effect and unresolved imports. Keep file dependencies
   separate from function calls.
-- [ ] Add a compact `repository_map` operation over a bounded scope. Report
+- [x] Add a compact `repository_map` operation over a bounded scope. Report
   languages, file and declaration counts, principal directories, candidate
   entry points and frequently referenced modules with supporting locations.
   Document the ranking criteria, tie-breaks and limits. Label static counts
   and inferred entry points explicitly. Preserve totals when lists are
   truncated and explain omitted files when scanning is incomplete.
-- [ ] Define mixed-language discovery, including shared headers, explicit
+- [x] Define mixed-language discovery, including shared headers, explicit
   grammar restrictions and files with no supported grammar. Count each file
   once. Reuse request-local parsing and bounded aggregation. Never invoke
   a build, package manager, Git or network resolver to complete a graph.
   Measure resource use on small, large, sparse and densely connected projects.
-- [ ] Verify exact nodes and edges on multi-directory fixtures with cycles,
+- [x] Verify exact nodes and edges on multi-directory fixtures with cycles,
   duplicate basenames, aliases, re-exports, ignored files and missing targets.
   Cover projects without imports, overlapping paths, limited depth and
   changes between calls. Compare counts with independent inventories.
-- [ ] Teach the skill to start unfamiliar-project questions with one map,
+- [x] Teach the skill to start unfamiliar-project questions with one map,
   follow a requested module relationship with `dependencies` and use
   `outline` or `callers` directly for known files or functions. Run local
   model tasks for onboarding, dependency tracing and narrow lookups.

@@ -2,12 +2,10 @@
 
 #include "FileSkeleton.hpp"
 #include "GrammarRules.hpp"
-#include "LanguageRegistry.hpp"
 #include "Matches.hpp"
+#include "ModulePaths.hpp"
 #include "Syntax.hpp"
 #include "TestDiscovery.hpp"
-
-#include <QDir>
 
 #include <utility>
 
@@ -15,6 +13,7 @@ namespace treemcp::Graph {
 namespace {
 
 using namespace Syntax;
+using namespace ModulePaths;
 constexpr qsizetype MAX_FUNCTIONS = 16384;
 constexpr qsizetype MAX_SITES = 65536;
 constexpr int MAX_DEPTH = 96;
@@ -27,47 +26,6 @@ bool hasToken(TSNode node, std::string_view token)
         return !found;
     });
     return found;
-}
-
-bool scriptLanguage(const QString& language)
-{
-    return language == "javascript" || language == "typescript" || language == "tsx";
-}
-
-bool explicitScriptExtension(const QString& path)
-{
-    for (const auto& grammar : LanguageRegistry::getLanguages()) {
-        if (scriptLanguage(grammar.id)) {
-            for (const auto& extension : grammar.extensions) {
-                if (path.endsWith(extension)) {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
-}
-
-QString directory(const QString& path)
-{
-    return path.left(path.lastIndexOf('/') + 1);
-}
-
-QString stem(QString path)
-{
-    if (path.lastIndexOf('.') > path.lastIndexOf('/')) {
-        path.truncate(path.lastIndexOf('.'));
-    }
-    return path;
-}
-
-QString module(const QString& file)
-{
-    auto path = stem(file);
-    if (path.endsWith("/__init__")) {
-        path.chop(9);
-    }
-    return path;
 }
 
 // Only this pass holds handles into the current tree. Nested functions own their
@@ -251,22 +209,7 @@ private:
     void pythonImport(TSNode node, Bindings& bindings, bool conditional)
     {
         const bool from = typeOf(node) == "import_from_statement";
-        auto path = text(field(node, "module_name"));
-        if (path.startsWith('.')) {
-            auto base = directory(file.path);
-            path.remove(0, 1);
-            while (path.startsWith('.')) {
-                base.chop(1);
-                base = directory(base);
-                path.remove(0, 1);
-            }
-            path = base + path.replace('.', '/');
-            if (path.endsWith('/')) {
-                path.chop(1);
-            }
-        } else {
-            path.replace('.', '/');
-        }
+        const auto path = pythonModule(file.path, text(field(node, "module_name")));
         children(node, [&](TSNode child, std::string_view key) {
             if (key == "name") {
                 const bool aliased = typeOf(child) == "aliased_import";
@@ -318,7 +261,7 @@ private:
         if (!path.startsWith("./") && !path.startsWith("../")) {
             return;
         }
-        const auto domain = QDir::cleanPath(directory(file.path) + path);
+        const auto domain = relative(file.path, path);
         const bool inferExtension = !explicitScriptExtension(domain);
         const auto clause = firstNamed(node, "import_clause");
         if (typeOf(clause) != "import_clause") {
@@ -560,7 +503,7 @@ private:
                 GrammarRules::importName(index.language, firstNamed(node, "builtin_function"), source);
             auto path = text(imported);
             if (path.startsWith('"') && path.endsWith(".zig\"")) {
-                auto target = module(QDir::cleanPath(directory(file.path) + path.mid(1, path.size() - 2)));
+                auto target = module(relative(file.path, path.mid(1, path.size() - 2)));
                 bind(bindings, name, { target, {} });
             } else if (GrammarRules::header(index.language, node, source).kind == "variable") {
                 bind(bindings, name);

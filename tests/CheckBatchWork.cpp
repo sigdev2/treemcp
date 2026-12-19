@@ -367,6 +367,24 @@ int main()
     {
         return 1;
     }
+    args = { { "operation", "repository_map" }, { "projectRoot", directory.path() }, { "scope", scope } };
+    reads = builds = 0;
+    if (search().value("scanned").toObject().value("treeBuilds") != 4 || reads != 4 || builds != 4 ||
+        liveTrees != 0 || ownershipError)
+    {
+        return 1;
+    }
+    args.insert("operation", "dependencies");
+    if (search().value("status") != "invalid" || reads != 4 || builds != 4) {
+        return 1;
+    }
+    args.insert("file", "a.py");
+    args.insert("language", "python");
+    if (search().value("scanned").toObject().value("treeBuilds") != 2 || reads != 6 || builds != 6 ||
+        liveTrees != 0 || ownershipError)
+    {
+        return 1;
+    }
     QJsonArray group {
         QJsonObject { { "id", "a" }, { "file", "api.h" }, { "language", "c" } },
         QJsonObject { { "id", "b" }, { "file", "a.py" } },

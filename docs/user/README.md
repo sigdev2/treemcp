@@ -32,6 +32,10 @@ echo '{"language":"python","query":"(identifier) @name","paths":["docs"]}' | tre
 
 ### CLI input and output
 
+For a first look at a project, run `treemcp search repository_map --scope .`.
+To find [direct importers](tools.md#trace-module-dependencies) run
+`treemcp search dependencies --scope src --file src/api.py --direction reverse`.
+
 For [names, signatures and calls](tools.md#plan-a-search), use a direct command.
 For example, `treemcp search definitions --language python --scope src`
 finds classes and functions. Run `treemcp search outline --file src/api.py`

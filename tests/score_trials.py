@@ -231,7 +231,7 @@ def include_original(manifest, groups, directory):
             or settings != {k: v for k, v in manifest.items() if k != "variants"}):
         raise ValueError("Expected the original run for the same package, client and settings")
     first = original["groups"]
-    inventory = inspection_scenarios(settings) if "inspection" in settings else scenarios(settings)
+    inventory = inspection_scenarios(settings) if "inspection" in settings or "repository" in settings else scenarios(settings)
     if first.keys() != {f"{trial[0]}-{trial[1]}" for trial in inventory}:
         raise ValueError("Incomplete original inventory")
     for key, attempts in first.items():
@@ -277,6 +277,11 @@ def impact_results(server, root):
     return single_results(server, root, TASKS, SOURCES, "tests", "direct")
 
 
+def repository_results(server, root):
+    from repository_trials import TASKS, SOURCES
+    return single_results(server, root, TASKS, SOURCES, "repository_map", "invocations")
+
+
 def inspection_results(server, root):
     from inspection_trials import TASKS, SOURCES
     return single_results(server, root, TASKS, SOURCES, "references", "incoming")
@@ -298,7 +303,7 @@ def single_results(server, root, tasks, sources, operation, control):
             output = subprocess.check_output([server, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
                                              input=json.dumps(args).encode(), timeout=10)
             data = json.loads(output)
-            if data["status"] != ("partial" if task == "change" else "complete") or data["clipped"]:
+            if data["status"] != ("partial" if task in ("change", "limited") else "complete") or data["clipped"]:
                 raise ValueError((task, data))
             results[task].append((args, data))
     return results
@@ -348,12 +353,17 @@ def main():
     if manifest["cases"] != sha256(Path(__file__).with_name("trial_cases.py").read_bytes()).hexdigest():
         parser.error("Task or fixture changed")
     grammar_cases = []
-    if "inspection" in manifest:
-        import inspection_trials
-        if manifest["inspection"] != sha256(Path(inspection_trials.__file__).read_bytes()).hexdigest():
-            parser.error("Inspection task or fixture changed")
+    if "inspection" in manifest or "repository" in manifest:
+        if "repository" in manifest:
+            import repository_trials as questions
+            key = "repository"
+        else:
+            import inspection_trials as questions
+            key = "inspection"
+        if manifest[key] != sha256(Path(questions.__file__).read_bytes()).hexdigest():
+            parser.error("Task or fixture changed")
         runs = [trial[:4] for trial in inspection_scenarios(manifest)]
-        answers = {task: case.answer for task, case in inspection_trials.TASKS.items()}
+        answers = {task: case.answer for task, case in questions.TASKS.items()}
     elif "source" in manifest:
         import source_trials
         if manifest["source"] != sha256(Path(source_trials.__file__).read_bytes()).hexdigest():
@@ -388,7 +398,9 @@ def main():
     server = args.package.resolve() / "bin" / ("treemcp.exe" if os.name == "nt" else "treemcp")
     labels = json.loads(args.answers.read_bytes())
     with tempfile.TemporaryDirectory() as directory:
-        if "inspection" in manifest:
+        if "repository" in manifest:
+            expected = repository_results(server, Path(directory))
+        elif "inspection" in manifest:
             expected = inspection_results(server, Path(directory))
         elif "source" in manifest:
             expected = source_results(server, Path(directory))

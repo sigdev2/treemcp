@@ -105,6 +105,11 @@ def check(program, root):
         outline = request("tools/call", plan())["structuredContent"]
         offset = outline["evidence"]["entries"][0]["range"]["startByte"]
         assert offset == len(prefix)
+        deps = request("tools/call", plan("dependencies", scope="large.py"))["structuredContent"]
+        assert deps["status"] == "empty" and deps["scanned"]["treeBuilds"] == 1
+        inventory = request("tools/call", dict(name="symbol_search", arguments=dict(
+            projectRoot=str(root), operation="repository_map", scope="large.py")))["structuredContent"]
+        assert inventory["evidence"]["inventory"]["declarations"] == 2
         refs = request("tools/call", plan("references", name="target"))["structuredContent"]
         sites = refs["evidence"]["references"]
         assert [r["role"] for r in sites] == ["definition", "call"]
@@ -138,6 +143,9 @@ def check(program, root):
         graph = request("tools/call", dict(name="symbol_search", arguments=trace))["structuredContent"]
         assert graph["status"] == "partial" and graph["scanned"]["filesRead"] == 2
         assert graph["scanned"]["treeBuilds"] == 1 and graph["scanned"]["files"] == ["root.py"]
+        deps = request("tools/call", plan("dependencies", scope="root.py"))["structuredContent"]
+        assert deps["status"] == "partial" and deps["scanned"]["treeBuilds"] == 0
+        assert not deps["evidence"] and not deps["absenceSupported"]
         active = [send("tools/call", plan()) for _ in range(2)]
         assert request("ping", {}) == {}
         for ident in active:

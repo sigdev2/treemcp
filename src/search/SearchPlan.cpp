@@ -11,6 +11,7 @@
 #include "Matches.hpp"
 #include "NodeAt.hpp"
 #include "References.hpp"
+#include "Repository.hpp"
 #include "SearchCatalog.hpp"
 #include "SearchResult.hpp"
 #include "SingleFile.hpp"
@@ -35,12 +36,18 @@ QStringList strings(const QJsonValue& value)
     return result;
 }
 
-FileScope searchScope(const QJsonObject& plan, const LanguageDefinition& grammar)
+FileScope searchScope(const QJsonObject& plan, const LanguageDefinition* grammar)
 {
-    return { strings(plan.value("scope")),
-             strings(plan.value("include")),
-             strings(plan.value("exclude")),
-             grammar.extensions };
+    QStringList extensions;
+    if (grammar) {
+        extensions = grammar->extensions;
+    } else {
+        for (const auto& entry : LanguageRegistry::getLanguages()) {
+            extensions.append(entry.extensions);
+        }
+        extensions.removeDuplicates();
+    }
+    return { strings(plan.value("scope")), strings(plan.value("include")), strings(plan.value("exclude")), extensions };
 }
 
 // Keep the selected file prefix independent of worker completion order.
@@ -48,7 +55,7 @@ template<class Collector>
 QJsonObject scan(
     const QJsonObject& plan,
     const Workspace& workspace,
-    const LanguageDefinition& grammar,
+    const LanguageDefinition* grammar,
     const PreparedGlobs& globs,
     const SearchStop& stop,
     Collector& search)
@@ -83,11 +90,19 @@ QJsonObject scan(
         }
         const auto* source = std::get_if<QByteArray>(&read);
         if (!source) {
+            if (plan.value("strategy") == "module_graph") {
+                report(path, "Skipped non-UTF-8 or binary source", ScanFailure::File);
+            }
             // Scoped searches skip binary entries. readWorkspaceFile rejects them for explicit files.
             return;
         }
         ++filesRead;
-        const auto [tree, parseError] = parseTree(*source, grammar.language, stop);
+        const auto* selected = grammar ? grammar : moduleGrammar(path);
+        if (!selected) {
+            report(path, "No grammar for module", ScanFailure::File);
+            return;
+        }
+        const auto [tree, parseError] = parseTree(*source, selected->language, stop);
         if (!tree) {
             report(path, parseError, ScanFailure::File);
             return;
@@ -114,24 +129,36 @@ QJsonObject scan(
             diagnose(path, issue);
         }
     };
-    if (plan.contains("file")) {
-        const auto path = plan.value("file").toString();
-        const auto read = readWorkspaceFile(workspace, path, [&] { return stop.requested(); });
+    const auto rootPath = plan.value("file").toString();
+    if (!rootPath.isEmpty()) {
+        const auto read = readWorkspaceFile(workspace, rootPath, [&] { return stop.requested(); });
         if (const auto* error = std::get_if<QString>(&read)) {
             return failure("failed", *error);
         }
-        collect(path, read);
-    } else {
+        collect(rootPath, read);
+    }
+    // A failed root parse must never promote the first scoped file to the root.
+    if (plan.contains("scope") && (rootPath.isEmpty() || parsed == 1) && !search.finished()) {
+        const int maximum = plan.value("maxFiles").toInt();
+        int selected = rootPath.isEmpty() ? 0 : 1;
         const auto scope = searchScope(plan, grammar);
         const auto error = scanWorkspace(
             workspace,
             scope,
             [&](const QString& path, SelectedFile file) {
+                if (path == rootPath) {
+                    return true;
+                }
+                if (selected == maximum) {
+                    report(path, "Workspace file limit exceeded", ScanFailure::FileLimit);
+                    return false;
+                }
+                ++selected;
                 collect(path, std::move(file).read([&] { return stop.requested(); }));
                 return !stop.requested() && !search.finished();
             },
             report,
-            { plan.value("maxFiles").toInt(), [&] { return stop.requested(); }, &globs, true });
+            { maximum, [&] { return stop.requested(); }, &globs, true });
         if (!error.isEmpty()) {
             return failure("failed", error);
         }
@@ -161,7 +188,7 @@ QJsonObject definitions(
     const SearchStop& stop)
 {
     Definitions::Search search(plan, grammar.language, stop);
-    auto data = scan(plan, workspace, grammar, globs, stop, search);
+    auto data = scan(plan, workspace, &grammar, globs, stop, search);
     if (data.contains("status")) {
         return data;
     }
@@ -306,6 +333,26 @@ QJsonObject selectInputs(QJsonObject& args, const SearchCatalog::Spec& spec)
     const bool file = args.contains("file");
     const bool scope = args.contains("scope");
     switch (spec.input) {
+    case Input::Repository: {
+        const bool graph = spec.operation == SearchCatalog::Operation::Dependencies;
+        if (!scope || file != graph) {
+            return failure("invalid", "Expected scope for repository_map or file and scope for dependencies");
+        }
+        const auto* grammar = LanguageRegistry::getLanguage(args.value("language").toString());
+        if (args.contains("language") && (!grammar || !grammar->operations.testFlag(spec.operation))) {
+            return failure("unsupported", "Unsupported repository grammar");
+        }
+        for (const auto key : { "file", "destination" }) {
+            if (args.contains(key)) {
+                const auto path = args.value(key).toString();
+                const auto* selected = moduleGrammar(path, grammar);
+                if (!validSelector(path) || !selected || !selected->operations.testFlag(spec.operation)) {
+                    return failure("invalid", "Expected a project-relative module with a supported extension");
+                }
+            }
+        }
+        break;
+    }
     case Input::CallRoot:
         if (args.contains("changes")) {
             if (const auto error = selectChanges(args, spec); !error.isEmpty()) {
@@ -364,7 +411,7 @@ QJsonObject selectInputs(QJsonObject& args, const SearchCatalog::Spec& spec)
             return failure("invalid", "Expected a relative workspace path");
         }
     }
-    return selectLanguage(args, spec);
+    return spec.input == Input::Repository ? QJsonObject {} : selectLanguage(args, spec);
 }
 
 } // namespace
@@ -406,6 +453,12 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
         args.insert("details", true);
     }
     const bool details = args.value("details").toBool();
+    if (op == Op::Dependencies && !args.contains("direction")) {
+        args.insert("direction", "forward");
+    }
+    if (op == Op::RepositoryMap && !args.contains("maxEntries")) {
+        args.insert("maxEntries", 10);
+    }
     if (op == Op::Tests && !args.contains("depth")) {
         args.insert("depth", 3);
     }
@@ -416,7 +469,8 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
     for (const auto& field : SearchCatalog::options()) {
         const auto key = QString::fromLatin1(field.field);
         const bool scoped = field.requirement == SearchCatalog::Requirement::Scope;
-        const bool detail = field.requirement == SearchCatalog::Requirement::DetailOrOutline && op != Op::Outline;
+        const bool detail = field.requirement == SearchCatalog::Requirement::DetailOrOutline && op != Op::Outline &&
+            op != Op::RepositoryMap;
         if (!field.operations.testFlag(op) || (scoped && !scope) || (detail && !details)) {
             if (args.contains(key)) {
                 return invalid(key + " does not apply to this operation, scope or detail level");
@@ -549,8 +603,14 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, co
     const auto* grammar = LanguageRegistry::getLanguage(plan.value("language").toString());
     if (grouped) {
         data = FileGroup::execute(plan, *workspace, stop);
+    } else if (spec->input == SearchCatalog::Input::Repository) {
+        Repository search(plan, stop);
+        data = scan(plan, *workspace, grammar, globs, stop, search);
+        if (!data.contains("status")) {
+            search.finish(data);
+        }
     } else if (graph) {
-        const auto scope = searchScope(plan, *grammar);
+        const auto scope = searchScope(plan, grammar);
         auto raw = callGraph(plan, *workspace, scope, globs, *grammar, stop);
         if (const auto* error = std::get_if<QString>(&raw)) {
             data = failure("failed", *error);
@@ -585,13 +645,13 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, co
         }
     } else if (spec->operation == Op::References) {
         References search(plan, stop);
-        data = scan(plan, *workspace, *grammar, globs, stop, search);
+        data = scan(plan, *workspace, grammar, globs, stop, search);
         if (!data.contains("status")) {
             search.finish(data);
         }
     } else if (metrics) {
         FileMetrics search(plan, stop);
-        data = scan(plan, *workspace, *grammar, globs, stop, search);
+        data = scan(plan, *workspace, grammar, globs, stop, search);
         if (!data.contains("status")) {
             search.finish(data);
         }

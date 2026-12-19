@@ -8,7 +8,7 @@ workspace mode's requirements and the active batch limit.
 
 | I want to…                                      | Tool                                                      | Arguments                                                                                           |
 | ----------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Find declarations, identifier uses, implementations, syntax nodes, file APIs, metrics, calls, related tests or affected files | [symbol_search](../../schemas/symbol_search.json) | `operation` with a file, scope or list of selections. [Examples](#plan-a-search) |
+| Map repositories, trace imports, find declarations, identifier uses, implementations, syntax nodes, file APIs, metrics, calls, related tests or affected files | [symbol_search](../../schemas/symbol_search.json) | `operation` with a file, scope or list of selections. [Examples](#plan-a-search) |
 | See which languages and extensions I can search | [languages](../../schemas/languages.json)                 | None                                                                                                |
 | [Check or explain a query](#explain-a-query)                  | [query_validate](../../schemas/query_validate.json)       | `language`, `query`. Check `valid` and the diagnostic's UTF-8 byte offset.                          |
 | Learn the node types in a snippet or file       | [syntax_tree](../../schemas/syntax_tree.json)             | `language` and either `source` or `path`. Adjust `maxDepth` and `maxNodes` to see more of the tree. |
@@ -44,6 +44,8 @@ call is needed. A CLI example using JSON follows.
 
 | Operation | Inputs | Evidence |
 | --- | --- | --- |
+| `repository_map` | A `scope`, optional `language` | [Static counts, entry point candidates and import rankings](#map-a-repository) in `evidence.inventory`. |
+| `dependencies` | A `file` and `scope`, optional `direction`, `depth` and `destination` | [Module paths and import sites](#trace-module-dependencies) in `evidence.modules` and `evidence.imports`. |
 | `definitions` | One `file` or a `scope`, optional `kinds`, `name` and `details`. | [Per-kind status and matches](#find-definitions-by-name) in `evidence.items`. |
 | `references` | One `file` or a `scope` and an exact `name`. | [Syntactic occurrences and roles](#find-identifier-occurrences) in `evidence.references`. |
 | `node_at` | One `file` and a byte position. | [Named node, parents and optional children or text](#inspect-a-syntax-node). |
@@ -54,8 +56,9 @@ call is needed. A CLI example using JSON follows.
 | `tests` | Same root and scope as `callers` | [Related tests](#find-related-tests), call paths and separate hints. |
 | `callers` with `impact` | A single root or ordered `changes`, plus `scope` | [Minimum hops, example paths and affected files](#review-change-impact). |
 
-Specify `language` for scopes without a root file and for unknown extensions.
-All nine operations infer the grammar from an unambiguous file extension.
+Maps and dependencies use [mixed-language discovery](#mixed-language-discovery).
+For other operations specify `language` for scopes without a root file
+and for unknown extensions. Unambiguous files select their grammar.
 C++ headers with `.hpp`, `.hh` and `.hxx` extensions need no language flag,
 even with a simple target name. For example, use
 `treemcp search callers --file lib/cache.hpp --scope lib --target clear`.
@@ -102,7 +105,7 @@ exit 0 alone does not establish a successful search.
 
 | Status | What the result supports |
 | --- | --- |
-| `complete` | Cite returned evidence using zero-based rows. For a graph use the caller path and edge row. Keep ambiguous and unresolved sites separate when `unresolvedDispatch` is true. |
+| `complete` | Cite returned evidence using zero-based rows. For calls use the caller path and edge row. For imports use the source path and spelling row. Keep ambiguous and unresolved sites separate when `unresolvedDispatch` is true. |
 | `empty` | No matching syntactic evidence within the requested filters and supported analysis. Only this status sets `absenceSupported` for the result or individual kind. |
 | `partial` | Work was incomplete or source syntax was unreliable. Inspect `scanned`, diagnostics and `limitsReached`. More matches may exist. |
 | `clipped` | Output was shortened. The independent `clipped` flag can also accompany partial work. |
@@ -115,6 +118,127 @@ with `filesTruncated` if the list itself exceeded the budget. A file
 limit can leave a partial scan with no clipped evidence. Check the status
 of each item in a mixed result. An empty syntactic graph cannot rule out
 runtime callers.
+
+## Map a repository
+
+Use one `repository_map` for an unfamiliar directory or project. Use
+`outline` directly when you already know which file's API you need.
+
+```sh
+treemcp search repository_map --scope navigation
+```
+
+```json
+{"operation":"repository_map","scope":["navigation","navigation/jobs.cpp"],"maxEntries":5}
+```
+
+`evidence.inventory` describes static source on disk. The sample directory
+has three C++ files. The map identifies `main` in `navigation/start.cpp`
+and shows an include of `navigation/cache.h` in `navigation/jobs.cpp`.
+
+- `files` counts parsed paths. `declarations` uses the same supported
+  declarations as [metrics](#measure-source-code), including nested
+  declarations. `languages` gives both counts for every grammar found,
+  in ID order.
+- `directories` groups files by immediate project-relative parent.
+  `.` denotes the root. Larger groups come first.
+- `entryPoints` lists functions with bodies named `main` or, in C#,
+  `Main`, in scan order then declaration order. Each includes the name
+  range and `inferred: true`. Verify a candidate against the application's
+  configuration before treating it as the actual startup routine.
+- `frequentlyReferenced` ranks destinations by distinct other files
+  importing them, highest first. Each has one example import. Both
+  directory and module ties use ascending case-sensitive paths.
+  `importCount` and `resolvedImportCount` count individual sites,
+  including repeats and self-imports.
+
+`maxEntries` limits each of the three ranked lists separately (default
+10, range 1–1024). Check `directoryCount`, `entryPointCount` and
+`referencedModuleCount` for totals before display limits. A clipped list
+keeps these totals. A partial map covers only the work completed. Cite
+the scanned scope and first skipped path or diagnostic. A language missing
+from a partial map may still be present.
+
+### Mixed-language discovery
+
+Both repository operations require `scope`. They use the same ordered,
+read-only [workspace scan](#workspace-files) as other searches. Overlapping
+paths select a file once. By default every registered suffix participates.
+`.h` selects C++ once. Supply `language` to restrict the entire scan to
+that grammar, including `c` for C headers. Files without a supported
+suffix and ignored entries stay outside the inventory and file budget.
+The starting file and optional destination must have supported suffixes
+consistent with the restriction.
+
+The starting file counts first, even outside the scope or its optional
+globs. It must pass workspace access and ignore checks. The remaining
+files follow the scope and filters. The default budget is 256 eligible
+files, up to 2048. A skipped binary source, read or parse problem, syntax
+errors, a work limit or a destination outside the parsed set makes the
+analysis partial. Each request rebuilds its index from current files.
+
+## Trace module dependencies
+
+Ask for `dependencies` to follow static imports. To find code that actually
+invokes a function use [callers](#trace-callers-and-callees).
+
+```sh
+treemcp search dependencies --scope navigation --file navigation/jobs.cpp
+treemcp search dependencies --scope navigation --file navigation/cache.h --direction reverse
+```
+
+```json
+{"operation":"dependencies","scope":"navigation","file":"navigation/jobs.cpp","destination":"navigation/cache.h","depth":2}
+```
+
+The default `forward` direction follows imports from `file`. `reverse`
+finds files importing it. `depth` counts hops from that file (default 1,
+maximum 8). `evidence.modules` lists reached files and their minimum hops.
+Breadth-first traversal expands each module once. `imports` records each
+site in source-to-destination order even during reverse traversal. The
+spelling and half-open UTF-8 range belong to the source and include
+literal quotes or angle brackets when present. For example, the include
+in the example starts at row 0, byte 9.
+
+With `destination`, traversal stops at the first shortest path.
+`pathFound` reports success and `edgePath` gives zero-based indices into
+`imports` in traversal order. Only resolved imports participate. Reverse
+traversal lists only confirmed importers.
+`file` equal to `destination` gives a zero-hop path. Other visited sites
+may also appear. A false result only describes the traversal performed.
+Check depth, coverage and clipping before drawing conclusions.
+
+- `resolved` means a unique match among scanned modules. `ambiguous`
+  means more than one file supplied a matching key. `unresolved` covers
+  missing local paths or unsupported indirect forms. `external` marks
+  a package or system spelling without a local match under these rules.
+  It does not verify the package exists. A restricted or incomplete scan
+  can hide a competing match.
+- A `reexport` supplies a module edge. `typeOnly` marks an entirely
+  type-only script clause. `sideEffect` identifies bare script imports
+  and Go blank imports. All participate in static counts, including
+  unused imports. They cannot establish runtime execution.
+- `maxNodes` (128 by default, up to 512) includes the starting file.
+  `maxEdges` (256 by default, up to 1024) includes unresolvable sites.
+  Lists share a 160 KiB evidence budget. An 8 MiB index budget bounds
+  retained keys and sites. Spelling over 4096 bytes makes the scan partial.
+
+### Static module rules
+
+| Grammar | Evidence and matching |
+| --- | --- |
+| JavaScript, TypeScript, TSX | Static imports and re-exports with a source literal. Relative paths use exact registered script suffixes or a unique matching stem across selected script files. Bare packages stay external. |
+| Python | Dotted imports, including aliases and relative `from` statements. Match paths from the project root or the importing directory, treating `__init__` as its package. A relative dot alone selects named submodules. If a named origin has no file, try each imported name as a submodule. |
+| C, C++ | Quoted includes relative to the including file. Angle brackets indicate system headers. Macro includes stay unresolved. |
+| Ruby, Zig | Literal `require_relative` (optional `.rb`) and relative `@import` of `.zig` files. Other literal requires and package imports stay external. |
+| Go, Haskell | A Go path selects a project-relative directory, with multiple files ambiguous. Haskell uses declared module names before any alias. |
+| Java, Kotlin, C#, PHP | Package or namespace names and qualified declarations. Aliases retain the imported target spelling. Multiple providers remain ambiguous. |
+| Rust | File-backed `mod` and simple local `use` paths. Match sibling stems and `mod.rs` directories. |
+| Swift | Import paths are external module names. A file name alone cannot identify a Swift build target. |
+
+TreeMCP reads syntax only. It never invokes Git, builds, package managers
+or network resolvers. Dynamic loading, compiler search paths, package
+manifests and build configuration are outside this analysis.
 
 ## Measure source code
 
@@ -729,9 +853,10 @@ finished with no matches in eligible inputs. For a batch, check each item's flag
 
 Use `treemcp call languages` or MCP `languages` to check the installed
 IDs, case-sensitive extensions, operations and definition kinds. For a
-file with one matching grammar, all seven built-in searches infer the ID.
-Set it explicitly for a directory alone, an unfamiliar suffix or a shared
-header such as `.h`. Custom queries always take a grammar.
+file with one matching grammar, built-in searches infer the ID.
+Maps and dependencies allow [mixed grammars](#mixed-language-discovery).
+Other searches require the ID for a directory alone, an unfamiliar suffix
+or an ambiguous header. Custom queries always take a grammar.
 
 | ID | Extensions | Example |
 | --- | --- | --- |
@@ -1037,7 +1162,7 @@ entry budget is 240 KiB. The file list has a separate 32 KiB path budget,
 diagnostics have 16 KiB and 16 entries, and the full reply has 1 MiB.
 The [request-local index](../development/architecture.md#call-graphs)
 also has fixed limits. An expired request returns a deadline error.
-One MCP session admits one graph at a time.
+One MCP session admits one graph at a time, including dependency searches and repository maps.
 
 ## Batch search
 

@@ -1,6 +1,6 @@
 {
   "name": "symbol_search",
-  "description": "One search for definitions, identifier occurrences, a syntax node, a file API, declaration source, metrics, calls, related tests or change impact. Verifies projectRoot directly. Cite zero-based startRow. Respect status and unresolvedDispatch. A complete answer needs no verification call.",
+  "description": "Search definitions, identifiers, syntax, signatures, source, metrics, calls, tests or impact. Map a repository or trace module dependencies. Verifies projectRoot directly. Cite zero-based startRow. Respect status and unresolvedDispatch. A complete answer needs no verification call.",
   "annotations": { "readOnlyHint": true },
   "inputSchema": {
     "type": "object",
@@ -11,12 +11,12 @@
       },
       "operation": {
         "type": "string",
-        "enum": ["definitions", "references", "outline", "source", "callers", "callees", "tests", "node_at", "metrics"],
-        "description": "Declarations: definitions. All syntax occurrences: references with name. Both take file or scope. Line counts and complexity: metrics with file or scope, details for individual functions. Syntax at a position: node_at with file and startByte or row + column. Signatures: outline. Implementation: source with file and target. Use items for independent files or targets. Who calls a method: callers. Calls from a function: callees. Related tests: tests. Change review: callers with impact. Use file, target and scope unless supplying changes."
+        "enum": ["definitions", "references", "outline", "source", "callers", "callees", "tests", "node_at", "metrics", "dependencies", "repository_map"],
+        "description": "Declarations: definitions. All syntax occurrences: references with name. Both take file or scope. Line counts and complexity: metrics with file or scope, details for individual functions. Syntax at a position: node_at with file and startByte or row + column. Signatures: outline. Implementation: source with file and target. Use items for independent files or targets. Who calls a method: callers. Calls from a function: callees. Related tests: tests. Change review: callers with impact. Use file, target and scope unless supplying changes. Project overview: repository_map with scope. Module imports: dependencies with file and scope, optionally direction, depth and destination."
       },
       "language": {
         "type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java", "ruby", "kotlin", "swift", "php", "haskell", "zig", "csharp"],
-        "description": "Infer from an unambiguous file. Supply for scope alone or unknown extensions. Use csharp for C#, kotlin for .kt and .kts. For .h specify c or cpp unless the target uses C++ qualification (::)."
+        "description": "Omit for mixed-language repository_map and dependencies. Otherwise infer from an unambiguous file. Supply for scope alone or unknown extensions. Use csharp for C#, kotlin for .kt and .kts. For .h specify c or cpp unless the target uses C++ qualification (::)."
       },
       "file": {
         "type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096,
@@ -39,7 +39,7 @@
         }
       },
       "scope": {
-        "description": "Required for callers, callees and tests even when file is set. Supply one or more project-relative search paths. Use . for the whole project only.",
+        "description": "Required for repository_map, dependencies, callers, callees and tests even when file is set. Supply one or more project-relative search paths. Use . for the whole project only.",
         "anyOf": [
           {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
           {
@@ -109,7 +109,9 @@
         "description": "Displayed signature (up to 2048 bytes) or suffix beginning after a space, e.g. void seal()."
       },
       "startByte": {"type": "integer", "minimum": 0, "maximum": 8388608, "description": "UTF-8 byte position for node_at. Source and calls require the declaration start, never the name offset."},
-      "depth": {"type": "integer", "minimum": 1, "maximum": 8, "description": "1 for direct calls, 2 for a two-hop chain, up to 8. Tests default to 3, other calls to 1."},
+      "direction": {"type": "string", "enum": ["forward", "reverse"], "description": "Dependencies from file. Forward follows imports (default), reverse finds importers."},
+      "destination": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096, "description": "End file of a shortest dependency path within depth, relative to projectRoot."},
+      "depth": {"type": "integer", "minimum": 1, "maximum": 8, "description": "Call or import hops. Tests default to 3, other graphs to 1."},
       "maxFiles": {
         "type": "integer",
         "minimum": 1,
@@ -146,7 +148,7 @@
       "plan": {
         "type": "object",
         "properties": {
-          "operation": {"type": "string", "enum": ["definitions", "references", "outline", "source", "callers", "callees", "tests", "node_at", "metrics"]},
+          "operation": {"type": "string", "enum": ["definitions", "references", "outline", "source", "callers", "callees", "tests", "node_at", "metrics", "dependencies", "repository_map"]},
           "language": {"type": "string", "enum": ["python", "cpp", "c", "rust", "javascript", "typescript", "tsx", "go", "java", "ruby", "kotlin", "swift", "php", "haskell", "zig", "csharp"]},
           "file": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
           "items": {
@@ -210,6 +212,8 @@
           "target": {"type": "string", "minLength": 1, "maxLength": 1024, "x-maxUtf8Bytes": 1024},
           "signature": {"type": "string", "minLength": 1, "maxLength": 2048, "x-maxUtf8Bytes": 2048},
           "startByte": {"type": "integer", "minimum": 0, "maximum": 8388608},
+          "direction": {"type": "string", "enum": ["forward", "reverse"]},
+          "destination": {"type": "string", "minLength": 1, "maxLength": 4096, "x-maxUtf8Bytes": 4096},
           "depth": {"type": "integer", "minimum": 1, "maximum": 8},
           "maxFiles": {"type": "integer", "minimum": 1, "maximum": 2048},
           "maxMatches": {"type": "integer", "minimum": 1, "maximum": 200},
@@ -220,12 +224,12 @@
           "include": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512}},
           "exclude": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 512, "x-maxUtf8Bytes": 512}},
           "deadlineMs": {"type": "integer", "minimum": 1, "maximum": 300000, "default": 30000},
-          "fields": {"type": "string", "enum": ["names", "references", "source", "calls", "tests", "impact", "signatures", "syntax", "summary", "functions", "totals"]},
-          "strategy": {"type": "string", "enum": ["file_skeleton", "identifier_search", "declaration_source", "file_metrics", "call_graph", "node_at", "structural_search", "batch_search"]},
+          "fields": {"type": "string", "enum": ["names", "references", "source", "calls", "tests", "impact", "signatures", "syntax", "summary", "functions", "totals", "inventory", "imports"]},
+          "strategy": {"type": "string", "enum": ["file_skeleton", "identifier_search", "declaration_source", "file_metrics", "call_graph", "node_at", "structural_search", "batch_search", "module_graph"]},
           "kinds": {"type": "array", "items": {"type": "string", "enum": ["class", "function", "method", "type", "variable", "import"]}, "maxItems": 6}
         },
         "required": ["operation", "strategy", "fields", "deadlineMs"],
-        "oneOf": [{"required": ["language"]}, {"required": ["items"]}],
+        "anyOf": [{"oneOf": [{"required": ["language"]}, {"required": ["items"]}]}, {"properties": {"strategy": {"const": "module_graph"}}}],
         "additionalProperties": false
       },
       "scanned": {
@@ -268,6 +272,20 @@
         "type": "object",
         "properties": {
           "source": {"$ref": "#/$defs/source"},
+          "inventory": {"$ref": "#/$defs/inventory"},
+          "imports": {"type": "array", "maxItems": 1024, "items": {"$ref": "#/$defs/import"}},
+          "modules": {
+            "type": "array", "maxItems": 512,
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["path", "language", "hops"],
+              "properties": {
+                "path": {"type": "string"}, "language": {"type": "string"},
+                "hops": {"type": "integer", "minimum": 0, "maximum": 8}
+              }
+            }
+          },
+          "pathFound": {"type": "boolean"},
+          "edgePath": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1023}, "maxItems": 8},
           "references": {
             "type": "array", "maxItems": 200,
             "items": {
@@ -480,6 +498,71 @@
     "required": ["status", "next", "absenceSupported"],
     "additionalProperties": false,
     "$defs": {
+      "import": {
+        "type": "object", "additionalProperties": false,
+        "required": ["source", "spelling", "range", "kind", "resolution", "typeOnly", "sideEffect"],
+        "properties": {
+          "source": {"type": "string"}, "destination": {"type": "string"},
+          "spelling": {"type": "string", "maxLength": 4096}, "range": {"$ref": "#/$defs/range"},
+          "kind": {"enum": ["import", "from", "include", "reexport", "mod", "use", "using", "require"]},
+          "resolution": {"enum": ["resolved", "external", "unresolved", "ambiguous"]},
+          "typeOnly": {"type": "boolean"}, "sideEffect": {"type": "boolean"}
+        }
+      },
+      "inventory": {
+        "type": "object", "additionalProperties": false,
+        "required": ["static", "files", "declarations", "languages", "directories", "directoryCount", "entryPoints",
+                     "entryPointCount", "importCount", "resolvedImportCount", "referencedModuleCount", "frequentlyReferenced"],
+        "properties": {
+          "static": {"const": true}, "files": {"type": "integer", "minimum": 0},
+          "declarations": {"type": "integer", "minimum": 0},
+          "languages": {
+            "type": "array", "maxItems": 16,
+            "items": {
+              "type": "object", "required": ["language", "files", "declarations"], "additionalProperties": false,
+              "properties": {
+                "language": {"type": "string"}, "files": {"type": "integer", "minimum": 1},
+                "declarations": {"type": "integer", "minimum": 0}
+              }
+            }
+          },
+          "directoryCount": {"type": "integer", "minimum": 0},
+          "directories": {
+            "type": "array", "maxItems": 1024,
+            "items": {
+              "type": "object", "required": ["path", "files", "declarations"], "additionalProperties": false,
+              "properties": {
+                "path": {"type": "string"}, "files": {"type": "integer", "minimum": 1},
+                "declarations": {"type": "integer", "minimum": 0}
+              }
+            }
+          },
+          "entryPointCount": {"type": "integer", "minimum": 0},
+          "entryPoints": {
+            "type": "array", "maxItems": 1024,
+            "items": {
+              "type": "object", "required": ["path", "qualifiedName", "range", "inferred"], "additionalProperties": false,
+              "properties": {
+                "path": {"type": "string"}, "qualifiedName": {"type": "string"},
+                "range": {"$ref": "#/$defs/range"}, "inferred": {"const": true}
+              }
+            }
+          },
+          "importCount": {"type": "integer", "minimum": 0},
+          "resolvedImportCount": {"type": "integer", "minimum": 0},
+          "referencedModuleCount": {"type": "integer", "minimum": 0},
+          "frequentlyReferenced": {
+            "type": "array", "maxItems": 1024,
+            "items": {
+              "type": "object", "required": ["path", "importers", "example"], "additionalProperties": false,
+              "properties": {
+                "path": {"type": "string"}, "importers": {"type": "integer", "minimum": 1},
+                "example": {"$ref": "#/$defs/import"}
+              }
+            }
+          }
+        }
+      },
       "documentation": {
         "type": "object", "additionalProperties": false, "required": ["status"],
         "properties": {

@@ -304,6 +304,28 @@ Cite each range and syntax role. A matching name can belong to a different bindi
 
 Add the base to all decision counts. Apply the inclusive threshold to functions and keep file totals unchanged.
 
+## Orient yourself in a directory
+
+Start with a single map when the question is about the project. Read
+`inventory.languages`, the directory ranking and inferred entry points.
+The example covers three files. The candidate `main` starts on row 2
+in `navigation/start.cpp`. A partial map cannot rule out more languages.
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"repository_map","scope":"navigation"}}
+```
+
+## Follow an import
+
+When the endpoints are known, go straight to the path. The first import
+in `navigation/jobs.cpp` includes `cache.h` at row 0. For direct importers
+start at the header and use `direction` set to `reverse` without a destination.
+For callers of a function start with `callers` instead.
+
+```json
+{"name":"symbol_search","arguments":{"projectRoot":"<root>","operation":"dependencies","file":"navigation/jobs.cpp","scope":"navigation","destination":"navigation/cache.h"}}
+```
+
 ## More calls in a POSIX shell
 
 Set `project_root` to the absolute editor root in each shell session as in
@@ -468,5 +490,16 @@ JSON
 JSON
 "${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
 {"operation":"metrics","file":"src/worker.py","minComplexity":1,"breakdown":true}
+JSON
+```
+
+### Map a directory and trace a header dependency
+
+```sh
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"repository_map","scope":"navigation"}
+JSON
+"${TREEMCP_EXECUTABLE:-treemcp}" --workspace-root "$project_root" call symbol_search --args - <<'JSON'
+{"operation":"dependencies","file":"navigation/jobs.cpp","scope":"navigation","destination":"navigation/cache.h"}
 JSON
 ```

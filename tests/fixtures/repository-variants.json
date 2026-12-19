@@ -1,0 +1,6 @@
+{
+  "limited": [
+    "Offer a first look at languages in kit. Stop at one source file. Does your sample exclude TypeScript?",
+    "Under kit, which languages can you identify with a one-file scan, and would it be safe to say TypeScript is absent?"
+  ]
+}

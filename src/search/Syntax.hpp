@@ -1,6 +1,8 @@
 #ifndef TREEMCP_SYNTAX_HPP
 #define TREEMCP_SYNTAX_HPP
 
+#include "SearchStop.hpp"
+
 #include <QScopeGuard>
 #include <tree_sitter/api.h>
 
@@ -38,6 +40,37 @@ inline TSNode field(TSNode node, std::string_view key)
         return {};
     }
     return ts_node_child_by_field_name(node, key.data(), static_cast<uint32_t>(key.size()));
+}
+
+// Preorder with a bounded cursor stack, including anonymous missing tokens.
+// The visitor can prune a subtree (comments or a nested callable).
+template<class Visitor>
+bool walk(TSNode root, const SearchStop& stop, const Visitor& visit)
+{
+    constexpr int MAX_DEPTH = 256;
+    auto cursor = ts_tree_cursor_new(root);
+    const auto guard = qScopeGuard([&cursor] { ts_tree_cursor_delete(&cursor); });
+    int depth = 0;
+    bool complete = true;
+    while (!stop.requested()) {
+        const auto node = ts_tree_cursor_current_node(&cursor);
+        if (visit(node, depth) && ts_node_child_count(node) > 0) {
+            if (depth == MAX_DEPTH) {
+                complete = false;
+            } else if (ts_tree_cursor_goto_first_child(&cursor)) {
+                ++depth;
+                continue;
+            }
+        }
+        while (depth && !ts_tree_cursor_goto_next_sibling(&cursor)) {
+            ts_tree_cursor_goto_parent(&cursor);
+            --depth;
+        }
+        if (!depth) {
+            return complete;
+        }
+    }
+    return false;
 }
 
 // A cursor keeps walks over wide modules and parameter lists linear.

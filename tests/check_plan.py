@@ -252,6 +252,8 @@ def check(binary, root, request):
     # Project-relative previews must be equivalent from a nested working
     # directory, including defaults and errors that precede file access.
     previews = {
+        "repository_map": (dict(scope="src"), ["--scope", "src"]),
+        "dependencies": (dict(scope="src"), ["--scope", "src"]),
         "outline": ({}, []),
         "source": (dict(target="dispatch", kind="function"), ["--target", "dispatch", "--kind", "function"]),
         "references": (dict(name="dispatch"), ["--name", "dispatch"]),
@@ -266,9 +268,12 @@ def check(binary, root, request):
     for operation, (options, flags) in previews.items():
         args = dict(operation=operation, language="python", file="src/b.py", **options)
         options = [operation, "--file", "src/b.py", "--language", "python", *flags]
+        if operation == "repository_map":
+            del args["file"]
+            del options[1:3]
         preview = call(dict(args, dryRun=True), "planned")
         assert search(*options, "--dry-run") == preview
-        actual = call(args, "empty" if operation in ("callers", "callees", "tests") else "complete")
+        actual = call(args, "empty" if operation in ("callers", "callees", "tests", "dependencies") else "complete")
         assert search(*options) == actual and preview["plan"] == actual["plan"]
     unsupported = dict(operation="definitions", language="c", file="absent.h", kinds="method")
     for dry in (True, False):

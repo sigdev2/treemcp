@@ -9,7 +9,8 @@ namespace treemcp::SearchCatalog {
 namespace {
 using Op = Operation;
 constexpr Operations GRAPH { Op::Callers, Op::Callees, Op::Tests };
-constexpr auto SCOPED = GRAPH | Op::Definitions | Op::References | Op::Metrics;
+constexpr Operations REPOSITORY { Op::RepositoryMap, Op::Dependencies };
+constexpr auto SCOPED = REPOSITORY | GRAPH | Op::Definitions | Op::References | Op::Metrics;
 constexpr auto ALL = SCOPED | Op::Outline | Op::NodeAt | Op::Source;
 constexpr Spec SPECS[] = { { Op::Outline, "outline", Input::FileOrItems, "file_skeleton", "signatures" },
                            { Op::Source, "source", Input::FileOrItems, "declaration_source", "source" },
@@ -19,7 +20,9 @@ constexpr Spec SPECS[] = { { Op::Outline, "outline", Input::FileOrItems, "file_s
                            { Op::Definitions, "definitions", Input::FileOrScope, "structural_search", "names" },
                            { Op::References, "references", Input::FileOrScope, "identifier_search", "references" },
                            { Op::NodeAt, "node_at", Input::File, "node_at", "syntax" },
-                           { Op::Metrics, "metrics", Input::FileOrScope, "file_metrics", "summary" } };
+                           { Op::Metrics, "metrics", Input::FileOrScope, "file_metrics", "summary" },
+                           { Op::RepositoryMap, "repository_map", Input::Repository, "module_graph", "inventory" },
+                           { Op::Dependencies, "dependencies", Input::Repository, "module_graph", "imports" } };
 } // namespace
 
 const Spec* find(const QString& name)
@@ -51,7 +54,10 @@ QStringList names()
 const QList<SearchOption>& options()
 {
     static const QList<SearchOption> fields {
-        { "file", "file", "One project-relative file. For calls, the definition file.", ALL },
+        { "file",
+          "file",
+          "One project-relative file. Definition or starting module for graphs.",
+          ALL & ~Operations(Op::RepositoryMap) },
         { "item",
           "items",
           "Repeat for independent files. Outline takes a path. Source takes a JSON object with id, file and target.",
@@ -60,7 +66,7 @@ const QList<SearchOption>& options()
         { "scope", "scope", "File or directory to search. Repeat to combine scopes.", SCOPED, Value::List },
         { "language",
           "language",
-          "Grammar ID (see call languages). Required for scopes without --file and unknown or ambiguous extensions such as .h.",
+          "Grammar ID (see call languages). Optional for repository_map and dependencies. Otherwise required for scope alone and ambiguous files.",
           ALL },
         { "kind",
           "kinds",
@@ -134,7 +140,14 @@ const QList<SearchOption>& options()
           "UTF-8 byte offset for node_at or declaration start for source or calls.",
           GRAPH | Op::NodeAt | Op::Source,
           Value::Number },
-        { "depth", "depth", "Call depth (tests default to 3, other calls to 1).", GRAPH, Value::Number, 1 },
+        { "direction", "direction", "Module traversal from --file, forward (default) or reverse.", Op::Dependencies },
+        { "destination", "destination", "Project-relative end file for a shortest import path.", Op::Dependencies },
+        { "depth",
+          "depth",
+          "Graph depth (tests default to 3, others to 1).",
+          GRAPH | Op::Dependencies,
+          Value::Number,
+          1 },
         { "include",
           "include",
           "Include matching files. Repeat for more patterns.",
@@ -164,8 +177,8 @@ const QList<SearchOption>& options()
           100 },
         { "max-entries",
           "maxEntries",
-          "Maximum outline entries or detailed functions.",
-          { Op::Outline, Op::Metrics },
+          "Limit per ranked map list (default 10), outline or detailed functions.",
+          { Op::Outline, Op::Metrics, Op::RepositoryMap },
           Value::Number,
           256,
           Requirement::DetailOrOutline },
@@ -176,8 +189,13 @@ const QList<SearchOption>& options()
           Value::Number,
           512,
           Requirement::DetailOrOutline },
-        { "max-nodes", "maxNodes", "Maximum graph nodes.", GRAPH, Value::Number, 128 },
-        { "max-edges", "maxEdges", "Maximum graph edges and unresolved sites.", GRAPH, Value::Number, 256 },
+        { "max-nodes", "maxNodes", "Maximum graph nodes.", GRAPH | Op::Dependencies, Value::Number, 128 },
+        { "max-edges",
+          "maxEdges",
+          "Maximum graph edges and unresolved sites.",
+          GRAPH | Op::Dependencies,
+          Value::Number,
+          256 },
         { "deadline-ms", "deadlineMs", "Search deadline in milliseconds.", ALL, Value::Number },
         { "dry-run", "dryRun", "Show the normalized plan without reading source files.", ALL, Value::Flag }
     };
@@ -240,7 +258,7 @@ Work work(const QJsonObject& plan)
 {
     const auto* spec = find(plan.value("operation").toString());
     const bool preview = plan.value("dryRun").toBool();
-    const bool graph = !preview && spec && spec->input == Input::CallRoot;
+    const bool graph = !preview && spec && (spec->input == Input::CallRoot || spec->input == Input::Repository);
     const auto items = plan.value("items").toArray().size();
     const auto kinds = plan.value("kinds").toArray().size();
     const int weight = preview ? 1 : graph ? 12 : (items || plan.contains("scope")) ? 4 : 2;

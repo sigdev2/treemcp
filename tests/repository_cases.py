@@ -1,0 +1,189 @@
+"""Static file relationships and independently counted map fixtures."""
+
+from check_workspace import span, write
+
+
+def check_repository(root, call, flags, fixtures):
+    survey = dict(operation="repository_map", scope="all")
+    graph = dict(operation="dependencies", scope="all")
+    tokens = dict(php="Lib\\Tool", kotlin="api.X", haskell="Lib", csharp="Lib.Tool")
+    counts = dict(c=3, cpp=4, csharp=3, go=2, haskell=2, java=3, javascript=2, kotlin=3, php=3, python=2,
+                  ruby=2, rust=3, swift=3, tsx=3, typescript=3, zig=2)
+    for lang, (ext, source, kinds, *_) in fixtures.items():
+        file = "all/demo." + ext
+        write(root, file, source)
+        spelling = tokens.get(lang, kinds["import"])
+        hit, = call(dict(graph, file=file, language=lang))["evidence"]["imports"]
+        assert hit["range"] == span(source, spelling) and hit["spelling"] == spelling, hit
+        assert hit["source"] == file and "destination" not in hit
+        assert hit["resolution"] == ("unresolved" if lang in ("cpp", "zig") else "external")
+    write(root, "all/ignored.txt", "class Fake { }")
+    write(root, "all/.gitignore", "vendor/\n")
+    write(root, "all/vendor/shadow.py", "def main(): pass")
+    result = call(dict(survey, scope=["all", "all/demo.py", "all"]))
+    inventory = result["evidence"]["inventory"]
+    assert inventory["static"] and inventory["files"] == inventory["importCount"] == 16
+    assert inventory["declarations"] == sum(counts.values())
+    assert inventory["languages"] == [dict(language=k, files=1, declarations=v) for k, v in sorted(counts.items())]
+    assert result["scanned"]["filesRead"] == result["scanned"]["treeBuilds"] == 16
+    assert call(survey) == flags("repository_map", "--scope", "all")
+    assert call(dict(survey, scope="all/ignored.txt"), "empty")["evidence"]["inventory"]["files"] == 0
+    write(root, "all/shared.h", "int main(void) { return 0; }\n")
+    for language in ("cpp", "c", None):
+        options = dict(language=language) if language else {}
+        row = call(dict(survey, scope="all/shared.h", **options))["evidence"]["inventory"]
+        assert row["languages"] == [dict(language=language or "cpp", files=1, declarations=1)]
+    check_routes(root, call, flags)
+    check_languages(root, call)
+    check_limits(root, call)
+
+
+def check_routes(root, call, flags):
+    start, relay, core = "app/main.ts", "app/lib/api.ts", "app/lib/core.ts"
+    sources = {
+        start: '// \u03c0\r\n/* \u03bb */ import {f as go} from "./lib/api";\r\nimport type {T} from "./lib/core";\r\n'
+               'import "./setup";\nimport "pkg";\nimport "./missing";\nimport "./dual";\n'
+               'import {type X} from "./lib/core";\nexport function main() { go(); }\n',
+        relay: 'export {f} from "./core";\nexport type {T} from "./core";\n',
+        core: 'import "../main";\nexport function f() {}\n',
+        "app/mirror/api.ts": 'export function f() {}\n',
+        "app/dual.ts": '', "app/dual.tsx": '', "app/setup.js": 'function main() {}\n',
+        "app/other.py": "def main(): pass\n",
+    }
+    for path, source in sources.items():
+        write(root, path, source)
+    args = dict(operation="dependencies", file=start, scope=["app", start, "app/lib"])
+    data = call(args)
+    assert data["plan"] == call(dict(args, dryRun=True), "planned")["plan"]
+    assert data["plan"]["direction"] == "forward" and data["plan"]["depth"] == 1
+    assert data["scanned"]["treeBuilds"] == data["scanned"]["filesRead"] == len(sources)
+    assert data["evidence"]["modules"] == [
+        dict(path=p, language=lang, hops=int(i > 0)) for i, (p, lang) in enumerate(
+            [(start, "typescript"), (relay, "typescript"), (core, "typescript"), ("app/setup.js", "javascript")])]
+    sites = data["evidence"]["imports"]
+    assert [s.get("destination", s["resolution"]) for s in sites] == [
+        relay, core, "app/setup.js", "external", "unresolved", "ambiguous", core]
+    for i, name in enumerate(("lib/api", "lib/core", "setup", "pkg", "missing", "dual", "lib/core")):
+        token = '"pkg"' if name == "pkg" else f'"./{name}"'
+        assert sites[i]["range"] == span(sources[start], token, int(i == 6))
+        assert sites[i]["spelling"] == token and sites[i]["source"] == start
+        assert sites[i]["typeOnly"] == (i in (1, 6)) and sites[i]["sideEffect"] == (2 <= i <= 5)
+    full = call(dict(args, depth=8))["evidence"]
+    assert len(full["modules"]) == 4 and len(full["imports"]) == 10
+    assert [s["kind"] for s in full["imports"][7:]] == ["reexport", "reexport", "import"]
+    assert full["imports"][8]["typeOnly"] and full["imports"][-1]["destination"] == start
+    assert call(dict(args, language="typescript"))["evidence"]["imports"][5]["destination"] == "app/dual.ts"
+    assert call(dict(args, include=["*.ts"], exclude=["app/lib/**"]))["evidence"]["imports"][0]["resolution"] == "unresolved"
+    trace = dict(args, scope="app", file=relay, destination=start)
+    assert not call(trace)["evidence"]["pathFound"]
+    path = call(dict(trace, depth=2))
+    assert path == flags("dependencies", "--file", relay, "--scope", "app", "--destination", start, "--depth", "2")
+    assert path["evidence"]["edgePath"] == [0, 2] and path["evidence"]["pathFound"]
+    reverse = call(dict(args, direction="reverse", destination=relay))["evidence"]
+    assert not reverse["pathFound"] and reverse["imports"][0]["source"] == core
+    reverse = call(dict(args, direction="reverse", destination=relay, depth=2))["evidence"]
+    assert reverse["edgePath"] == [0, 3] and reverse["imports"][3]["destination"] == core
+    assert call(dict(args, destination=start))["evidence"]["pathFound"]
+    assert call(dict(args, destination="app/gone.ts"), "partial")["diagnostics"]
+    for limit in ("maxNodes", "maxEdges"):
+        cut = call(dict(args, **{limit: 1}), "clipped")
+        assert cut["limitsReached"] == [limit]
+        assert len(cut["evidence"]["imports"]) == int(limit == "maxEdges")
+    survey = dict(operation="repository_map", scope="app")
+    inventory = call(survey)["evidence"]["inventory"]
+    assert inventory["files"] == 8 and inventory["declarations"] == 5
+    assert inventory["importCount"] == 10 and inventory["resolvedImportCount"] == 7
+    assert [d["files"] for d in inventory["directories"]] == [5, 2, 1]
+    assert [e["path"] for e in inventory["entryPoints"]] == [start, "app/other.py", "app/setup.js"]
+    assert inventory["entryPoints"][0]["range"] == span(sources[start], "main")
+    ranks = inventory["frequentlyReferenced"]
+    assert [(r["path"], r["importers"]) for r in ranks] == [(core, 2), (relay, 1), (start, 1), ("app/setup.js", 1)]
+    assert ranks[0]["example"]["source"] == relay
+    clipped = call(dict(survey, maxEntries=1), "clipped")["evidence"]["inventory"]
+    for key, value in inventory.items():
+        assert clipped[key] == (value[:1] if key in ("directories", "entryPoints", "frequentlyReferenced") else value)
+    cut = call(dict(args, maxFiles=1), "partial")
+    assert cut["scanned"]["files"] == [start] and cut["limitsReached"] == ["maxFiles"]
+    assert not cut["clipped"] and cut["diagnostics"][0]["path"] == "app/dual.ts"
+    write(root, start, 'import "./lib/core";\n')
+    changed = call(survey)["evidence"]["inventory"]
+    assert changed["importCount"] == 4 and changed["entryPointCount"] == 2
+    assert call(args)["evidence"]["imports"][0]["destination"] == core
+    (root / core).unlink()
+    assert call(args)["evidence"]["imports"][0]["resolution"] == "unresolved"
+    after_delete = call(survey)["evidence"]["inventory"]
+    assert after_delete["files"] == 7 and after_delete["resolvedImportCount"] == 0
+    assert after_delete["frequentlyReferenced"] == []
+    write(root, start, "")
+    call(args, "empty")
+    (root / start).unlink()
+    call(args, "failed")
+
+
+def check_languages(root, call):
+    write(root, "python/main.py", "from pkg import a as one, b as two, value\n")
+    write(root, "pkg/a.py", "")
+    write(root, "pkg/b.py", "")
+    args = dict(operation="dependencies", file="python/main.py", scope="pkg")
+    assert [s["destination"] for s in call(args)["evidence"]["imports"]] == ["pkg/a.py", "pkg/b.py"]
+    write(root, "pkg/__init__.py", "value = 1\n")
+    origin, = call(args)["evidence"]["imports"]
+    assert origin["destination"] == "pkg/__init__.py" and origin["spelling"] == "pkg"
+    targets = {
+        "py": ("from . import lib as m\nimport pkg.lib as other\n", "pkg/lib.py", "def f(): pass"),
+        "c": ('#include "lib.h"\n', "pkg/lib.h", "int f(void);"),
+        "cpp": ('#include "lib.h"\n', "pkg/lib.h", "int f(void);"),
+        "rb": ("require_relative 'lib'\n", "pkg/lib.rb", "def f; end"),
+        "zig": ('const x = @import("lib.zig");', "pkg/lib.zig", "pub fn f() void {}"),
+        "kt": ("import pkg.f as g\n", "pkg/lib.kt", "package pkg\nfun f() {}\n"),
+        "java": ("import pkg.Lib;\n", "pkg/Lib.java", "package pkg;\nclass Lib {}"),
+        "hs": ("module App where\nimport qualified Lib as L\n", "pkg/Lib.hs", "module Lib where\nf = 1\n"),
+        "php": ("<?php use P\\Lib as L;", "pkg/lib.php", "<?php namespace P; class Lib {}"),
+        "cs": ("using L = P.Lib;", "pkg/lib.cs", "namespace P { class Lib { static void Main() {} } }"),
+        "rs": ("mod lib;\nuse crate::lib::f as g;\n", "pkg/lib.rs", "pub fn f() {}"),
+        "go": ('package app\nimport _ "pkg/lib"\n', "pkg/lib/run.go", "package lib\n"),
+    }
+    for ext, (source, target, body) in targets.items():
+        file = "pkg/app." + ext
+        write(root, file, source)
+        write(root, target, body)
+        data = call(dict(operation="dependencies", file=file, scope=[file, target]))["evidence"]
+        assert len(data["imports"]) == (2 if ext in ("py", "rs") else 1), data
+        assert all(i.get("destination") == target for i in data["imports"]), data
+        assert len(data["modules"]) == 2 and data["imports"][0]["sideEffect"] == (ext == "go")
+
+    main, = call(dict(operation="repository_map", scope="pkg/lib.cs"))["evidence"]["inventory"]["entryPoints"]
+    assert main["qualifiedName"] == "P.Lib.Main" and main["inferred"]
+
+    write(root, "mixed/lib.ts", "export type Foo = number;\nexport const Bar = 1;\n")
+    write(root, "mixed/use.ts",
+          'import {type Foo, Bar} from "./lib";\nimport {type Foo as A, type Foo as B} from "./lib";\n'
+          'export {type Foo, Bar} from "./lib";\nimport type * as L from "./lib";\nexport * from "./lib";\n')
+    sites = call(dict(operation="dependencies", file="mixed/use.ts", scope="mixed"))["evidence"]["imports"]
+    assert [s["typeOnly"] for s in sites] == [False, True, False, True, False]
+    assert all(s["destination"] == "mixed/lib.ts" and not s["sideEffect"] for s in sites)
+
+
+def check_limits(root, call):
+    args = dict(operation="dependencies", scope="small", file="small/demo.py")
+    survey = dict(operation="repository_map", scope="small")
+    for bad in (dict(args, destination="../x.py"), dict(args, target="f"), dict(args, language="cpp"),
+                dict(args, file="notes.txt"), dict(args, depth=0), dict(args, direction="up"),
+                dict(operation="dependencies", file="x.py"), dict(operation="dependencies", scope="."),
+                dict(survey, file="x.py"), dict(survey, depth=1), dict(survey, maxNodes=1),
+                dict(survey, destination="x.py"), dict(survey, direction="reverse"), dict(operation="repository_map")):
+        call(dict(bad, dryRun=True), "invalid")
+        call(bad, "invalid")
+    write(root, "small/demo.py", 's = "import x"\n# import y\ndef f(): pass\n')
+    call(args, "empty")
+    assert call(survey)["evidence"]["inventory"]["importCount"] == 0
+    write(root, "small/demo.py", 'def bad(:\n')
+    assert call(survey, "partial")["hasSyntaxErrors"]
+    write(root, "small/demo.py", b"\x00")
+    assert call(survey, "partial")["scanned"]["treeBuilds"] == 0
+    write(root, "small/demo.py", "import " + "x"*4097 + "\n")
+    assert call(args, "partial")["limitsReached"] == ["analysis"]
+    write(root, "small/demo.py", ("import " + "x"*2000 + "\n")*100)
+    assert call(args, "clipped")["limitsReached"] == ["evidenceBytes"]
+    write(root, "small/demo.py", ("import " + "x"*2000 + "\n")*1200)
+    assert call(survey, "partial")["limitsReached"] == ["analysis"]

@@ -103,6 +103,16 @@ Only claim absence for an empty result or kind with `absenceSupported: true`
 within the requested scope and supported syntax.
 [Compare both limits](workflows.md#distinguish-a-partial-scan-from-clipped-output).
 
+Use one map for orientation. For a module relationship start directly
+with the starting file and scope. Follow `edgePath` through `imports`
+for a destination. Use `--direction reverse` to find importers. State
+which files were scanned if partial and leave absence undecided.
+
+```sh
+treemcp --workspace-root "$project_root" search repository_map --scope navigation
+treemcp --workspace-root "$project_root" search dependencies --file navigation/jobs.cpp --scope navigation --destination navigation/cache.h
+```
+
 For imported names or include paths use `search definitions --file navigation/jobs.cpp --kind import`.
 Keep the spelling returned by the grammar, including any quotes. See the
 [paired import example](workflows.md#which-headers-does-a-file-include).

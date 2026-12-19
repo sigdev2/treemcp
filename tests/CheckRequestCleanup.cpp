@@ -58,6 +58,8 @@ int main()
                               QStringLiteral("batch_search"),
                               QStringLiteral("definitions"),
                               QStringLiteral("references"),
+                              QStringLiteral("repository_map"),
+                              QStringLiteral("dependencies"),
                               QStringLiteral("metrics"),
                               QStringLiteral("query_validate"),
                               QStringLiteral("node_at"),
@@ -67,11 +69,13 @@ int main()
                               QStringLiteral("callers"),
                               QStringLiteral("callees") })
     {
+        const bool repository = name == "repository_map" || name == "dependencies";
         const bool graph = name == "tests" || name == "callers" || name == "callees";
         // Warm Qt resource and thread-local initialization before observing the next request.
         for (const bool measure : { false, true }) {
             const QByteArray identifier = measure ? "expected" : "warmup";
-            const QByteArray source = (name == "outline" || name == "source" || name == "references" || graph ||
+            const QByteArray source = repository ? "import " + identifier + "\ndef main(): pass"
+                : (name == "outline" || name == "source" || name == "references" || graph ||
                                        name == "definitions" || name == "metrics")
                 ? "def " + identifier + "(): " + identifier + "()\ndef test_run(): " + identifier + "()"
                 : identifier;
@@ -88,11 +92,16 @@ int main()
             } else {
                 args = query;
             }
-            const bool planned = graph || name == "outline" || name == "definitions" || name == "node_at" ||
+            const bool planned = repository || graph || name == "outline" || name == "definitions" || name == "node_at" ||
                 name == "metrics" || name == "source" || name == "references";
             if (planned) {
                 args = { { "operation", name }, { "file", "source.py" }, { "projectRoot", directory.path() } };
-                if (name == "references") {
+                if (repository) {
+                    args.insert("scope", ".");
+                    if (name == "repository_map") {
+                        args.remove("file");
+                    }
+                } else if (name == "references") {
                     args.insert("name", QString::fromLatin1(identifier));
                 } else if (name == "outline") {
                     args.insert("documentation", true);
@@ -151,7 +160,11 @@ int main()
                     data = data.value("evidence").toObject();
                 }
                 QJsonValue actual;
-                if (graph) {
+                if (name == "repository_map") {
+                    actual = data.value("inventory").toObject().value("entryPoints").toArray().at(0).toObject().value("qualifiedName");
+                } else if (name == "dependencies") {
+                    actual = data.value("imports").toArray().at(0).toObject().value("spelling");
+                } else if (graph) {
                     actual = data.value("edges").toArray().at(0).toObject().value("spelling");
                 } else if (name == "source") {
                     actual = data.value("source").toObject().value("qualifiedName");
@@ -173,7 +186,7 @@ int main()
                     const auto match = data.value("matches").toArray().at(0).toObject();
                     actual = match.value("captures").toArray().at(0).toObject().value("text");
                 }
-                if (actual.toString() != QString::fromLatin1(identifier)) {
+                if (actual.toString() != (name == "repository_map" ? QStringLiteral("main") : QString::fromLatin1(identifier))) {
                     return 1;
                 }
                 std::lock_guard lock(mutex);

@@ -7,6 +7,7 @@ import tempfile
 
 from check_workspace import span, wire_session, write
 from inspection_cases import check_inspection
+from repository_cases import check_repository
 from source_cases import check_source
 
 
@@ -195,7 +196,7 @@ def declaration_forms(root, call):
         assert evidence(file, "metrics")["totals"]["functions"] == 1
 
 
-def check(binary, root, request, inspection=False):
+def check(binary, root, request, suite):
     def call(args, status="complete"):
         reply = request("tools/call", {"name": "symbol_search", "arguments": dict(args, projectRoot=str(root))})
         assert not reply.get("isError"), (args, reply)
@@ -213,7 +214,10 @@ def check(binary, root, request, inspection=False):
     def flags(*args):
         return json.loads(subprocess.check_output([binary, "--workspace-root", root, "search", *args], timeout=20))
 
-    if inspection:
+    if suite == ["--repository"]:
+        check_repository(root, call, flags, FIXTURES)
+        return
+    if suite == ["--inspection"]:
         check_inspection(root, call, flags, FIXTURES)
         return
 
@@ -265,6 +269,10 @@ def check_discovery(binary, root, request, entries):
             args = dict(file=missing, language=language, operation=operation, projectRoot=str(root), dryRun=True)
             if operation in ("callers", "callees", "tests"):
                 args.update(scope=missing, target=qualified)
+            elif operation == "dependencies":
+                args.update(scope=".")
+            elif operation == "repository_map":
+                args["scope"] = args.pop("file")
             elif operation == "references":
                 args.update(name="run")
             elif operation == "source":
@@ -287,7 +295,7 @@ def check_languages(root, call, entries):
         file = "source." + ext
         write(root, file, source)
         assert entry["templateVersion"] == 1
-        assert set(entry["operations"]) == {"definitions", "references", "outline", "source", "node_at", "callers", "callees", "tests", "metrics"}
+        assert set(entry["operations"]) == {"definitions", "references", "outline", "source", "node_at", "callers", "callees", "tests", "metrics", "dependencies", "repository_map"}
         assert set(entry["definitionKinds"]) == set(expected)
         for kind in {"class", "function", "method", "type", "variable", "import"} - set(expected):
             invalid = dict(operation="definitions", language=language, file="absent." + ext, kinds=kind)
@@ -626,4 +634,4 @@ def check_positions(root, call, flags):
 if __name__ == "__main__":
     program = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as temp, wire_session(program, Path(temp)) as session:
-        check(program, Path(temp), session[2], inspection=sys.argv[2:] == ["--inspection"])
+        check(program, Path(temp), session[2], sys.argv[2:])

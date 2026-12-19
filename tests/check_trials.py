@@ -10,7 +10,7 @@ import tempfile
 from check_workspace import wire_session
 from paired_trials import grammar_scenarios, inspection_scenarios, scenarios
 from score_trials import (accepted, compare, expected_results, grammar_results, impact_results, include_original, inspection_results,
-                          overview_costs, score, source_results)
+                          overview_costs, repository_results, score, source_results)
 from trial_cases import SOURCES, TASKS, trials
 from grammar_trials import LANGUAGES, cases
 
@@ -19,6 +19,27 @@ def check(binary, root):
     expected = expected_results(binary, root, Path(__file__).parent / "fixtures/opencode")
     grammars = grammar_results(binary, root, cases())
     impact = impact_results(binary, root)
+    repositories = repository_results(binary, root)
+    inventory = repositories["onboard"][0][1]["evidence"]["inventory"]
+    assert inventory["files"] == 5 and inventory["declarations"] == 4
+    assert [(r["language"], r["files"]) for r in inventory["languages"]] == [("python", 1), ("typescript", 4)]
+    entry, = inventory["entryPoints"]
+    assert entry["inferred"] and entry["path"] == "kit/main.ts" and entry["range"]["startRow"] == 1
+    top = inventory["frequentlyReferenced"][0]
+    assert top["path"] == "kit/core.ts" and top["importers"] == 2
+    limited = repositories["limited"][0][1]
+    assert not limited["absenceSupported"] and limited["scanned"]["files"] == ["kit/auxiliary.py"]
+    for _, data in repositories["chain"]:
+        trace = data["evidence"]
+        assert trace["pathFound"] and trace["edgePath"] == [0, 1]
+        assert [(e["kind"], e["destination"]) for e in trace["imports"]] == [
+            ("import", "kit/relay.ts"), ("reexport", "kit/core.ts")]
+    for _, data in repositories["importers"]:
+        assert [(e["source"], e["range"]["startRow"]) for e in data["evidence"]["imports"]] == [
+            ("kit/relay.ts", 0), ("kit/ui.ts", 0)]
+    calls = repositories["invocations"][0][1]["evidence"]
+    edge, = calls["edges"]
+    assert calls["nodes"][edge["caller"]]["qualifiedName"] == "draw" and edge["range"]["startRow"] == 1
     inspections = inspection_results(binary, root)
     for _, data in inspections["filtered"]:
         hit, = data["evidence"]["items"][0]["matches"]
@@ -56,7 +77,7 @@ def check(binary, root):
         assert change["evidence"]["affectedFiles"] == ["billing/api.py", "billing/bridge.py"]
         assert [i["edgePath"] for i in change["evidence"]["impact"]] == [[], [0]]
     with wire_session(binary, root, cwd=root / "modules") as (_, _, request):
-        for alternatives in (*expected.values(), *impact.values(), *inspections.values(), *source["dependent"], source["together"],
+        for alternatives in (*expected.values(), *repositories.values(), *impact.values(), *inspections.values(), *source["dependent"], source["together"],
                              source["separate"][1]):
             for args, result in alternatives:
                 call = dict(name="symbol_search", arguments=dict(args, projectRoot=str(root)))
@@ -216,6 +237,11 @@ def check_comparison():
     fresh = list(inspection_scenarios(dict(variants=variants)))
     assert len(fresh) == 4*len(variants)
     assert all(prompt.startswith(variants[name][i]) for name, _, i, prompt, _ in fresh)
+    for fixture in ("repository-variants.json", "repository-evidence.json"):
+        extra = json.loads(Path(__file__).with_name("fixtures").joinpath(fixture).read_bytes())
+        follow_up = list(inspection_scenarios(dict(repository=True, variants=extra)))
+        assert len(follow_up) == 4 * len(extra)
+        assert all(prompt.startswith(extra[name][i]) for name, _, i, prompt, _ in follow_up)
     pairs = list(grammar_scenarios({}, cases()))
     swapped = list(grammar_scenarios({"swapped": True}, cases()))
     assert len(pairs) == len(swapped) == len(LANGUAGES) * 2

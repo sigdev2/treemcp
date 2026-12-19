@@ -184,10 +184,14 @@ def check(executable, root, workers):
         assert result == mcp("batch_search", **partial)
         assert result["truncated"] and result["incomplete"] and result["items"][1]["error"]
 
-    with subprocess.Popen([executable, "call", "languages"], cwd=root, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+    # Keep stdin open until exit. The catalog exceeds a Windows pipe buffer,
+    # so capture stdout in a file while testing that no stdin read is needed.
+    with tempfile.TemporaryFile() as output, subprocess.Popen(
+            [executable, "call", "languages"], cwd=root, stdin=subprocess.PIPE,
+            stdout=output, stderr=subprocess.PIPE) as child:
         assert child.wait(timeout=5) == 0
-        assert json.loads(child.stdout.read())["languages"] and not child.stderr.read()
+        output.seek(0)
+        assert json.load(output)["languages"] and not child.stderr.read()
 
     for removed in ("missing_tool", "file_skeleton", "call_graph"):
         invoke(removed, exit_code=2, message=b"Unknown tool")
@@ -206,7 +210,10 @@ def check(executable, root, workers):
     assert rejected.returncode == 2 and b"Use --workspace-root for search." in rejected.stderr, rejected
     help_text = subprocess.run([executable, "--help"], capture_output=True, timeout=5, check=True).stderr
     assert b"--workspace-mode" in help_text and b"multi-project" in help_text, help_text
-    assert b"Required for scopes without --file" in b" ".join(help_text.split()), help_text
+    normalized = b" ".join(help_text.split())
+    assert b"Optional for repository_map and dependencies" in normalized, help_text
+    assert b"required for scope alone and ambiguous files" in normalized, help_text
+    assert b"--direction" in normalized and b"--destination" in normalized, help_text
     invoke("syntax_tree", "--args", json.dumps({**language, "path": "../outside.py"}),
            exit_code=1, message=b"Expected a relative workspace path")
     invoke("structural_search", "--args", json.dumps({**single, "query": "(missing_node)"}),

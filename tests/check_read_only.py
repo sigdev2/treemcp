@@ -101,6 +101,10 @@ def exercise(program, prefix=()):
                 metrics = call("symbol_search", operation="metrics", breakdown=True, minComplexity=1,
                                minNesting=0, minLines=1, **selected_file)
                 assert metrics["evidence"]["functions"][0]["qualifiedName"] == "expected"
+                survey = call("symbol_search", projectRoot=str(root), operation="repository_map", scope=source.name)
+                assert survey["evidence"]["inventory"]["declarations"] == 1
+                deps = call("symbol_search", operation="dependencies", scope=source.name, **selected_file)
+                assert deps["status"] == "empty" and deps["evidence"]["imports"] == []
                 refs = call("symbol_search", operation="references", name="expected", **selected_file)
                 assert refs["evidence"]["references"][0]["role"] == "definition"
                 outline = call("symbol_search", operation="outline", documentation=True, maxDocBytes=12, **selected_file)

@@ -2,7 +2,9 @@
   <img src="assets/TreeMCP-logo.png" alt="TreeMCP" width="480">
 </h1>
 
-TreeMCP finds code by its syntax. From an MCP client or the terminal, you can
+TreeMCP finds code by its syntax. Start with a [repository map](docs/user/tools.md#map-a-repository)
+or [trace imports between modules](docs/user/tools.md#trace-module-dependencies).
+From an MCP client or the terminal, you can
 [filter declarations](docs/user/tools.md#find-definitions-by-name),
 [locate identifier occurrences](docs/user/tools.md#find-identifier-occurrences),
 [find missing documentation](docs/user/tools.md#inspect-documentation),

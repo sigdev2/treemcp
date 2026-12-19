@@ -36,6 +36,8 @@ def check_deadlines(executable, root):
             return dict(name="symbol_search", arguments=dict(operation=operation, projectRoot=str(root), **args))
 
         for timed_request in [plan("metrics", file="big.py", breakdown=True, minLines=1),
+                              plan("repository_map", scope="big.py"),
+                              plan("dependencies", file="big.py", scope="."),
                               plan("references", file="big.py", name="missing"),
                               plan("outline", file="big.py", missingDocs=True),
                               plan("node_at", file="big.py", language="python", startByte=0),
@@ -52,6 +54,8 @@ def check_deadlines(executable, root):
             expired = request("tools/call", timed_request)["structuredContent"]
             assert expired["status"] == "failed" and expired["limitsReached"] == ["deadlineMs"]
         for spec in (plan("metrics", scope=".", language="python", breakdown=True),
+                     plan("repository_map", scope="."),
+                     plan("dependencies", file="big.py", scope="."),
                      plan("references", scope=".", language="python", name="missing"),
                      plan("definitions", file="big.py", prefix="f", missingDocs=True),
                      plan("source", items=[dict(id=str(i), file="big.py", target="root") for i in range(16)]),
@@ -61,6 +65,11 @@ def check_deadlines(executable, root):
             active = send("tools/call", spec)
             assert request("ping", {}) == {}
             cancel(send, active)
+            if spec["arguments"]["operation"] in ("repository_map", "dependencies"):
+                # With a single worker, a completed search also observes cleanup
+                # of the previous graph. A control ping can overtake cleanup.
+                reply = request("tools/call", search(source="resumed"))
+                assert reply["structuredContent"]["matches"][0]["captures"][0]["text"] == "resumed"
 
         graph = send("tools/call", plan("callers", file="root.py", scope=".", target="root"))
         assert request("ping", {}) == {}

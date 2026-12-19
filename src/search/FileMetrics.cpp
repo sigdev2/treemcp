@@ -13,37 +13,6 @@ namespace {
 
 using namespace Syntax;
 
-// Preorder with a bounded cursor stack, including anonymous missing tokens.
-// The visitor can prune a subtree (comments or a nested callable).
-template<class Visitor>
-bool walk(TSNode root, const SearchStop& stop, const Visitor& visit)
-{
-    constexpr int MAX_DEPTH = 256;
-    auto cursor = ts_tree_cursor_new(root);
-    const auto guard = qScopeGuard([&cursor] { ts_tree_cursor_delete(&cursor); });
-    int depth = 0;
-    bool complete = true;
-    while (!stop.requested()) {
-        const auto node = ts_tree_cursor_current_node(&cursor);
-        if (visit(node, depth) && ts_node_child_count(node) > 0) {
-            if (depth == MAX_DEPTH) {
-                complete = false;
-            } else if (ts_tree_cursor_goto_first_child(&cursor)) {
-                ++depth;
-                continue;
-            }
-        }
-        while (depth && !ts_tree_cursor_goto_next_sibling(&cursor)) {
-            ts_tree_cursor_goto_parent(&cursor);
-            --depth;
-        }
-        if (!depth) {
-            return complete;
-        }
-    }
-    return false;
-}
-
 bool decision(std::string_view type, const QString& language)
 {
     if (language == "ruby") {
