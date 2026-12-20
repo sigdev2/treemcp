@@ -42,8 +42,8 @@ def check_worker_default(executable):
 
 
 def check_guide_shell(executable, base):
-    guide = (Path(__file__).resolve().parents[1] / "integrations/opencode-v2/.opencode/skills" /
-             "structural-search/references/cli-call.md").read_text(encoding="utf-8")
+    guides = Path(__file__).resolve().parents[1] / "integrations/opencode-v2/.opencode/skills/structural-search/references"
+    guide = (guides / "cli-call.md").read_text(encoding="utf-8")
     project = base / "project \u03b2's $root"
     cwd = project / "modules"
     write(project, "src/worker.py", "def editor_marker(): pass\n")
@@ -66,9 +66,8 @@ def check_guide_shell(executable, base):
     result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, timeout=10, check=True)
     assert not result.stderr and captures(json.loads(result.stdout)) == [("src/worker.py", "editor_marker")], result
     if os.name != "nt":
-        skill = (Path(__file__).resolve().parents[1] / "integrations/opencode-v2/.opencode/skills" /
-                 "structural-search/SKILL.md").read_text(encoding="utf-8")
-        script = re.search(r"```sh\n(.*?)\n```", skill, re.S)[1]
+        requests = (guides / "requests.md").read_text(encoding="utf-8")
+        script = re.search(r"```sh\n(.*?)\n```", requests, re.S)[1]
         write(project, "team's $sources/lib.py", "def literal(): pass\n")
         result = subprocess.run(["bash", "-eu", "-c", script], cwd=cwd, env=env,
                                 capture_output=True, check=True, timeout=10)

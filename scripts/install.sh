@@ -56,7 +56,7 @@ install_opencode_skill() (
     local version=$2 config=${XDG_CONFIG_HOME:-} dir base dest choice i old action
     local -a roots=() options=() actions=() updates=()
     if [[ $(skill_version "$source/SKILL.md") != "$version" || ! -f $source/references/cli-call.md ||
-        ! -f $source/references/workflows.md ]]; then
+        ! -f $source/references/requests.md || ! -f $source/references/workflows.md ]]; then
         echo "Incomplete or mismatched packaged skill for TreeMCP $version." >&2
         return 1
     fi

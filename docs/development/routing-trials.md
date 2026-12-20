@@ -1,6 +1,7 @@
 # Tool selection and grouped requests
 
-The final skill passed **38/40 sessions (95%)**, up from 32/40 (80%).
+For the later skill size comparison see [Reducing context use](#reducing-context-use).
+The original routing study reached **38/40 sessions (95%)**, up from 32/40 (80%).
 All 40 used the intended calls, including all 16 grouped requests.
 The model made 47 calls against a budget of 47. Two final answers had
 problems with a Python alias.
@@ -152,3 +153,89 @@ those tasks and do not estimate a success rate on unseen repositories.
 The installed-skill assertions cover selected fields of each answer.
 Review other claims separately. Client cancellation of some streams
 also limits comparisons of token usage.
+
+## Reducing context use
+
+The selected revision (draft 16) cut the skill body by **23.1%** while
+keeping all 40 routes and all 16 grouped requests. The same model's
+tokenizer counted 5,876 tokens for the control at `e28cd96` and 4,518
+for draft 16, after removing the YAML header and trimming whitespace.
+The main file keeps interface selection, grouping rules and common
+examples. [Additional requests](../../integrations/opencode-v2/.opencode/skills/structural-search/references/requests.md)
+cost 1,112 tokens if loaded separately.
+
+### Full runs
+
+The [paired tests](../../tests/paired_trials.py) used the same executable,
+client, local model, sampling settings and fixtures. All 40 sessions
+preloaded the skill. Input includes cached tokens across all steps.
+These are client counts on reused prompts. They do not predict latency
+or the savings on other workloads.
+
+| Draft | Answers / 40 | Routes / 40 | Both / 40 | Grouped routes / 16 | Calls | Input tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control | 39 | 40 | 39 | 16 | 47 | 882,800 |
+| 1 | 36 | 20 | 17 | 11 | 91 | 877,105 |
+| 5 | 37 | 39 | 36 | 16 | 48 | 728,384 |
+| 6 | 39 | 39 | 38 | 16 | 47 | 728,948 |
+| 7 | 38 | 39 | 37 | 16 | 48 | 740,356 |
+| 13 | 39 | 40 | 39 | 16 | 47 | 764,604 |
+| 16 | 38 | 40 | 38 | 16 | 47 | 766,855 |
+
+The control and drafts 13 and 16 each made 25 MCP and 22 CLI calls
+with no full file reads or extra requests. Draft 16 used 13.1% less
+input. Output including reasoning went from 28,783 to 28,362 tokens.
+
+Draft 16 met the 95% joint target. The strict per-task comparison
+flagged two CLI answers. On `changes-cli`, the control and draft 13
+substituted the alias `pay` for the caller `submit`. Draft 16 gave the
+right names and distances but incorrectly linked a test to `ship`
+instead of `charge`. On `broken-cli`, it reported a compilation error
+before matching and then said the patterns had run.
+
+### Loading through the client
+
+The [installed-skill checks](../../tests/check_opencode.py) count tool
+attempts after loading, including denials. The control passed 20/22
+with 28 attempts. It repeated an imported-call lookup and made a third
+request under the single-kind limit. Draft 13 also passed 20/22 with
+28 attempts. It shared the single-kind failure and tried the shell
+before asking which project to search.
+
+Draft 16 passed **22/22 with 26 attempts**. It asked for a project
+before any search, grouped ordinary inventories and used two sequential
+requests when the server advertised a single kind per call. No reference
+file heading appeared in the model requests. The improved client results
+determined the choice over draft 13 despite one fewer correct answer
+in the separate 40-session suite.
+
+### Iteration checks
+
+The shortest draft caused six full file reads and 45 extra calls.
+Nine of its failures became a quick check using the English `patterns`
+prompt and the Russian `apis`, `bodies`, `position`, `mixed`, `related`,
+`onboard`, `complex` and `undocumented` prompts. The control passed
+twice with 11 calls each time. Each session counts once in a full run.
+
+| Draft | Body tokens | Routes / 9 | Calls |
+| --- | ---: | ---: | ---: |
+| 1 | 2,213 | 0 | 37 |
+| 2 | 2,259 | 3 | 35 |
+| 3 | 3,066 | 7 | 20 |
+| 4 | 4,083 | 8 | 13 |
+| 5 | 3,940 | 9 | 11 |
+| 6 | 4,089 | 9 | 11 |
+| 7 | 4,105 | 9 | 11 |
+| 8 | 4,434 | 8 | 12 |
+| 9 | 4,483 | 8 | 12 |
+| 10 | 4,497 | 8 | 13 |
+| 11 | 4,508 | 8 | 12 |
+| 13 | 4,513 | 9 | 11 |
+| 16 | 4,518 | 9 | 11 |
+
+Restoring paired examples and literal project-relative paths helped
+recover the expected routes. Draft 7 still passed only 10/22 client
+checks with the Python inventory examples in a reference file. Later
+drafts restored those examples and clarified how to choose the first
+request from the server's description. Drafts 12, 14 and 15 stopped
+early on path errors and have no nine-session score.

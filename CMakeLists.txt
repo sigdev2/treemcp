@@ -128,7 +128,7 @@ if(NOT skill_version STREQUAL "version: \"${PROJECT_VERSION}\"")
 endif()
 install(FILES "${opencode}/opencode.json" DESTINATION "${CMAKE_INSTALL_DOCDIR}/${opencode}")
 install(FILES "${skill}/SKILL.md" DESTINATION "${CMAKE_INSTALL_DOCDIR}/${skill}")
-install(FILES "${skill}/references/cli-call.md" "${skill}/references/workflows.md"
+install(FILES "${skill}/references/cli-call.md" "${skill}/references/requests.md" "${skill}/references/workflows.md"
     DESTINATION "${CMAKE_INSTALL_DOCDIR}/${skill}/references")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES config/linux-isolated.py DESTINATION "${CMAKE_INSTALL_DOCDIR}/config")

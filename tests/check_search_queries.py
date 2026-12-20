@@ -431,6 +431,7 @@ def check_skill_examples(executable):
 
         # Every inline MCP search must work as written after expanding placeholders.
         skill = (guides.parent / "SKILL.md").read_text(encoding="utf-8")
+        skill += "\n" + (guides / "requests.md").read_text(encoding="utf-8")
         operations = set()
         cli_operations = set()
         payloads = []

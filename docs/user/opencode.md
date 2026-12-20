@@ -39,7 +39,11 @@ both groups. The tool verifies the project before reading files. Rows start at z
 If the server advertises a single kind per search (`--max-batch-queries 1`),
 request `class` and `function` separately with the same scope and filters.
 
-[Worked examples](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
+The skill keeps the operation and batching rules in `SKILL.md`. Open the
+[paired MCP and CLI requests](../../integrations/opencode-v2/.opencode/skills/structural-search/references/requests.md)
+for exact arguments, the [CLI guide](../../integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md)
+for shell quoting or the [worked examples](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
+for interpreting results. Routine searches need only the main file.
 
 ## Group related requests
 

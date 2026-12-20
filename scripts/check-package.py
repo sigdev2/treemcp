@@ -14,6 +14,8 @@ from check_docs import check_links
 
 
 CHECKOUT = Path(__file__).resolve().parents[1]
+CLI_GUIDE = "references/cli-call.md"
+SKILL_REFERENCES = (CLI_GUIDE, "references/requests.md", "references/workflows.md")
 
 
 def check_contents(doc, windows):
@@ -24,7 +26,7 @@ def check_contents(doc, windows):
         "README.md", "LICENSE", "assets/TreeMCP-logo.png",
         "docs/user/README.md", "docs/user/install.md", "docs/user/opencode.md", "docs/user/tools.md",
         f"{integration}/opencode.json", f"{skill}/SKILL.md",
-        f"{skill}/references/cli-call.md", f"{skill}/references/workflows.md",
+        *(f"{skill}/{ref}" for ref in SKILL_REFERENCES),
         *(f"schemas/{name}.json" for name in ("languages", "query_validate", "syntax_tree", "symbol_search",
                                               "structural_search", "batch_search", "check_workspace", "release_workspace")),
     }
@@ -65,15 +67,13 @@ def check(root, image):
     integration = root / doc / "integrations/opencode-v2"
     skill = integration / ".opencode/skills/structural-search"
     config = json.loads((integration / "opencode.json").read_bytes())["mcp"]["servers"]["treemcp"]
-    guide = "references/cli-call.md"
-    workflows = "references/workflows.md"
     body = (skill / "SKILL.md").read_text(encoding="utf-8")
-    if (any(f"]({ref})" not in body or not (skill / ref).is_file() for ref in (guide, workflows)) or
+    if (any(f"]({ref})" not in body or not (skill / ref).is_file() for ref in SKILL_REFERENCES) or
             "name: structural-search" not in body or "symbol_search" not in body or
             config["command"] != ["{env:TREEMCP_EXECUTABLE}", "--workspace-root", "{env:TREEMCP_PROJECT_ROOT}"] or config["cwd"] != "."):
         raise ValueError("Packaged OpenCode skill or server configuration mismatch")
     example = re.search(r"call structural_search --args - <<'JSON'\n([^\n]+)\nJSON",
-                        (skill / guide).read_text(encoding="utf-8"))
+                        (skill / CLI_GUIDE).read_text(encoding="utf-8"))
     args = json.loads(example[1])
     prefix = []
     runtime = root

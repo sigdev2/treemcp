@@ -135,6 +135,7 @@ function Install-TreeMcpOpenCodeSkill([string]$Package, [string]$Version) {
     $source = Join-Path $Package 'share\doc\treemcp\integrations\opencode-v2\.opencode\skills\structural-search'
     if ((Get-TreeMcpSkillVersion $source) -ne $Version -or
         ![IO.File]::Exists((Join-Path $source 'references\cli-call.md')) -or
+        ![IO.File]::Exists((Join-Path $source 'references\requests.md')) -or
         ![IO.File]::Exists((Join-Path $source 'references\workflows.md'))) {
         throw "Incomplete or mismatched packaged skill for TreeMCP $Version."
     }
