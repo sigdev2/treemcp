@@ -150,7 +150,9 @@ the same directed edges and never follow unresolved or ambiguous sites.
 
 For a change review, validate the entire list before opening the project.
 Map selectors and byte intervals while their defining file's tree is
-alive. Seed one reverse breadth-first search with the distinct mapped
+alive. Reuse the result of identical changes. When signatures or overloads
+need a second declaration pass, share it across selectors for that file.
+Seed one reverse breadth-first search with the distinct mapped
 definitions in input order. Store the first incoming edge for each newly
 discovered definition. Charge the node, its route, a new affected path
 and the edge against the same output budget before exposing them.

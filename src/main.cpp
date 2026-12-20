@@ -104,12 +104,12 @@ bool searchOptions(const QCommandLineParser& parser, QJsonObject& request, QText
         if (option.value == Value::Change || (source && option.value == Value::Item)) {
             QJsonArray objects;
             for (const auto& input : values) {
-                const auto object = QJsonDocument::fromJson(input.toUtf8());
-                if (!object.isObject()) {
+                const auto object = treemcp::JsonRpc::decodeObject(input.toUtf8());
+                if (!object) {
                     diagnostics << "Expected a JSON object for --" << flag << ".\n";
                     return false;
                 }
-                objects.append(object.object());
+                objects.append(*object);
             }
             request.insert(key, objects);
         } else if (option.value == Value::Item) {

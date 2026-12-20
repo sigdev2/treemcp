@@ -157,6 +157,21 @@ async def check(executable: Path, workspace: Path, mode: str) -> None:
                         assert not outputs.is_valid({"matches": False, "workspaceId": identifier})
                         assert not outputs.is_valid({"matches": True})
                 if tool.name == "symbol_search":
+                    for file, kind, source in [
+                        ("box.swift", "extension", "extension Box { func run() {} }"),
+                        ("test.zig", "test", 'test "works" {}'),
+                        ("handle.zig", "opaque", "const Handle = opaque {};"),
+                    ]:
+                        (workspace / file).write_text(source + "\n", encoding="utf-8")
+                        for selection in [dict(file=file), dict(items=[dict(id="one", file=file)])]:
+                            args = dict(operation="outline", projectRoot=str(workspace), **selection)
+                            inputs.validate(args)
+                            data = (await client.call_tool(tool.name, args)).structuredContent
+                            outputs.validate(data)
+                            evidence = data["evidence"]
+                            row = evidence["results"][0] if "items" in selection else evidence
+                            assert row["entries"][0]["kind"] == kind, data
+                        (workspace / file).unlink()
                     args = dict(operation="source", projectRoot=str(workspace), maxTextBytes=4, items=[
                         dict(id="ok", file="example.py", target="answer"),
                         dict(id="stale", file="example.py", target="answer", startByte=4),

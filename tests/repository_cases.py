@@ -152,6 +152,25 @@ def check_languages(root, call):
         assert all(i.get("destination") == target for i in data["imports"]), data
         assert len(data["modules"]) == 2 and data["imports"][0]["sideEffect"] == (ext == "go")
 
+    write(root, "pkg/app.cs", "using L = /* alias */ P.Lib;")
+    link, = call(dict(operation="dependencies", file="pkg/app.cs", scope="pkg/lib.cs"))["evidence"]["imports"]
+    assert link["spelling"] == "P.Lib" and link["destination"] == "pkg/lib.cs"
+
+    for base, file in [("flat", "sub.rs"), ("folder", "sub/mod.rs")]:
+        write(root, base + "/lib.rs", "mod sub;\nmod util;\n")
+        write(root, base + "/util.rs", "pub fn outer() {}\n")
+        write(root, base + "/sub/util.rs", "pub fn inner() {}\n")
+        write(root, base + "/sub/lib.rs", "pub fn unrelated() {}\n")
+        write(root, base + "/" + file, "use crate::util::outer;\nuse super::util::outer as alias;\n"
+              "use self::util::inner;\nmod util;\n")
+        args = dict(operation="dependencies", scope=base, file=base + "/" + file, depth=1)
+        links = call(args)["evidence"]["imports"]
+        assert [link.get("destination") for link in links] == [base + "/util.rs"] * 2 + [base + "/sub/util.rs"] * 2
+        reverse = call(dict(args, file=base + "/util.rs", direction="reverse"))["evidence"]["imports"]
+        assert {link["source"] for link in reverse} == {base + "/lib.rs", args["file"]}
+        narrowed = call(dict(args, scope=[args["file"], base + "/sub/util.rs"]))["evidence"]["imports"]
+        assert narrowed[0]["resolution"] == "unresolved" and "destination" not in narrowed[0]
+
     main, = call(dict(operation="repository_map", scope="pkg/lib.cs"))["evidence"]["inventory"]["entryPoints"]
     assert main["qualifiedName"] == "P.Lib.Main" and main["inferred"]
 

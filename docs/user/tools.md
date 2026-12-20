@@ -233,7 +233,7 @@ Check depth, coverage and clipping before drawing conclusions.
 | Ruby, Zig | Literal `require_relative` (optional `.rb`) and relative `@import` of `.zig` files. Other literal requires and package imports stay external. |
 | Go, Haskell | A Go path selects a project-relative directory, with multiple files ambiguous. Haskell uses declared module names before any alias. |
 | Java, Kotlin, C#, PHP | Package or namespace names and qualified declarations. Aliases retain the imported target spelling. Multiple providers remain ambiguous. |
-| Rust | File-backed `mod` and simple local `use` paths. Match sibling stems and `mod.rs` directories. |
+| Rust | File-backed `mod` and simple local `use` paths. Both `sub.rs` and `sub/mod.rs` look under `sub/` for children. `self::` starts in the current module, `super::` in its parent and `crate::` at the inferred crate root. Include the declaring `mod` chain through `lib.rs` or `main.rs` in scope. A missing parent can leave a path unresolved. |
 | Swift | Import paths are external module names. A file name alone cannot identify a Swift build target. |
 
 TreeMCP reads syntax only. It never invokes Git, builds, package managers
@@ -415,7 +415,7 @@ also include `qualifiedName`, `signature`, `signatureTruncated` and
 and `range.startByte` to inspect the name. Python type aliases and the
 query-based import and variable searches in Python, JavaScript, TypeScript,
 TSX, Go, Java and Rust use spelling captures only, as do C and C++ includes.
-For the seven grammars below, import and variable details identify the
+For Ruby, Kotlin, Swift, PHP, Haskell, Zig and C#, import and variable details identify the
 binding and omit its initializer. Signatures use
 the outline byte limits. Name captures can be shortened at 1,024 bytes
 (`nameTruncated`, limit `nameBytes`). Later names can still appear. If a
@@ -1151,7 +1151,7 @@ default arguments and anonymous callback bodies are outside the graph.
 | Zig | Direct calls, container members and literal relative `.zig` imports. Built-ins and test bodies create no direct edges. Function values can shadow names. No evaluation of `comptime`. |
 | C# | Direct calls, using aliases, local functions and dotted type paths across partial declarations. No overload selection by type, inheritance search or virtual dispatch. |
 
-For all seven grammars, use a signature or declaration start to select an
+For all supported grammars, use a signature or declaration start to select an
 overloaded root. This does not disambiguate a call site. Anonymous closures
 have no separate root and their calls and decisions are omitted. Ordinary
 Ruby blocks are counted within the owning method.

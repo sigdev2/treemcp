@@ -19,6 +19,12 @@ def check_source(root, call, flags):
         assert value["path"] == args["file"]
         return data
 
+    for path in ("data.c", "data.cpp"):
+        declaration = "struct Data { int value; } /* end */ // more\n;"
+        original = declaration + "\nint next;\n"
+        write(root, path, original)
+        verify(select(path, "Data"), original, declaration, "Data")
+
     header = "@public\r\n@memo(1)\r\nasync def café(x):\r\n    return '"
     body = header + "👋é'"
     text = "# λ\r\n" + body + "\r\ndef other(): pass\r\n"

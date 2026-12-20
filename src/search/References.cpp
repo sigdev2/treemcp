@@ -39,6 +39,16 @@ bool importNode(std::string_view type)
 bool binding(TSNode parent, TSNode node, std::string_view key)
 {
     const auto type = typeOf(parent);
+    if ((type == "arrow_function" && key == "parameter") ||
+        (key == "pattern" && (type == "parameter" || type == "required_parameter" || type == "optional_parameter")))
+    {
+        return true;
+    }
+    if (type == "list_splat_pattern" || type == "dictionary_splat_pattern" || type == "rest_pattern") {
+        const auto owner = typeOf(ts_node_parent(parent));
+        return owner == "parameters" || owner == "lambda_parameters" || owner == "typed_parameter" ||
+            owner == "formal_parameters" || owner == "required_parameter";
+    }
     if (type == "type" || type == "expression_list") {
         const auto outer = ts_node_parent(parent);
         if ((typeOf(outer) == "type_alias_statement" || typeOf(outer) == "short_var_declaration") &&
@@ -148,7 +158,7 @@ QString References::collect(TSNode root, const QByteArray& source, const QString
                 return false;
             }
             const auto kind = typeOf(node);
-            if (!ts_node_is_named(node) || isComment(kind) || kind == "haddock") {
+            if (!ts_node_is_named(node) || isComment(kind)) {
                 return true;
             }
             if (identifier(kind) && (kind == "variable_name" || !ts_node_named_child_count(node))) {

@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 
 #include <algorithm>
+#include <vector>
 
 namespace treemcp {
 namespace {
@@ -20,22 +21,8 @@ struct Change {
     qsizetype id = -1;
 };
 
-Change mapChange(QJsonObject change, const Graph::Index& index, qsizetype begin, TSNode root, const QByteArray& bytes)
+Change mapRange(const QJsonObject& change, const Graph::Index& index, qsizetype begin, const QByteArray& bytes)
 {
-    if (change.contains("target")) {
-        change.insert("language", index.language);
-        change.insert("impact", true);
-        DeclarationSelector selector(change, index.separator);
-        for (auto i = begin; i < index.functions.size() && !index.stop.requested(); ++i) {
-            const auto& fn = index.functions.at(i);
-            if (!fn.synthetic) {
-                selector.consider(i, fn.name, fn.range);
-            }
-        }
-        qsizetype id = -1;
-        const auto error = selector.finish(root, bytes, index.stop, false, false, id);
-        return error.isEmpty() ? Change { "mapped", id } : Change { error.value("status").toString() };
-    }
     const auto start = change.value("startByte").toInt();
     const auto end = change.value("endByte").toInt(start);
     const auto boundary = [&](int pos) { return pos == bytes.size() || (bytes.at(pos) & 0xc0) != 0x80; };
@@ -57,6 +44,65 @@ Change mapChange(QJsonObject change, const Graph::Index& index, qsizetype begin,
         }
     }
     return best;
+}
+
+void mapChanges(
+    QList<Change>& roots,
+    const QJsonArray& changes,
+    const QString& file,
+    const Graph::Index& index,
+    qsizetype begin,
+    TSNode root,
+    const QByteArray& bytes,
+    bool incomplete)
+{
+    std::vector<DeclarationSelector> selectors;
+    std::vector<qsizetype> positions;
+    QList<std::pair<qsizetype, qsizetype>> duplicates;
+    for (qsizetype i = 0; i < changes.size() && !index.stop.requested(); ++i) {
+        const auto item = changes.at(i).toObject();
+        if (item.value("file") != file || item.value("deleted").toBool()) {
+            continue;
+        }
+        if (incomplete) {
+            roots[i] = { "partial" };
+            continue;
+        }
+        // At most sixteen changes. Keep their original positions even if
+        // selectors from other files occur between identical requests.
+        qsizetype first = 0;
+        while (first < i && changes.at(first) != item) {
+            ++first;
+        }
+        if (first < i) {
+            duplicates.append({ i, first });
+        } else if (item.contains("target")) {
+            selectors.emplace_back(item, index.separator);
+            positions.push_back(i);
+        } else {
+            roots[i] = mapRange(item, index, begin, bytes);
+        }
+    }
+    if (!selectors.empty()) {
+        for (auto i = begin; i < index.functions.size() && !index.stop.requested(); ++i) {
+            const auto& fn = index.functions.at(i);
+            if (!fn.synthetic) {
+                for (auto& selector : selectors) {
+                    selector.consider(i, fn.name, fn.range);
+                }
+            }
+        }
+        DeclarationSelector::resolve(selectors, root, bytes, index.arguments, index.stop);
+        for (std::size_t i = 0; i < positions.size(); ++i) {
+            qsizetype id = -1;
+            const auto error = selectors[i].result(false, false, id);
+            roots[positions[i]] =
+                error.isEmpty() ? Change { "mapped", id } : Change { error.value("status").toString() };
+        }
+    }
+    for (const auto& [pos, first] : std::as_const(duplicates)) {
+        roots[pos] = roots.at(first);
+    }
 }
 
 class GraphResult {
@@ -423,20 +469,23 @@ SingleFile::Result callGraph(
                     selector.consider(id, fn.name, fn.range);
                 }
             }
-            selection = selector.finish(root, *bytes, stop, index.full, index.incomplete, rootId);
+            if (!index.full && !index.incomplete) {
+                DeclarationSelector::resolve({ &selector, 1 }, root, *bytes, arguments, stop);
+            }
+            selection = selector.result(index.full, index.incomplete, rootId);
             if (selection.isEmpty()) {
                 roots.append({ "mapped", rootId });
             }
         } else if (defining) {
-            for (qsizetype i = 0; i < changes.size() && !stop.requested(); ++i) {
-                const auto item = changes.at(i).toObject();
-                if (item.value("file") != file || item.value("deleted").toBool()) {
-                    continue;
-                }
-                roots[i] = index.full || ts_node_has_error(root) || !issue.isEmpty()
-                    ? Change { "partial" }
-                    : mapChange(item, index, begin, root, *bytes);
-            }
+            mapChanges(
+                roots,
+                changes,
+                file,
+                index,
+                begin,
+                root,
+                *bytes,
+                index.full || ts_node_has_error(root) || !issue.isEmpty());
         }
         scopeBytes -= file.toUtf8().size() + 3;
         if (scopeBytes >= 0) {

@@ -121,7 +121,7 @@ Callback callback(TSNode call, bool script, QByteArrayView source)
     if (typeOf(label) != "string") {
         return {};
     }
-    const auto fn = script ? ts_node_next_named_sibling(label) : field(call, "block");
+    const auto fn = script ? namedChild(field(call, "arguments"), 1) : field(call, "block");
     if (script && !scriptFunctionValue(typeOf(fn))) {
         return {};
     }

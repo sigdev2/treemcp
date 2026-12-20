@@ -106,7 +106,7 @@ TSRange leading(TSNode node, const QString& language, QByteArrayView source, con
             node = prev;
             continue;
         }
-        if (!rustDoc && ((!isComment(kind) && kind != "haddock") || !marker(language, bytes))) {
+        if (!rustDoc && (!isComment(kind) || !marker(language, bytes))) {
             break;
         }
         const auto start = ts_node_start_byte(prev);

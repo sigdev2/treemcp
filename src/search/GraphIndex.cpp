@@ -194,13 +194,15 @@ private:
         return QString::fromUtf8(source.constData() + start, length);
     }
 
-    void bind(Bindings& scope, const QString& name, const Target& target = Target {})
+    void bind(Bindings& scope, const QString& name, const Target& target = Target {}, uint32_t start = 0)
     {
         if (name.isEmpty() || !index.charge(name.size() + target.domain.size() + target.name.size())) {
             return;
         }
         if (target.domain.isEmpty() || scope.imports.contains(name)) {
-            scope.shadowed.insert(name);
+            if (!scope.shadowed.contains(name)) {
+                scope.shadowed.insert(name, start);
+            }
         } else {
             scope.imports.insert(name, target);
         }
@@ -215,6 +217,10 @@ private:
                 const bool aliased = typeOf(child) == "aliased_import";
                 const auto name = text(aliased ? field(child, "name") : child);
                 const auto local = aliased ? text(field(child, "alias")) : name;
+                const auto head = local.section('.', 0, 0);
+                if (bindings.pythonClasses.remove(head) && conditional) {
+                    bind(bindings, head);
+                }
                 if (from && path.isEmpty() && typeOf(field(node, "module_name")) == "relative_import") {
                     bind(bindings, local, { name, {}, false, conditional });
                 } else if (from) {
@@ -331,7 +337,7 @@ private:
         if (type == "identifier" || type == "shorthand_property_identifier_pattern" ||
             type == "shorthand_field_identifier")
         {
-            bind(bindings, text(node));
+            bind(bindings, text(node), {}, index.native ? ts_node_start_byte(node) : 0);
         } else if (type == "pair_pattern") {
             names(field(node, "value"), bindings, depth + 1);
         } else if (type == "assignment_pattern" || type == "object_assignment_pattern") {
@@ -486,11 +492,11 @@ private:
             const auto path = text(firstNamed(node, "qualified_identifier"));
             const auto name = path.section('.', -1);
             const auto alias = text(firstNamed(node, "identifier"));
-            bind(bindings, alias.isEmpty() ? name : alias, { path.section('.', 0, -2), name });
+            bind(bindings, alias.isEmpty() ? name : alias, { ".", path });
         } else if (type == "using_directive") {
             const auto alias = field(node, "name");
             if (!ts_node_is_null(alias)) {
-                const auto target = ts_node_next_named_sibling(alias);
+                const auto target = namedChild(node, 1);
                 bind(bindings, text(alias), { file.domain, text(target) });
             }
         } else if (type == "namespace_use_clause") {
@@ -530,7 +536,7 @@ private:
         }
         if (type == "navigation_expression" || type == "member_access_expression" || type == "field_expression") {
             auto base = firstNamed(node);
-            auto member = ts_node_is_null(base) ? TSNode {} : ts_node_next_named_sibling(base);
+            const auto member = namedChild(node, 1);
             const auto left = callee(base, depth + 1);
             const auto right = callee(member, depth + 1);
             if (!left.isEmpty() && !right.isEmpty() && left.size() + right.size() < 1024) {
@@ -731,7 +737,8 @@ private:
         bool exported = false,
         qsizetype declarationScope = -1,
         bool conditional = false,
-        TSNode pattern = TSNode {})
+        TSNode pattern = TSNode {},
+        bool classMember = false)
     {
         if (depth >= MAX_DEPTH) {
             walkIssue = QStringLiteral("Graph depth limit reached");
@@ -755,8 +762,12 @@ private:
                 const bool namespaceExport = outer.namespaceScope && exported;
                 function.declaredIn = declaredIn == file.scope || namespaceExport ? -1 : declaredIn;
                 function.internal |= index.script && (!exported || (namespaceExport && !outer.exported));
-                if (index.language == "python" && !outer.imports.isEmpty()) {
-                    auto imported = outer.imports.find(function.name.mid(outer.namePrefix));
+                if (index.language == "python" && !classMember) {
+                    const auto name = function.name.mid(outer.namePrefix);
+                    if (outer.pythonClasses.remove(name) && conditional) {
+                        bind(outer, name);
+                    }
+                    auto imported = outer.imports.find(name);
                     if (imported != outer.imports.end()) {
                         if (conditional) {
                             imported->conditional = true;
@@ -790,6 +801,16 @@ private:
         if (type == "class_definition" || type == "class_declaration" || type == "class_specifier" ||
             type == "struct_specifier")
         {
+            if (index.language == "python" && !classMember) {
+                const auto name = text(field(node, "name"));
+                auto& outer = index.scopes[scope];
+                if (conditional) {
+                    bind(outer, name);
+                } else if (!name.isEmpty() && index.charge(name.size())) {
+                    outer.imports.remove(name);
+                    outer.pythonClasses.insert(name);
+                }
+            }
             const auto body = field(node, "body");
             if (!ts_node_is_null(body)) {
                 children(body, [&](TSNode item, std::string_view) {
@@ -801,7 +822,7 @@ private:
                         childType == "enum_declaration" || childType.starts_with("preproc_") ||
                         childType == "friend_declaration" || definitions.contains(item.id))
                     {
-                        walk(item, -1, scope, depth + 1, exported);
+                        walk(item, -1, scope, depth + 1, exported, -1, false, {}, true);
                     }
                     return !index.full && !index.stop.requested();
                 });
@@ -848,8 +869,14 @@ private:
         const bool goBlock = index.language == "go" &&
             (type == "for_statement" || type == "block" || type == "if_statement" ||
              type == "expression_switch_statement" || type == "type_switch_statement");
+        const bool nativeBlock = index.native && owner >= 0 &&
+            (type == "compound_statement" || type == "for_statement" || type == "for_range_loop" ||
+             type == "if_statement" || type == "switch_statement" || type == "while_statement" ||
+             type == "catch_clause");
         const bool rust = index.language == "rust";
-        if (comprehension || scriptBlock || goBlock || (rust && (type == "block" || type == "match_arm"))) {
+        if (comprehension || scriptBlock || goBlock || nativeBlock ||
+            (rust && (type == "block" || type == "match_arm")))
+        {
             if (!index.charge(0)) {
                 return;
             }
@@ -910,7 +937,9 @@ private:
             if (!scriptFunctionValue(value)) {
                 names(field(node, "name"), bindings);
             }
-        } else if (type == "declaration" && index.native) {
+        } else if (index.native && type == "catch_clause") {
+            names(field(node, "parameters"), bindings);
+        } else if (index.native && (type == "declaration" || type == "for_range_loop")) {
             children(node, [&](TSNode child, std::string_view key) {
                 if (key == "declarator") {
                     names(child, bindings);
@@ -958,7 +987,7 @@ private:
                 } else if (type == "variable_declarator" && callable(typeOf(child))) {
                     declaredIn = bindingScope;
                 }
-                walk(child, owner, inner, depth + 1, exported, declaredIn, conditional, bodyPattern);
+                walk(child, owner, inner, depth + 1, exported, declaredIn, conditional, bodyPattern, classMember);
             }
             return !index.full && !index.stop.requested();
         });
@@ -1015,6 +1044,7 @@ void Index::resolve()
     QHash<Key, Candidates> rubySingletons;
     QHash<Key, Candidates> local;
     QHash<Key, Candidates> byStem;
+    QHash<QString, Candidates> kotlinPaths;
     QHash<QString, const File*> scriptPaths, scriptStems;
     if (script) {
         for (const auto& file : std::as_const(files)) {
@@ -1043,6 +1073,11 @@ void Index::resolve()
             symbols[{ file.domain, fn.name }].append(i);
             if (script) {
                 byStem[{ file.scriptStem, fn.name }].append(i);
+            } else if (language == "kotlin") {
+                // An imported path can contain both a package and an object.
+                // Keep all matching declarations in a shared candidate list.
+                const auto path = file.domain == "." ? fn.name : file.domain + "." + fn.name;
+                kotlinPaths[path].append(i);
             }
         }
     }
@@ -1080,8 +1115,20 @@ void Index::resolve()
         };
         for (auto id = site.scope;; id = scopes.at(id).parent) {
             const auto& bindings = scopes.at(id);
-            if ((language != "java" || dotted) && bindings.shadowed.contains(head)) {
+            if ((language != "java" || dotted) && bindings.shadowed.value(head, UINT32_MAX) <= site.range.start_byte) {
                 site.reason = dotted ? "dynamic" : "shadowed";
+                break;
+            }
+            // A Python class binds the entire prefix, including earlier dotted imports.
+            // Keep explicit class method paths available in the declaring scope.
+            if (language == "python" && bindings.pythonClasses.contains(head)) {
+                if (!dotted) {
+                    site.reason = "shadowed";
+                } else if (id == file.scope) {
+                    lookup(file.domain, spelling);
+                } else {
+                    site.candidates = nested.value({ id, spelling });
+                }
                 break;
             }
             if (id != file.scope) {
@@ -1124,7 +1171,12 @@ void Index::resolve()
                 if (name.startsWith('.')) {
                     name.remove(0, 1);
                 }
-                if (script) {
+                if (language == "kotlin") {
+                    site.candidates = kotlinPaths.value(name);
+                    if (site.candidates.isEmpty() && name.contains('.')) {
+                        site.candidates = kotlinPaths.value(name.insert(name.lastIndexOf('.'), ".companion"));
+                    }
+                } else if (script) {
                     const auto* moduleFile = imported->inferExtension ? scriptStems.value(imported->domain)
                                                                       : scriptPaths.value(imported->domain);
                     if (moduleFile) {

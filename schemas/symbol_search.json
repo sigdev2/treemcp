@@ -397,7 +397,7 @@
               "properties": {
                 "kind": {
                   "type": "string",
-                  "enum": ["namespace", "class", "struct", "union", "enum", "alias", "function", "prototype", "field", "variable", "interface", "trait", "impl", "module", "type"]
+                  "enum": ["namespace", "class", "struct", "union", "enum", "alias", "function", "prototype", "field", "variable", "interface", "trait", "impl", "module", "type", "extension", "test", "opaque"]
                 },
                 "name": {"type": "string", "minLength": 1, "maxLength": 1024},
                 "qualifiedName": {"type": "string", "minLength": 1, "maxLength": 1024},

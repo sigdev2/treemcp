@@ -125,6 +125,19 @@ def check_inspection(root, call, flags, fixtures):
         for option in (dict(missingDocs=True), dict(owner="X"), dict(qualifiedName="X.f")):
             call(dict(defs, file="absent.py", kinds=kind, **option), "unsupported")
 
+    for extension, snippet in [
+        ("js", "const id = token => token;"),
+        ("ts", "function id(token: string) {return token}"),
+        ("tsx", "function id(token?: string) {return token}"),
+        ("rs", "fn id(token: usize) -> usize { token }"),
+        ("py", "def id(*token): return token"),
+        ("py", "def id(**token): return token"),
+    ]:
+        file = "params/id." + extension
+        write(root, file, snippet + "\n")
+        rows = call(dict(operation="references", name="token", file=file))["evidence"]["references"]
+        assert [item["role"] for item in rows] == ["definition", "value"], (snippet, rows)
+
     refs = dict(operation="references", name="token", file="refs/a.py")
     text = ('# token\nfrom lib import token as alias\nlabel = "token"\n'
             'def outer(token):\n    token()\n    obj.token()\n    x = obj.token\n    return token\n'

@@ -215,6 +215,10 @@ func Open() *Box { return &Box{} }
 
 
 def check(program, root, request, sizes):
+    tool = next(t for t in request("tools/list", {})["tools"] if t["name"] == "symbol_search")
+    entries = tool["outputSchema"]["properties"]["evidence"]["properties"]["entries"]
+    kinds = set(entries["items"]["properties"]["kind"]["enum"])
+
     def call(args, status="complete"):
         args = dict(args, operation="outline")
         result = request("tools/call", dict(name="symbol_search", arguments=dict(args, projectRoot=str(root))))
@@ -226,6 +230,7 @@ def check(program, root, request, sizes):
         assert payload + b"\n" == cli.stdout and json.loads(payload) == result["structuredContent"]
         assert sizes[-1] <= 1024 * 1024
         data = result["structuredContent"]
+        assert all(item["kind"] in kinds for item in data.get("evidence", {}).get("entries", [])), data
         assert data["status"] == status and data["absenceSupported"] == (status == "empty"), (args, data)
         if status in ("invalid", "unsupported", "failed"):
             assert data["message"] and "evidence" not in data

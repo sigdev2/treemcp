@@ -282,6 +282,9 @@ def check(binary, root, request):
     for args in [("--file", "a", "--file", "b"), ("--max-files", "abc"), ("--args", "{}"),
                  ("--project-root", "other"), ("extra",)]:
         search("outline", *args, reject=True)
+    search("source", "--item", '{"id":"x","file":"a.py","target":"one","target":"two"}', reject=True)
+    search("callers", "--scope", ".", "--impact", "--change",
+           '{"file":"a.py","target":"one","target":"two"}', reject=True)
     assert batch["scanned"]["treeBuilds"] == 2 and "secret body" not in json.dumps(batch)
     classes, functions = batch["evidence"]["items"]
     assert [entry["name"] for entry in classes["matches"]] == ["Worker"]

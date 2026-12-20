@@ -7,6 +7,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 if ($Help) {
     Write-Host 'Usage: .\install.ps1 [-Repair] [-SkipSkill]'
+    Write-Host '       .\install.ps1 -VerifyOnly'
     Write-Host 'Install or update TreeMCP for this account. Rerun to verify the installed files.'
     Write-Host '  -Repair     Back up a damaged release and restore it from the verified archive.'
     Write-Host '  -SkipSkill  Leave OpenCode skills unchanged without prompting.'

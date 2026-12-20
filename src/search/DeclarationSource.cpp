@@ -46,7 +46,10 @@ TSRange extent(TSNode node, TSRange range, const QString& language, const Search
         if (type == "class_specifier" || type == "struct_specifier" || type == "union_specifier" ||
             type == "enum_specifier")
         {
-            const auto terminator = ts_node_next_sibling(node);
+            auto terminator = ts_node_next_sibling(node);
+            while (isComment(typeOf(terminator)) && !stop.requested()) {
+                terminator = ts_node_next_sibling(terminator);
+            }
             if (typeOf(terminator) == ";") {
                 range.end_byte = ts_node_end_byte(terminator);
                 range.end_point = ts_node_end_point(terminator);

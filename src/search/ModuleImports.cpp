@@ -5,6 +5,10 @@
 #include "ModulePaths.hpp"
 #include "Syntax.hpp"
 
+#include <QSet>
+
+#include <utility>
+
 namespace treemcp::ModuleImports {
 namespace {
 using namespace ModulePaths;
@@ -181,23 +185,16 @@ private:
         if (typeOf(part) == "use_as_clause") {
             part = field(part, "path");
         }
-        auto path = text(part);
+        const auto path = text(part);
         if (path.isEmpty()) {
             return;
         }
         const bool local =
             declaration || path.startsWith("crate::") || path.startsWith("self::") || path.startsWith("super::");
-        if (path.startsWith("crate::") || path.startsWith("self::")) {
-            path = path.section("::", 1);
-        } else if (path.startsWith("super::")) {
-            path = "../" + path.section("::", 1);
-        }
-        path = path.section("::", 0, 0);
-        QString key;
-        if (local && !path.contains('{')) {
-            key = "rust:" + relative(file.path, path);
-        }
-        add(part, declaration ? "mod" : "use", key, !local);
+        // The crate root may be collected after this file. Keep the qualifier
+        // in spelling until all file-backed modules are known.
+        const auto name = declaration ? path : path.section("::", 1, 1);
+        add(part, declaration ? "mod" : "use", local && !name.contains('{') ? name : QString(), !local);
     }
 
     void inspect(TSNode node)
@@ -239,7 +236,7 @@ private:
         {
             auto part = firstNamed(node);
             if (language == "csharp" && !ts_node_is_null(field(node, "name"))) {
-                part = ts_node_next_named_sibling(field(node, "name"));
+                part = namedChild(node, 1);
             }
             auto name = text(part).replace('\\', '.');
             if (language == "php" && typeOf(ts_node_parent(node)) == "namespace_use_group") {
@@ -263,6 +260,80 @@ private:
         }
     }
 };
+
+// Follow declared module ownership. A nearby lib.rs can belong to a
+// different crate, and a child may be scanned before its parent.
+void resolveRust(Index& index)
+{
+    QList<qsizetype> parents(index.files.size(), -1);
+    QSet<qsizetype> standalone;
+    for (const auto& item : std::as_const(index.imports)) {
+        if (index.stop.requested()) {
+            return;
+        }
+        if (item.kind != "mod") {
+            continue;
+        }
+        const auto& file = index.files.at(item.source);
+        const auto child = index.targets.value("rust:" + file.domain + item.lookup, -1);
+        if (child >= 0 && child != item.source) {
+            auto& parent = parents[child];
+            if (parent == -1) {
+                parent = item.source;
+            } else if (parent >= 0 && index.files.at(parent).domain != file.domain) {
+                parent = AMBIGUOUS;
+            }
+        } else if (child == -1 && index.targets.contains("rust:" + directory(file.path) + item.lookup)) {
+            // A standalone crate file can declare siblings without a conventional name.
+            standalone.insert(item.source);
+        }
+    }
+    QList<QString> roots(index.files.size());
+    for (qsizetype id = 0; id < index.files.size() && !index.stop.requested(); ++id) {
+        auto& file = index.files[id];
+        if (file.language != "rust" || parents.at(id) != -1) {
+            continue;
+        }
+        const auto name = file.path.section('/', -1);
+        if (name == "lib.rs" || name == "main.rs" || standalone.contains(id)) {
+            file.domain = directory(file.path);
+            roots[id] = "rust:" + file.domain;
+        }
+    }
+    for (auto& item : index.imports) {
+        if (index.stop.requested()) {
+            return;
+        }
+        const auto& file = index.files.at(item.source);
+        if (file.language != "rust" || item.lookup.isEmpty()) {
+            continue;
+        }
+        auto base = "rust:" + file.domain;
+        if (item.spelling.startsWith("crate::")) {
+            auto id = item.source;
+            for (auto remaining = parents.size(); remaining && roots.at(id).isEmpty() && parents.at(id) >= 0;
+                 --remaining)
+            {
+                if (index.stop.requested()) {
+                    return;
+                }
+                id = parents.at(id);
+            }
+            base = roots.at(id);
+            if (base.isEmpty()) {
+                continue;
+            }
+            roots[item.source] = base;
+        } else if (item.spelling.startsWith("super::")) {
+            const auto parent = parents.at(item.source);
+            if (parent < 0 || item.lookup == "super") {
+                continue;
+            }
+            base = "rust:" + index.files.at(parent).domain;
+        }
+        item.destination = index.targets.value(base + item.lookup, -1);
+    }
+}
 } // namespace
 
 QString Import::resolution() const
@@ -304,6 +375,8 @@ QString Index::collect(TSNode root, QByteArrayView source, const QString& path, 
         provide("python:" + module(path));
     } else if (language == "rust") {
         const auto key = stem(path);
+        const auto name = path.section('/', -1);
+        files.last().domain = name == "lib.rs" || name == "main.rs" || name == "mod.rs" ? directory(path) : key + "/";
         provide("rust:" + (key.endsWith("/mod") ? key.chopped(4) : key));
     } else if (language == "go") {
         provide("go:" + directory(path).chopped(1));
@@ -313,9 +386,14 @@ QString Index::collect(TSNode root, QByteArrayView source, const QString& path, 
 
 void Index::resolve()
 {
+    bool rust = false;
     for (auto& item : imports) {
         if (stop.requested()) {
             return;
+        }
+        if (files.at(item.source).language == "rust") {
+            rust = true;
+            continue;
         }
         item.destination = targets.value(item.lookup, -1);
         if (item.parentImport >= 0) {
@@ -326,6 +404,9 @@ void Index::resolve()
                 parent.lookup.clear();
             }
         }
+    }
+    if (rust) {
+        resolveRust(*this);
     }
     imports.removeIf([](const Import& item) { return item.kind == "from" && item.lookup.isEmpty(); });
 }

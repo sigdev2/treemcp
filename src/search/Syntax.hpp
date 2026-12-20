@@ -17,7 +17,7 @@ inline std::string_view typeOf(TSNode node)
 inline bool isComment(std::string_view type)
 {
     return type == "comment" || type == "line_comment" || type == "block_comment" || type == "html_comment" ||
-        type == "multiline_comment" || type == "documentation_comment";
+        type == "multiline_comment" || type == "documentation_comment" || type == "haddock";
 }
 
 inline bool scriptFunctionValue(std::string_view type)
@@ -106,12 +106,12 @@ inline TSNode token(TSNode node, std::string_view type)
 }
 
 // Comments can occupy any named child position, including the first.
-inline TSNode firstNamed(TSNode node, std::string_view type = {})
+inline TSNode namedChild(TSNode node, int position, std::string_view type = {})
 {
     TSNode result {};
     children(node, [&](TSNode child, std::string_view) {
         if (ts_node_is_named(child) && !ts_node_is_extra(child) && !isComment(typeOf(child)) &&
-            (type.empty() || typeOf(child) == type))
+            (type.empty() || typeOf(child) == type) && position-- == 0)
         {
             result = child;
             return false;
@@ -119,6 +119,11 @@ inline TSNode firstNamed(TSNode node, std::string_view type = {})
         return true;
     });
     return result;
+}
+
+inline TSNode firstNamed(TSNode node, std::string_view type = {})
+{
+    return namedChild(node, 0, type);
 }
 
 } // namespace treemcp::Syntax

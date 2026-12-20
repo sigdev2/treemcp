@@ -269,6 +269,7 @@ install_treemcp() {
             --verify-only) verify_only=yes ;;
             --help|-h)
                 echo 'Usage: bash install.sh [--repair] [--skip-skill]'
+                echo '       bash install.sh --verify-only'
                 echo 'Install or update TreeMCP for this account. Rerun to verify the installed files.'
                 echo '  --repair      Back up a damaged release and restore it from the verified archive.'
                 echo '  --skip-skill  Leave OpenCode skills unchanged without prompting.'

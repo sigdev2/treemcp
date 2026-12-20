@@ -217,7 +217,8 @@ if(Python3_Interpreter_FOUND)
     # Each parity assertion also starts a fresh CLI process. Sanitizer
     # initialization across the sixteen grammar matrices dominates these suites.
     if(TREEMCP_ENABLE_SANITIZERS)
-        set_tests_properties(search.symbols search.inspection search.repository search.graph PROPERTIES TIMEOUT 120)
+        set_tests_properties(search.symbols search.inspection search.repository search.graph search.trials
+            PROPERTIES TIMEOUT 120)
     endif()
     if(TREEMCP_ENABLE_TSAN)
         set_tests_properties(batch.correctness PROPERTIES TIMEOUT 90)

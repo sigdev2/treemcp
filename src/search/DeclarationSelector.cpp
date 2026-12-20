@@ -2,7 +2,7 @@
 
 #include "FileSkeleton.hpp"
 
-#include <QJsonArray>
+#include <algorithm>
 
 namespace treemcp {
 
@@ -37,9 +37,9 @@ QJsonObject DeclarationSelector::candidate(const QString& qualified, const QStri
 }
 
 DeclarationSelector::DeclarationSelector(const QJsonObject& options, const QString& delimiter) :
-        args(options),
         separator(delimiter),
         target(options.value("target").toString()),
+        signature(options.value("signature").toString()),
         start(options.value("startByte").toInt(-1))
 {
 }
@@ -54,46 +54,37 @@ void DeclarationSelector::consider(qsizetype id, const QString& qualified, const
     }
 }
 
-QJsonObject DeclarationSelector::finish(
+void DeclarationSelector::resolve(
+    std::span<DeclarationSelector> selections,
     TSNode root,
     const QByteArray& source,
-    const SearchStop& stop,
-    bool full,
-    bool incomplete,
-    qsizetype& rootId)
+    QJsonObject options,
+    const SearchStop& stop)
 {
-    QJsonArray candidates;
-    bool clipped = false;
-    const auto problem = [&](const QString& status, const QString& message) {
-        return QJsonObject {
-            { "status", status },          { "message", message },
-            { "absenceSupported", false }, { "next", status == "ambiguous" ? "chooseTarget" : "refreshTarget" },
-            { "candidates", candidates },  { "clipped", clipped }
-        };
-    };
-    if (full || incomplete || collision || ts_node_has_error(root)) {
-        auto reply = problem("partial", "Cannot establish a unique definition in an incomplete root index");
-        if (full) {
-            reply.insert("limitsReached", QJsonArray { "index" });
-            reply.insert("clipped", true);
+    // Only overloads and explicit signatures need a second pass. Share it
+    // across all selectors, keeping just the bounded candidate previews.
+    qsizetype pending = 0;
+    for (auto& item : selections) {
+        if (item.collision) {
+            item.offsets.clear();
+        } else if (item.offsets.size() == 1 && item.signature.isEmpty()) {
+            item.selected = item.offsets.cbegin().value().id;
+            item.matches = 1;
+            item.offsets.clear();
+        } else {
+            item.needsHeaders = !item.offsets.isEmpty();
+            pending += item.offsets.size();
         }
-        return reply;
     }
-    if (offsets.isEmpty()) {
-        return problem("stale", "Missing definition or stale location");
+    if (!pending) {
+        return;
     }
-    const auto signature = args.value("signature").toString();
-    if (offsets.size() == 1 && signature.isEmpty()) {
-        rootId = offsets.cbegin().value().id;
-        return {};
-    }
-    int selected = 0;
-    bool signatureClipped = false;
-    auto options = args;
     options.insert("maxSignatureBytes", 2048);
-    const auto candidate = [&](const Declaration& decl) {
-        const auto it = offsets.constFind(decl.range.start_byte);
-        return it != offsets.cend() && it->qualified == decl.qualified;
+    const auto wanted = [&](const Declaration& decl) {
+        return std::any_of(selections.begin(), selections.end(), [&](const auto& item) {
+            const auto it = item.offsets.constFind(decl.range.start_byte);
+            return it != item.offsets.cend() && it->qualified == decl.qualified;
+        });
     };
     const auto issue = visitDeclarations(
         root,
@@ -101,39 +92,67 @@ QJsonObject DeclarationSelector::finish(
         options,
         stop,
         [&](const Declaration& decl) {
-            const auto offset = decl.range.start_byte;
-            const auto id = offsets.value(offset).id;
-            if (decl.clipped) {
-                signatureClipped = decl.clipped;
-                clipped |= signatureClipped;
-                return false;
-            }
-            offsets.remove(offset);
             const auto text = QString::fromUtf8(decl.signature);
-            if (!matchesSignature(text, signature)) {
-                return !offsets.isEmpty();
+            for (auto& item : selections) {
+                const auto it = item.offsets.constFind(decl.range.start_byte);
+                if (it == item.offsets.cend() || it->qualified != decl.qualified) {
+                    continue;
+                }
+                if (decl.clipped) {
+                    item.signatureClipped = item.clipped = true;
+                    pending -= item.offsets.size();
+                    item.offsets.clear();
+                    continue;
+                }
+                if (matchesSignature(text, item.signature)) {
+                    ++item.matches;
+                    item.selected = it->id;
+                    if (item.candidates.size() < 8) {
+                        item.candidates.append(candidate(decl.qualified, text, decl.range));
+                    } else {
+                        item.clipped = true;
+                    }
+                }
+                item.offsets.erase(it);
+                --pending;
             }
-            ++selected;
-            rootId = id;
-            if (candidates.size() < 8) {
-                candidates.append(DeclarationSelector::candidate(decl.qualified, text, decl.range));
-            } else {
-                clipped = true;
-            }
-            return !offsets.isEmpty();
+            return pending != 0;
         },
-        candidate);
-    if (!offsets.isEmpty() || !issue.isEmpty()) {
+        wanted);
+    for (auto& item : selections) {
+        item.failed = !item.offsets.isEmpty() || (!issue.isEmpty() && item.needsHeaders);
+    }
+}
+
+QJsonObject DeclarationSelector::result(bool full, bool incomplete, qsizetype& rootId) const
+{
+    const auto problem = [&](const QString& status, const QString& message) {
+        return QJsonObject {
+            { "status", status },          { "message", message },
+            { "absenceSupported", false }, { "next", status == "ambiguous" ? "chooseTarget" : "refreshTarget" },
+            { "candidates", candidates },  { "clipped", clipped }
+        };
+    };
+    if (full || incomplete || collision) {
+        auto reply = problem("partial", "Cannot establish a unique definition in an incomplete root index");
+        if (full) {
+            reply.insert("limitsReached", QJsonArray { "index" });
+            reply.insert("clipped", true);
+        }
+        return reply;
+    }
+    if (failed || signatureClipped) {
         auto reply = problem("partial", "Cannot verify all candidate signatures");
         reply.insert("limitsReached", QJsonArray { signatureClipped ? "maxSignatureBytes" : "analysis" });
         return reply;
     }
-    if (selected == 0) {
-        return problem("stale", "No matching signature");
+    if (matches == 0) {
+        return problem("stale", needsHeaders ? "No matching signature" : "Missing definition or stale location");
     }
-    if (selected > 1) {
+    if (matches > 1) {
         return problem("ambiguous", "Multiple matching definitions");
     }
+    rootId = selected;
     return {};
 }
 

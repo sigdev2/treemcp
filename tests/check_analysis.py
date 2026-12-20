@@ -104,6 +104,10 @@ def check(binary, root, request):
     def validate(query, language="python", explain=True):
         return call("query_validate", dict(query=query, language=language, explain=explain))
 
+    write(root, "Docs.hs", "module Docs where\n-- | The identity\nfoo x = x\n-- ordinary\n")
+    counts = metrics(file="Docs.hs")["evidence"]["totals"]
+    assert (counts["codeLines"], counts["commentLines"]) == (2, 2)
+
     languages = request("tools/call", dict(name="languages"))["structuredContent"]["languages"]
     assert set(FIXTURES) == {entry["id"] for entry in languages if "metrics" in entry["operations"]}
     for language, (ext, source, size, declarations) in FIXTURES.items():

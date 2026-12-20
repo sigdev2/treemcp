@@ -69,7 +69,7 @@ def frameworks(root, call):
             assert [i["reason"] for i in evidence["unresolved"]] == ["shadowed"]
             assert call(dict(args, operation="callers"), "empty")["evidence"]["nodes"] == evidence["nodes"][:1]
             write(root, path, 'function leaf() {}\ndescribe("suite", () => {\n'
-                  '  const helper = () => leaf();\n  test("through", function () { helper(); });\n'
+                  '  const helper = () => leaf();\n  test("through", /* note */ function () { helper(); });\n'
                   '  it("shadow", () => { function leaf() {} leaf(); });\n});\n')
             choices = call(args, "ambiguous")["candidates"]
             assert [choice["startRow"] for choice in choices] == [0, 4]
@@ -158,6 +158,29 @@ def changed_locations(root, call, program):
     assert [n["qualifiedName"] for n in graph["nodes"]] == ["outer.inner", "outer", "launch", "run"]
     assert [i["hops"] for i in graph["impact"]] == [0, 0, 0, 1]
     assert data["scanned"] == dict(files=[file, other], filesRead=2, treeBuilds=2, filesTruncated=False)
+    signed = dict(file=file, target="outer", signature="def outer():")
+    child = dict(file=file, target="inner", signature="def inner():")
+    batch = [signed, child, extra, child, dict(child, signature="def inner(x):"), signed]
+    result = call(dict(args, changes=batch), "partial")
+    assert result["evidence"]["changes"] == [
+        dict(node=0, status="mapped"), dict(node=1, status="mapped"), dict(node=2, status="mapped"),
+        dict(node=1, status="mapped"), dict(status="stale"), dict(node=0, status="mapped")]
+    assert result["scanned"] == data["scanned"]
+
+    # A clipped header must affect only its own selectors. The other signatures
+    # share two declaration offsets but still select distinct overloads.
+    overloads = "overloads.py"
+    write(root, overloads, "def wide(x='" + "a"*2100 + "'): pass\ndef pick(a): pass\ndef pick(b): pass\n")
+    wide = dict(file=overloads, target="wide")
+    pick = dict(file=overloads, target="pick")
+    first = dict(pick, signature="def pick(a):")
+    group = [dict(wide, signature="def wide():"), first, dict(pick, signature="def pick(b):"),
+             pick, dict(pick, signature="def pick(c):"), wide, first]
+    result = call(dict(args, scope=overloads, changes=group), "partial")
+    assert result["evidence"]["changes"] == [
+        dict(status="partial"), dict(status="mapped", node=0), dict(status="mapped", node=1),
+        dict(status="ambiguous"), dict(status="stale"), dict(status="mapped", node=2), dict(status="mapped", node=0)]
+
     stale = [dict(file=file, startByte=0, endByte=1), dict(file=file, startByte=3, endByte=4),
              dict(inner, deleted=True), dict(outer, startByte=0), dict(file="edits/gone.py", target="gone")]
     partial = call(dict(args, changes=stale+[inner]), "partial")

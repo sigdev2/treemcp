@@ -12,7 +12,7 @@ description: Use TreeMCP over MCP or CLI for repository maps, dependencies, decl
 
 If several editor projects fit and none is selected, ask which one and wait without calling tools. Otherwise use the absolute editor root as `<root>`.
 
-**A bare filename is already a complete project-relative path.** Even from a nested shell, `api.py` means `file: "api.py"` or `--file api.py`. Copy each path exactly once per selection. Never prepend the current directory, try alternative paths or locate a supplied file with `find`. “Under review” means the directory `review`.
+**A bare filename is already a complete project-relative path.** Even from a nested shell, `api.py` means `file: "api.py"` or `--file api.py`. Copy each path exactly once per selection. Never prepend the current directory, try alternative paths or locate a supplied file with `find`. Use `review` when the user names that directory. For “files under review” use the specified files or scope. If the scope is unclear, ask.
 
 **A named area selects a directory.** For “I'm new to app” use one `repository_map` with `scope: "app"` or `--scope app`. The map already gives language counts, inferred entry points and import rankings. Stop after the map. Reserve `.` for an explicit whole-project request.
 
@@ -48,7 +48,7 @@ Choose the smallest set of requests that covers the question. Keep the user's or
 - For the same filters over several files or directories use one `scope` array (repeat `--scope`, up to 64 paths). Keep just those paths. One grammar per definitions, references or metrics search. Group definition kinds on that search.
 - For combined change impact group same-language roots in `changes`.
 - Count the **patterns** for custom Tree-sitter searches. One pattern over many files takes one `structural_search` with `paths`. Several patterns over the same files take one `batch_search` with `paths` and `queries`.
-- **Different evidence** needs one targeted request per operation. For example, spelling roles and confirmed callers require both `references` and `callers`. Independent calls may run together. Never put operations in a Tree-sitter batch.
+- **Different evidence** needs one targeted request per operation. For example, `references` and `callers` may run together. Each MCP session runs only one graph request at a time. Wait for `repository_map`, `dependencies`, `callers` (including impact), `callees` or `tests` to finish before starting another graph request. This limit excludes `dryRun`. Never put operations in a Tree-sitter batch.
 - **Dependent selection** needs separate turns. To quote an implementation and the helper it calls, use `source` twice. Wait for the first body before selecting the next target. If asked only for a call chain, use one graph request with the requested depth.
 
 ### Signatures and implementations

@@ -169,6 +169,13 @@ def matrix(root, call):
          "Lib.java", "package app; class Lib { static void leaf(){} }", "Main.run", "Lib.leaf", "Lib.leaf"),
         ("ruby", "main.rb", "require_relative 'lib'\ndef run; Lib.leaf(); end",
          "lib.rb", "class Lib\n def self.leaf(); 1; end\nend", "run", "Lib.leaf", "Lib.leaf"),
+        ("kotlin", "client.kt", "package app\nimport svc.api.Api.leaf as go\nfun run() { go() }\n",
+         "service.kt", "package svc.api\nobject Api { fun leaf() {} }\n", "run", "Api.leaf", "go"),
+        ("kotlin", "client.kt", "package app\nimport svc.Api as A\nfun run() { A.leaf() }\n",
+         "service.kt", "package svc\nclass Api { companion object { fun leaf() {} } }\n",
+         "run", "Api.companion.leaf", "A.leaf"),
+        ("csharp", "Main.cs", "using L = /* alias */ Api.Lib;\nclass Main { void run(){ L.leaf(); } }",
+         "Lib.cs", "namespace Api { class Lib { static void leaf(){} } }", "Main.run", "Api.Lib.leaf", "L.leaf"),
         ("kotlin", "main.kt", "package a\nimport lib.leaf as get\nfun run() = get()",
          "lib.kt", "package lib\nfun leaf() = 1", "run", "leaf", "get"),
         ("swift", "main.swift", "func run() async { await leaf() }",
@@ -263,6 +270,15 @@ def lookup_boundaries(root, call):
     result = graph("nullable.kt", kotlin)
     assert result["nodes"][1]["qualifiedName"] == "Box.companion.leaf", result
     assert len(result["edges"]) == 1 and result["unresolved"][0]["reason"] == "dynamic", result
+
+    # The same Kotlin path can be supplied by different package/owner splits.
+    write(root, "paths/method.kt", "package svc\nobject Box { fun leaf() {} }\n")
+    write(root, "paths/top.kt", "package svc.Box\nfun leaf() {}\n")
+    write(root, "paths/user.kt", "package client\nimport svc.Box.leaf as go\nfun run() { go() }\n")
+    incoming = call(dict(operation="callers", file="paths/method.kt", target="Box.leaf", scope="paths"))
+    ambiguous, = incoming["evidence"]["ambiguous"]
+    assert not incoming["evidence"]["edges"] and ambiguous["spelling"] == "go"
+    assert {c["path"] for c in ambiguous["candidates"]} == {"paths/top.kt", "paths/method.kt"}
 
     swift = ("func leaf() {}\nfunc run() async { let action = { leaf() }; await leaf() }\n")
     result = graph("closure.swift", swift)
@@ -444,6 +460,14 @@ def declaration_scopes(root, call):
     assert callees(result) == [("::leaf", "leaf")] and result["unresolved"][0]["reason"] == "shadowed", result
     assert callees(graph("ptr.cpp", "leaf", "callers")) == [("::leaf", "leaf")]
 
+    for file in ("block.cpp", "block.c"):
+        write(root, file, "typedef void (*Fn)(void); void leaf(){} void run(){ {leaf(); Fn leaf = 0; leaf();} leaf(); }")
+        for result in [graph(file), graph(file, "leaf", "callers")]:
+            assert callees(result) == [("leaf", "leaf")] * 2, result
+            assert [s["reason"] for s in result["unresolved"]] == ["shadowed"]
+        write(root, file, "void leaf(){} void run(){for(int leaf=0;leaf<3;++leaf){} leaf();}")
+        assert callees(graph(file)) == [("leaf", "leaf")]
+
     write(root, "anon.cpp", "namespace {void leaf(){} void run(){leaf();}}")
     assert callees(graph("anon.cpp", "(anonymous)::run")) == [("leaf", "(anonymous)::leaf")]
     write(root, "crate.rs", "fn leaf() {} mod inner {fn leaf() {} pub fn run() {crate::leaf(); leaf();}}")
@@ -499,6 +523,15 @@ def declaration_scopes(root, call):
     assert callees(result) == [("leaf", "leaf")] * 2 and result["unresolved"][0]["reason"] == "shadowed"
 
     write(root, "b.py", "def leaf():pass\n")
+    write(root, "a.py", "from b import leaf\nclass leaf: pass\ndef run(): return leaf()\n")
+    shadowed(graph("a.py", scope=["a.py", "b.py"]))
+    write(root, "a.py", "def leaf(): pass\ndef run():\n    class leaf: pass\n    return leaf()\n")
+    shadowed(graph("a.py"))
+    write(root, "pkg/sub.py", "def work(): pass\n")
+    write(root, "a.py", "import pkg.sub\nclass pkg:\n    class sub:\n        @staticmethod\n"
+          "        def work(): pass\ndef run(): pkg.sub.work()\n")
+    result = graph("a.py", scope=["a.py", "pkg/sub.py"])
+    assert callees(result) == [("pkg.sub.work", "pkg.sub.work")] and result["nodes"][1]["path"] == "a.py"
     local, imported = "def leaf():pass\n", "from b import leaf\n"
     for prefix, target in ((local + imported, "b.py"), (imported + local, "a.py")):
         write(root, "a.py", prefix + "def run():leaf()\n")

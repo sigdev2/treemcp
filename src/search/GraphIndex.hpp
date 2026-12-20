@@ -22,7 +22,8 @@ struct Bindings {
     qsizetype namePrefix = 0;
     bool namespaceScope = false;
     bool exported = false;
-    QSet<QString> shadowed;
+    QHash<QString, uint32_t> shadowed; // Native locals hide outer names from the declaration onwards.
+    QSet<QString> pythonClasses;
     QHash<QString, Target> imports;
 };
 
