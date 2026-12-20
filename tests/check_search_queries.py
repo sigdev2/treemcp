@@ -476,7 +476,9 @@ def check_skill_examples(executable):
             custom[tool] = data
         assert custom["query_validate"]["valid"] and custom["syntax_tree"]["nodes"][0]["type"] == "module"
         params, statements = custom["batch_search"]["items"]
-        assert params["matches"] == custom["structural_search"]["matches"]
+        # Single searches follow filesystem discovery order. The batch sorts by path.
+        single_matches = sorted(custom["structural_search"]["matches"], key=lambda hit: hit["path"])
+        assert params["matches"] == single_matches, (params["matches"], single_matches)
         assert [[hit["captures"][0]["text"] for hit in row["matches"]] for row in (params, statements)] == [
             ["()", "(self)"], ["pass", "pass"]]
 
