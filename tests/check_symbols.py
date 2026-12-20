@@ -61,6 +61,28 @@ FIXTURES = {
                                             ("tsx", "tsx", TYPED + "constView(<Box/>);\n", {"type": "Label"})]},
 }
 
+# Full statements for the bindings in FIXTURES. A name alone, an initializer
+# without its declaration or an adjacent statement would all be wrong slices.
+# Each tuple gives the variable, import and optional type declaration.
+BINDINGS = {
+    "ruby": ("value = 1", "require 'pkg'", None),
+    "kotlin": ("val value: Int", "import api.X as Item", "typealias Label = String"),
+    "swift": ("var value: Int", "import Tools", "typealias Label = Int"),
+    "php": ("public $value;", "use Lib\\Tool as Item;", "trait Tag {}"),
+    "haskell": ("value = 1", "import qualified Lib as Tools", "data Box = Empty"),
+    "zig": ('const value = @import("lib.zig");', 'const value = @import("lib.zig");',
+            "const Box = struct { pub fn run() void { hidden(); } };"),
+    "csharp": ("int value;", "using Item = Lib.Tool;", "interface Tag {}"),
+    "python": ("value = 1", "import sys", "type Label = str"),
+    "c": ("int value;", "#include <math.h>\n", "typedef int Label;"),
+    "cpp": ("int value;", '#include "api.h"\n', "using Label = int;"),
+    "rust": ("const VALUE: i32 = 1;", "use std::io;", "struct Box {}"),
+    "go": ("var value int", 'import "fmt"', "type Box struct{}"),
+    "java": ("int value;", "import api.Label;", "interface Tag {}"),
+    **{lang: ("const value = 2;", 'import thing from "pkg";', None if lang == "javascript" else "type Label = string;")
+       for lang in ("javascript", "typescript", "tsx")},
+}
+
 # The name node, its grammar field and the ancestor chain up to the root.
 RUN_NODES = {
     "ruby": ("identifier", "name", "method body_statement class program"),
@@ -285,8 +307,34 @@ def check_discovery(binary, root, request, entries):
             assert preview["plan"]["operation"] == operation and preview["plan"]["language"] == language
 
 
+def check_slices(rows, language, file, source, names, qualified, declaration):
+    variable, imported, alias = BINDINGS[language]
+    texts = {"variable": variable, "import": imported, "type": alias}
+    if "class" in names:
+        # Box is the last declaration except for the scripts' trailing type/JSX.
+        texts["class"] = source[source.index("class Box"):].split("\ntype Label")[0].rstrip("\n")
+    assert [row["id"] for row in rows] == list(names), (language, rows)
+    for row in rows:
+        kind = row["id"]
+        name = names[kind]
+        if kind in ("function", "method"):
+            name = qualified
+            kind = "method" if "method" in names else "function"
+            location = declaration
+            text = source.encode()[location["startByte"]:location["endByte"]].decode()
+        else:
+            if kind == "variable" and language in ("kotlin", "swift", "php", "csharp", "java"):
+                name = "Box." + name
+            text = texts[kind]
+            location = span(source, text)
+        assert row["status"] == "complete" and not row["absenceSupported"] and not row["clipped"], (language, row)
+        assert not row["limitsReached"] and not row["hasSyntaxErrors"], (language, row)
+        assert row["source"] == dict(path=file, kind=kind, qualifiedName=name, text=text, textTruncated=False,
+                                     textRange=location, declarationRange=location), (language, row)
+
+
 def check_languages(root, call, entries):
-    assert {e["id"] for e in entries} == set(FIXTURES) == set(RUN_NODES)
+    assert {e["id"] for e in entries} == set(FIXTURES) == set(RUN_NODES) == set(BINDINGS)
     for entry in entries:
         language = entry["id"]
         ext, source, expected, qualified, signature = FIXTURES[language]
@@ -314,18 +362,7 @@ def check_languages(root, call, entries):
         requests = [dict(id=k, file=file, target=v, kind=k) for k, v in expected.items()]
         selected = call(dict(operation="source", items=requests))
         assert selected["scanned"]["filesRead"] == selected["scanned"]["treeBuilds"] == 1
-        for row in selected["evidence"]["results"]:
-            result = row["source"]
-            assert row["status"] == "complete" and not row["absenceSupported"] and not row["clipped"]
-            assert result["path"] == file and result["qualifiedName"].endswith(expected[row["id"]])
-            assert result["textRange"] == result["declarationRange"] == span(source, result["text"])
-            assert not result["textTruncated"] and expected[row["id"]] in result["text"]
-            if row["id"] in ("function", "method"):
-                assert result["qualifiedName"] == qualified and result["declarationRange"] == declaration
-            elif row["id"] in ("variable", "import"):
-                assert result["text"] != expected[row["id"]], (language, row)
-            elif row["id"] == "class":
-                assert "hidden()" in result["text"]
+        check_slices(selected["evidence"]["results"], language, file, source, expected, qualified, declaration)
         compact = []
         for item in items:
             kind = item["kind"]
@@ -584,6 +621,15 @@ def check_definitions(root, call, flags):
             assert data["limitsReached"] == ["analysis"] and methods["matches"] == []
             assert [hit["name"] for hit in functions["matches"]] == ["ok"]
 
+        # Source bindings build their qualified names separately from methods.
+        write(root, "long.py", f"class {owner}:\n    {name} = 7\n")
+        binding = call(dict(operation="source", file="long.py", kind="variable", target=name), status)
+        if status == "complete":
+            selected = binding["evidence"]["source"]
+            assert selected["qualifiedName"] == f"{owner}.{name}" and selected["text"] == f"{name} = 7"
+        else:
+            assert binding["limitsReached"] == ["analysis"] and "evidence" not in binding
+
 
 def check_positions(root, call, flags):
     file = "point.py"
@@ -608,6 +654,8 @@ def check_positions(root, call, flags):
     assert call(dict(lookup, row=1, column=6))["evidence"]["node"]["type"] == "parameters"
     for pos in (dict(startByte=len(source)), dict(row=3, column=0)):
         assert not call(dict(lookup, **pos), "empty")["evidence"]
+    missing = dict(operation="node_at", language="python", startByte=0)
+    assert call(missing, "invalid") == call(dict(missing, dryRun=True), "invalid")
     for change in ({}, dict(row=1), dict(column=1), dict(row=1, column=4, startByte=13),
                    dict(startByte=14), dict(row=1, column=5), dict(row=1, column=20), dict(row=4, column=0),
                    dict(startByte=len(source)+1), dict(startByte=-1), dict(startByte=1, maxChildren=65),

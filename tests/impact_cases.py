@@ -3,7 +3,7 @@
 import json
 import subprocess
 
-from check_workspace import write
+from check_workspace import span, write
 
 
 FRAMEWORKS = {
@@ -31,14 +31,29 @@ FRAMEWORKS = {
 
 def verify_paths(data):
     evidence = data["evidence"]
-    for result in evidence.get("impact", evidence.get("tests", [])):
+    nodes = evidence["nodes"]
+    roots = {item["node"] for item in evidence.get("changes", [{"node": 0}]) if "node" in item}
+    impact = data["plan"]["operation"] == "callers"
+    routes = evidence["impact" if impact else "tests"]
+    if impact:
+        assert [r["node"] for r in routes] == list(range(len(nodes)))
+        assert evidence["affectedFiles"] == list(dict.fromkeys(n["path"] for n in nodes))
+    for result in routes:
         current = result["node"]
-        assert result["hops"] == len(result["edgePath"])
+        hops = len(result["edgePath"])
+        assert 0 <= current < len(nodes) and result["hops"] == hops
+        assert (hops == 0) == (current in roots) and (impact or hops > 0)
+        if hops < 2:
+            reason = "root" if hops == 0 else "direct"
+        else:
+            reason = "transitive" if impact else "helper"
+        assert result["reason"] == reason, result
         for index in result["edgePath"]:
+            assert 0 <= index < len(evidence["edges"]), result
             edge = evidence["edges"][index]
-            assert edge["caller"] == current
+            assert edge["caller"] == current and 0 <= edge["callee"] < len(nodes)
             current = edge["callee"]
-        assert current in {item["node"] for item in evidence.get("changes", [{"node": 0}]) if "node" in item}
+        assert current in roots
     return evidence
 
 
@@ -53,9 +68,11 @@ def frameworks(root, call):
         assert result["plan"]["depth"] == 3
         assert evidence["tests"] == [dict(node=1, hops=1, edgePath=[0], reason="direct", detection=detection)], result
         assert evidence["nodes"][1]["qualifiedName"] == expected, result
-        assert len(evidence["edges"]) == 1 and not evidence["hints"], result
-        site = evidence["edges"][0]["range"]
-        assert source.encode()[site["startByte"]:site["endByte"]].startswith(b"leaf")
+        assert len(evidence["nodes"]) == 2 and not evidence["hints"], result
+        # The C and Ruby declarations use leaf(void) and def leaf respectively.
+        call_text = "leaf x" if file.endswith(".hs") else "leaf()"
+        site = span(source, call_text, 0 if file.endswith((".c", ".rb")) else 1)
+        assert evidence["edges"] == [dict(caller=1, callee=0, spelling="leaf", range=site)], (file, evidence)
         if file.endswith(".zig"):
             write(root, path, "fn leaf() void {}\ntest leaf { leaf(); }\ntest { leaf(); }\n")
             blocks = verify_paths(call(args))
@@ -77,6 +94,49 @@ def frameworks(root, call):
             assert [n["qualifiedName"] for n in via["nodes"]] == ["leaf", "helper", 'test "through"']
             assert [t["edgePath"] for t in via["tests"]] == [[1, 0]]
             assert [n["name"] for n in call(dict(operation="outline", file=path))["evidence"]["entries"]] == ["leaf"]
+    check_detection_boundaries(root, call)
+
+
+def check_detection_boundaries(root, call):
+    # Ordinary callers must remain visible as edges without becoming tests.
+    cases = [
+        ("suite_test.go", "package demo\nfunc leaf() {}\nfunc Test(t *testing.T) { leaf() }\n"
+         "func Test_Main(t *testing.T) { leaf() }\nfunc Testing(t *testing.T) { leaf() }\n"
+         "func (s Suite) TestMethod() { leaf() }\n",
+         [("Test", "name"), ("Test_Main", "name")], ["Testing", "Suite.TestMethod"]),
+        ("suite.go", "package demo\nfunc leaf() {}\nfunc TestMain(t *testing.T) { leaf() }\n", [], ["TestMain"]),
+        ("suite.rs", "fn leaf() {}\n#[tokio::test]\n// comment\n#[ignore]\nasync fn check() { leaf(); }\n"
+         "#[cfg(test)]\nfn ordinary() { leaf(); }\nfn plain() { leaf(); }",
+         [("check", "attribute")], ["ordinary", "plain"]),
+        ("Suite.cs", 'class Suite { static void leaf() {}\n[Xunit.TheoryAttribute] void valid() { leaf(); }\n'
+         '[TestCase(1)] void also(int x) { leaf(); }\n[Label("Test")] void invalid() { leaf(); } }',
+         [("Suite.valid", "attribute"), ("Suite.also", "attribute")], ["Suite.invalid"]),
+        ("Suite.java", 'class Suite { static void leaf() {}\n'
+         '@org.junit.jupiter.params.ParameterizedTest void valid() { leaf(); }\n'
+         '@Label("Test") void invalid() { leaf(); } }', [("Suite.valid", "annotation")], ["Suite.invalid"]),
+        ("suite.cpp", "void leaf() {}\nTEST_F(Fixture, Run) { leaf(); }\nTEST_P(Fixture, Other) { leaf(); }\n"
+         "OTHER(Fixture, Fake) { leaf(); }", [("TEST_F", "macro"), ("TEST_P", "macro")], ["OTHER"]),
+        ("suite.swift", "func leaf() {}\nclass Suite {\n func testValid() { leaf() }\n func check() { leaf() }\n}\n"
+         "func testOutside() { leaf() }", [("Suite.testValid", "name")], ["Suite.check", "testOutside"]),
+        ("suite.php", "<?php function leaf() {}\nclass Suite { function testValid() { leaf(); }\n"
+         "function check() { leaf(); } }\nfunction testOutside() { leaf(); }",
+         [("Suite.testValid", "name")], ["Suite.check", "testOutside"]),
+        ("suite.rb", 'def leaf; end\ncontext "ctx" do\n specify "good" do\n leaf()\n end\n'
+         ' it "parameter" do |x|\n leaf()\n end\n it "bad#{label}" do\n leaf()\n end\nend\n'
+         'def test_one; leaf(); end\n', [('specify "good"', "callback"), ("test_one", "name")], []),
+        ("suite.js", 'function leaf() {}\nsuite("s", () => { test("ok", function() { leaf(); }); });\n'
+         'test(variable, () => leaf()); test("named", helper);', [('test "ok"', "callback")], []),
+    ]
+    for name, source, expected, ordinary in cases:
+        file = "frameworks/" + name
+        write(root, file, source)
+        args = dict(operation="tests", file=file, target="leaf")
+        graph = verify_paths(call(args, "complete" if expected else "empty"))
+        nodes = graph["nodes"]
+        assert [(nodes[t["node"]]["qualifiedName"], t["detection"]) for t in graph["tests"]] == expected, (file, graph)
+        callers = [nodes[e["caller"]]["qualifiedName"] for e in graph["edges"]]
+        assert callers == [n for n, _ in expected] + ordinary, (file, graph)
+        assert not graph["hints"] and not graph["unresolved"] and not graph["ambiguous"], (file, graph)
 
 
 def reverse_graph(root, call):
@@ -104,6 +164,10 @@ def reverse_graph(root, call):
         ("direct", 3, [4]), ("helper", 5, [7, 5, 1])]
     assert [(h["reason"], h.get("qualifiedName"), h["path"]) for h in graph["hints"]] == [
         ("file", None, "impact/test_api.py"), ("name", "test_leaf", "impact/test_flow.py")]
+    for count in (0, 1):
+        limited = call(dict(args, maxNodes=len(graph["nodes"]) + count), "clipped")
+        assert limited["limitsReached"] == ["maxNodes"]
+        assert limited["evidence"] == dict(graph, hints=graph["hints"][:count])
     assert [u["caller"]["qualifiedName"] for u in graph["unresolved"]] == ["test_dynamic"]
     incoming = dict(args, operation="callers", depth=4, impact=True)
     review = verify_paths(call(incoming))
@@ -158,6 +222,15 @@ def changed_locations(root, call, program):
     assert [n["qualifiedName"] for n in graph["nodes"]] == ["outer.inner", "outer", "launch", "run"]
     assert [i["hops"] for i in graph["impact"]] == [0, 0, 0, 1]
     assert data["scanned"] == dict(files=[file, other], filesRead=2, treeBuilds=2, filesTruncated=False)
+
+    # Extending past the inner declaration selects its parent. Extending
+    # into the following top-level function leaves the interval unmapped.
+    ranges = [inner, dict(inner, endByte=inner["endByte"] + 2), dict(inner, endByte=content.index(b"run()")),
+              dict(file=file, startByte=0, endByte=3)]  # The last range ends inside π.
+    mapped = verify_paths(call(dict(args, changes=ranges), "partial"))
+    assert mapped["changes"] == [dict(status="mapped", node=0), dict(status="mapped", node=1),
+                                  dict(status="unmapped"), dict(status="stale")]
+    assert [n["qualifiedName"] for n in mapped["nodes"][:2]] == ["outer.inner", "outer"]
     signed = dict(file=file, target="outer", signature="def outer():")
     child = dict(file=file, target="inner", signature="def inner():")
     batch = [signed, child, extra, child, dict(child, signature="def inner(x):"), signed]
@@ -188,6 +261,14 @@ def changed_locations(root, call, program):
         "unmapped", "stale", "deleted", "stale", "stale", "mapped"]
     assert call(dict(args, maxFiles=1), "partial")["evidence"]["changes"][3]["status"] == "skipped"
     assert call(dict(args, maxNodes=1), "clipped")["evidence"]["changes"][1]["status"] == "clipped"
+    # A syntax error prevents a reliable mapping in this file only.
+    broken = "broken.py"
+    write(root, broken, "def good(): pass\ndef bad(:\n")
+    mixed = [dict(file=broken, target="good"), outer, dict(file=broken, startByte=0)]
+    partial = call(dict(args, changes=mixed), "partial")
+    assert partial["hasSyntaxErrors"] and not partial["clipped"]
+    assert verify_paths(partial)["changes"] == [
+        dict(status="partial"), dict(status="mapped", node=0), dict(status="partial")]
     for bad in (dict(impact=False), dict(file=file), dict(target="outer"), dict(operation="tests"),
                 dict(operation="callees"), dict(changes=[inner]*17), dict(changes=[]),
                 dict(changes=[dict(inner, endByte=offset)]), dict(changes=[dict(inner, target="outer")]),

@@ -35,6 +35,7 @@ def check_repository(root, call, flags, fixtures):
         assert row["languages"] == [dict(language=language or "cpp", files=1, declarations=1)]
     check_routes(root, call, flags)
     check_languages(root, call)
+    check_resolution(root, call)
     check_limits(root, call)
 
 
@@ -183,6 +184,56 @@ def check_languages(root, call):
     assert all(s["destination"] == "mixed/lib.ts" and not s["sideEffect"] for s in sites)
 
 
+def check_resolution(root, call):
+    # Include tempting local names for external imports and multiple providers
+    # for ambiguous ones. Only resolved sites may introduce a new module.
+    cases = [
+        ("app.js", 'import "./lib.js"; import "./lib"; import "lib"; export {run} from "./lib.tsx";',
+         {"lib.js": "", "lib.tsx": ""},
+         [('"./lib.js"', "lib.js"), ('"./lib"', "ambiguous"), ('"lib"', "external"), ('"./lib.tsx"', "lib.tsx")]),
+        ("app.tsx", 'import {run} from "./lib"; export {run} from "./lib.js";',
+         {"lib.js": "", "lib.tsx": ""}, [('"./lib"', "ambiguous"), ('"./lib.js"', "lib.js")]),
+        ("app.go", 'package demo\nimport _ "cases/lib"\n',
+         {"lib/a.go": "package lib\n", "lib/b.go": "package lib\n"}, [('"cases/lib"', "ambiguous")]),
+        ("app.rs", "mod lib;\nmod inline { }\nuse self::lib::f;\n",
+         {"lib.rs": "", "lib/mod.rs": ""}, [("lib", "ambiguous"), ("self::lib::f", "ambiguous")]),
+        ("app.php", r"<?php use Lib\{Box as B, Thing};",
+         {"Box.php": "<?php namespace Lib; class Box {}", "Thing.php": "<?php namespace Lib; class Thing {}"},
+         [("Box", "Box.php"), ("Thing", "Thing.php")]),
+        ("app.cpp", '#include "lib.h"\n#include <lib.h>\n#include HEADER\n', {"lib.h": ""},
+         [('"lib.h"', "lib.h"), ("<lib.h>", "external"), ("HEADER", "unresolved")]),
+        ("app.swift", "import Lib\n", {"Lib.swift": "struct Lib {}"}, [("Lib", "external")]),
+        ("app.rb", "require_relative 'lib.rb'\nrequire 'lib'\n", {"lib.rb": ""},
+         [("'lib.rb'", "lib.rb"), ("'lib'", "external")]),
+        ("app.zig", 'const lib = @import("lib.zig");\nconst std = @import("std");\n', {"lib.zig": "", "std.zig": ""},
+         [('"lib.zig"', "lib.zig"), ('"std"', "external")]),
+    ]
+    for name, source, providers, expected in cases:
+        file = "cases/" + name
+        write(root, file, source)
+        scope = [file]
+        for path, body in providers.items():
+            scope.append("cases/" + path)
+            write(root, scope[-1], body)
+        data = call(dict(operation="dependencies", file=file, scope=scope))["evidence"]
+        modules = [file]
+        for site, (spelling, target) in zip(data["imports"], expected, strict=True):
+            assert site["source"] == file and site["spelling"] == spelling, site
+            assert site["range"] == span(source, spelling), site
+            if target in providers:
+                assert site["resolution"] == "resolved" and site["destination"] == "cases/" + target, site
+                modules.append("cases/" + target)
+            else:
+                assert site["resolution"] == target and "destination" not in site, site
+        assert [m["path"] for m in data["modules"]] == modules, (file, data)
+
+    # Self imports are resolved sites, but do not create another importer.
+    write(root, "self.py", "import self\nimport self\n")
+    inventory = call(dict(operation="repository_map", scope="self.py"))["evidence"]["inventory"]
+    assert inventory["importCount"] == inventory["resolvedImportCount"] == 2
+    assert inventory["referencedModuleCount"] == 0 and inventory["frequentlyReferenced"] == []
+
+
 def check_limits(root, call):
     args = dict(operation="dependencies", scope="small", file="small/demo.py")
     survey = dict(operation="repository_map", scope="small")
@@ -193,6 +244,9 @@ def check_limits(root, call):
                 dict(survey, destination="x.py"), dict(survey, direction="reverse"), dict(operation="repository_map")):
         call(dict(bad, dryRun=True), "invalid")
         call(bad, "invalid")
+    for request in (args, survey):
+        unknown = dict(request, language="unknown")
+        assert call(unknown, "unsupported") == call(dict(unknown, dryRun=True), "unsupported")
     write(root, "small/demo.py", 's = "import x"\n# import y\ndef f(): pass\n')
     call(args, "empty")
     assert call(survey)["evidence"]["inventory"]["importCount"] == 0
@@ -200,6 +254,11 @@ def check_limits(root, call):
     assert call(survey, "partial")["hasSyntaxErrors"]
     write(root, "small/demo.py", b"\x00")
     assert call(survey, "partial")["scanned"]["treeBuilds"] == 0
+    write(root, "small/demo.py", "x = " + "(" * 300 + "1" + ")" * 300 + "\nimport os\n")
+    partial = call(args, "partial")
+    assert partial["limitsReached"] == ["analysis"] and not partial["hasSyntaxErrors"]
+    assert partial["diagnostics"] == [dict(path=args["file"], message="Import traversal depth limit reached")]
+    assert [site["spelling"] for site in partial["evidence"]["imports"]] == ["os"]
     write(root, "small/demo.py", "import " + "x"*4097 + "\n")
     assert call(args, "partial")["limitsReached"] == ["analysis"]
     write(root, "small/demo.py", ("import " + "x"*2000 + "\n")*100)

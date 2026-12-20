@@ -29,7 +29,8 @@ FIXTURES = {
 }
 
 
-# Each pair gives one plus the decision count and the deepest decision path.
+# Label the decisions themselves. A correct sum can hide a missing decision
+# offset by counting a default branch or the body of a nested callable.
 SCRIPT_BRANCHES = """const run = (xs) => {
   for (const x of xs) { if (x) break; }
   try { do {} while (false); } catch (e) {}
@@ -46,43 +47,49 @@ BRANCHES = {
     match x:
         case 1: pass
         case _: pass
-""", 6, 2),
+""", dict(if_statement=1, elif_clause=1, except_clause=1, case_clause=2), 2),
     "c": ("""int f(int x) {
         for (;;) { if (x) break; }
         do {} while (x);
         switch (x) { case 1: break; default: break; }
         return x ? 1 : 0;
-    }""", 7, 2),
+    }""", dict(for_statement=1, if_statement=1, do_statement=1, case_statement=2, conditional_expression=1), 2),
     "cpp": ("""void f() {
         for (auto x : xs) { try {} catch (...) { if (x) break; } }
         auto nested = [] { if (true) return 1; };
-    }""", 4, 3),
+    }""", dict(for_range_loop=1, catch_clause=1, if_statement=1), 3),
     "rust": ("""fn f() {
         for x in xs { loop { break; } }
         match v { 1 => true, _ => false };
         let nested = || { if x { return; } };
-    }""", 5, 2),
+    }""", dict(for_expression=1, loop_expression=1, match_arm=2), 2),
     "go": ("""package p
 func f(x any) {
     switch x { case 1: break; default: break }
     switch y := x.(type) { case int: if y > 0 { return } }
     g := func() { if true {} }
 }
-""", 4, 2),
+""", dict(expression_case=1, type_case=1, if_statement=1), 2),
     "java": ("""class C { int f(int x) {
         for (int y : ys) { if (y > 1) break; }
         try { do {} while (false); } catch (Exception e) {}
         switch (x) { case 1: break; default: break; }
         return x > 0 ? 1 : 0;
-    }}""", 8, 2),
-    **{lang: (SCRIPT_BRANCHES, 7, 2) for lang in ("javascript", "typescript", "tsx")},
-    "ruby": ("def f(x); x.each { |n| puts n if n }; unless x; a; end; end", 3, 1),
-    "kotlin": ("fun f(x: Int) = when(x) { 1 -> 2\n else -> 0 }", 3, 1),
-    "swift": ("func f(_ x: Bool) { guard x else { return }; let g = { if x {} } }", 2, 1),
-    "php": ("<?php function f($x) { $g = function() { if (true) {} }; return $x ? 1 : 0; }", 2, 1),
-    "haskell": ("f 0 = 1\nf x | x > 0 = 2\n    | otherwise = 3\n", 3, 1),
-    "zig": ("fn f() void { const v = leaf() catch 0; if (v > 0) { return; } }\ntest \"a\" { if (true) {} }", 3, 1),
-    "csharp": ("class C { int f(int x) { Action a = () => { if(true) {} }; return x > 0 ? 1 : 0; } }", 2, 1),
+    }}""", dict(enhanced_for_statement=1, if_statement=1, do_statement=1, catch_clause=1,
+                switch_label=2, ternary_expression=1), 2),
+    **{lang: (SCRIPT_BRANCHES, dict(for_in_statement=1, if_statement=1, do_statement=1, catch_clause=1,
+                                   switch_case=1, ternary_expression=1), 2)
+       for lang in ("javascript", "typescript", "tsx")},
+    "ruby": ("def f(x); x.each { |n| puts n if n }; unless x; a; end; end", dict(if_modifier=1, unless=1), 1),
+    "kotlin": ("fun f(x: Int) = when(x) { 1 -> 2\n else -> 0 }", dict(when_entry=2), 1),
+    "swift": ("func f(_ x: Bool) { guard x else { return }; let g = { if x {} } }", dict(guard_statement=1), 1),
+    "php": ("<?php function f($x) { $g = function() { if (true) {} }; return $x ? 1 : 0; }",
+            dict(conditional_expression=1), 1),
+    "haskell": ("f 0 = 1\nf x | x > 0 = 2\n    | otherwise = 3\n", dict(guards=2), 1),
+    "zig": ("fn f() void { const v = leaf() catch 0; if (v > 0) { return; } }\ntest \"a\" { if (true) {} }",
+            dict(catch_expression=1, if_statement=1), 1),
+    "csharp": ("class C { int f(int x) { Action a = () => { if(true) {} }; return x > 0 ? 1 : 0; } }",
+               dict(conditional_expression=1), 1),
 }
 
 
@@ -128,7 +135,8 @@ def check(binary, root, request):
         reasons = explained.pop("breakdown")
         assert explained == function and reasons["base"] == 1 and sum(reasons["decisions"].values()) == 2
         assert breakdown["totals"] == data["evidence"]["totals"]
-        branches, complexity, nesting = BRANCHES[language]
+        branches, decisions, nesting = BRANCHES[language]
+        complexity = 1 + sum(decisions.values())
         write(root, file, branches)
         evidence = metrics(file=file, details=True)["evidence"]
         details = [(f["qualifiedName"], f["complexity"], f["maxNesting"]) for f in evidence["functions"]]
@@ -138,9 +146,11 @@ def check(binary, root, request):
             expected = [("C.f" if language in ("java", "csharp") else "f", complexity, nesting)]
         assert details == expected and evidence["totals"]["functions"] == len(expected), (language, details)
         audit = metrics(file=file, breakdown=True)["evidence"]
-        for entry in audit["functions"]:
-            breakdown = entry.pop("breakdown")
-            assert breakdown["base"] + sum(breakdown["decisions"].values()) == entry["complexity"]
+        expected_breakdowns = [dict(base=1, decisions=decisions)]
+        if language in ("javascript", "typescript", "tsx"):
+            expected_breakdowns.append(dict(base=1, decisions=dict(if_statement=1)))
+        actual_breakdowns = [f.pop("breakdown") for f in audit["functions"]]
+        assert actual_breakdowns == expected_breakdowns, (language, actual_breakdowns, expected_breakdowns)
         assert audit == evidence
         for pattern in ("(_) @item", "_ @item"):
             explanation = validate(pattern, language)["explanation"]

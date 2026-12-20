@@ -494,11 +494,11 @@ def check_skill_examples(executable):
         result = reply["structuredContent"]
         cli_result = subprocess.check_output([executable, "--workspace-root", root, *words[3:]], timeout=10)
         assert result == json.loads(cli_result) and result["status"] == "complete"
-        assert {item["kind"]: [hit["name"] for hit in item["matches"]]
-                for item in result["evidence"]["items"]} == {"class": ["Worker"], "function": ["dispatch", "refresh"]}
+        assert [(item["kind"], [hit["name"] for hit in item["matches"]])
+                for item in result["evidence"]["items"]] == [("class", ["Worker"]), ("function", ["dispatch", "refresh"])]
         assert json.loads(single) == dict(args, kinds="class")
         with wire_session(executable, root, "--max-batch-queries", "1") as (_, _, limited):
-            for cmd, item in zip((classes, functions), result["evidence"]["items"]):
+            for cmd, item in zip((classes, functions), result["evidence"]["items"], strict=True):
                 words = shlex.split(cmd)
                 assert words[:5] == ["<exe>", "--workspace-root", "<root>", "--max-batch-queries", "1"]
                 one = dict(json.loads(single), kinds=item["kind"], projectRoot=str(root))

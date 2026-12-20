@@ -294,7 +294,8 @@ def check(binary, root, request):
     assert clipped["limitsReached"] == ["maxMatches"]
     partial = call(dict(both, maxFiles=1), "partial")
     assert partial["scanned"]["files"] == ["src/a.py"] and partial["limitsReached"] == ["maxFiles"]
-    assert all(item["status"] == "partial" for item in partial["evidence"]["items"])
+    assert partial["evidence"]["items"] == [
+        dict(classes, status="partial"), dict(functions, status="partial", matches=functions["matches"][:1])]
     call(dict(names, kinds="class", include=["src/*.py"], exclude=["a.py"]), "empty")
     call(dict(outline, operation="definitions", kinds="function"), "complete")
     assert call(dict(outline, maxEntries=1), "clipped")["limitsReached"] == ["maxEntries"]

@@ -22,13 +22,82 @@ DOCS = {
 }
 
 
+# Each snippet contains a binding, a use and a string literal with the
+# same spelling. The latter must not appear even as an unresolved value.
+PARAMETERS = {
+    "py": 'def run(token): return use(token, "token")',
+    "rb": 'def run(token); use(token, "token"); end',
+    "hs": 'run token = use token "token"\n',
+    "php": "<?php function run($token) { consume($token, '$token'); }",
+    "rs": 'fn run(token: usize) { consume(token, "token"); }',
+    "go": 'package demo\nfunc run(token int) { use(token, "token") }\n',
+    "swift": 'func run(_ token: Int) { use(token, "token") }',
+    "kt": 'fun run(token: Int) { use(token, "token") }\n',
+    "zig": 'fn run(token: usize) void { use(token, "token"); }',
+    "js": 'function run(token) { use(token, "token"); }',
+    **{ext: 'function run(token: number) { use(token, "token"); }' for ext in ("ts", "tsx")},
+    **{ext: 'void run(int token) { use(token, "token"); }' for ext in ("c", "hpp")},
+    **{ext: 'class C { void run(int token) { use(token, "token"); } }' for ext in ("java", "cs")},
+}
+
+
+def check_roles(root, call):
+    def roles(ext, source, name, expected, enclosing="run"):
+        file = "roles/example." + ext
+        write(root, file, source)
+        rows = call(dict(operation="references", file=file, name=name))["evidence"]["references"]
+        assert rows == [dict(name=name, path=file, role=role, resolution="nameOnly", enclosing=enclosing,
+                             range=span(source, name, i)) for i, role in enumerate(expected)], (file, source, rows)
+
+    for ext, source in PARAMETERS.items():
+        roles(ext, source, "$token" if ext == "php" else "token", ["definition", "value"],
+              "C.run" if ext in ("java", "cs") else "run")
+
+    # A receiver, the selected method and the same member read as a value
+    # have different roles even through generic or parenthesized targets.
+    for ext, source in [
+        ("cpp", "void run() { token.get(); obj.token<int>(); auto x = obj.token; }"),
+        ("cs", "class C { void run() { token.Get(); obj.token<int>(); var x = obj.token; } }"),
+        ("ts", "function run() { token.get(); (obj.token)(); const x = obj.token; }"),
+        ("swift", "func run() { token.get(); obj.token(); let x = obj.token }"),
+        ("kt", "fun run() { token.get(); obj.token(); val x = obj.token }\n"),
+        ("go", "package demo\nfunc run() { token.get(); obj.token(); x := obj.token }\n"),
+    ]:
+        roles(ext, source, "token", ["value", "call", "member"], "C.run" if ext == "cs" else "run")
+    roles("php", "<?php function run() { $obj->token(); $obj?->token(); $x = $obj->token; }",
+          "token", ["call", "call", "member"])
+
+
+def check_doc_markers(root, call):
+    for ext, source, expected in [
+        ("py", 'def run(): (r"raw")\ndef joined(): "a" "b"\n', ['r"raw"', None]),
+        ("cpp", "//! Header\n//! More\nvoid run() {}\n/*! Note */\nvoid go() {}\n"
+                "//!< trailing\nvoid plain() {}\n/*!< trailing */\nvoid raw() {}\n",
+         ["//! Header\n//! More", "/*! Note */", None, None]),
+        ("rs", '#[doc = "Summary"]\n#[inline]\nfn run() {}\n', ['#[doc = "Summary"]']),
+        ("go", "package demo\n//go:noinline\nfunc run() {}\n", [None]),
+        ("rb", "#!/usr/bin/ruby\ndef run; end\n", [None]),
+    ]:
+        file = "markers." + ext
+        write(root, file, source)
+        entries = call(dict(operation="outline", file=file, documentation=True))["evidence"]["entries"]
+        assert [e["documentation"] for e in entries] == [
+            dict(status="missing") if text is None else
+            dict(status="present", summary=text, summaryTruncated=False, range=span(source, text),
+                 summaryRange=span(source, text)) for text in expected], (file, entries)
+
+
 def check_inspection(root, call, flags, fixtures):
+    assert set(PARAMETERS) == {case[0] for case in fixtures.values()}
+    check_roles(root, call)
+    check_doc_markers(root, call)
     for language, (ext, source, kinds, qualified, _) in fixtures.items():
         file = "identifier." + ext
         write(root, file, source)
         refs = dict(operation="references", file=file)
-        variable = call(dict(refs, name=kinds["variable"]))["evidence"]["references"]
-        assert variable[0]["role"] == "definition", (language, variable)
+        variable, = call(dict(refs, name=kinds["variable"]))["evidence"]["references"]
+        assert variable["role"] == "definition" and variable["range"] == span(source, kinds["variable"]), (
+            language, variable)
         if language == "python":
             alias, = call(dict(refs, name="Label"))["evidence"]["references"]
             assert alias["role"] == "definition"
@@ -81,6 +150,11 @@ def check_inspection(root, call, flags, fixtures):
     group = call(dict(operation="outline", items=[dict(id=str(i), file=file) for i in range(2)], missingDocs=True))
     assert group["scanned"]["treeBuilds"] == group["scanned"]["filesRead"] == 1
     assert group["evidence"]["results"][1]["entries"] == call(api)["evidence"]["entries"]
+    limited = call(dict(operation="outline", file=file, documentation=True, maxDocBytes=4), "clipped")
+    assert limited["limitsReached"] == ["maxDocBytes"]
+    ok, = [e for e in limited["evidence"]["entries"] if e["qualifiedName"] == "Api.ok"]
+    assert ok["documentation"] == dict(status="present", summary='"""', summaryTruncated=True,
+                                        range=span(source, '"""\u03c0\r\nsecond"""'), summaryRange=span(source, '"""', 2))
     write(root, file, "def good(): pass\nif (\n")
     partial = call(dict(defs, documentation=True), "partial")
     assert partial["evidence"]["items"][0]["matches"][0]["documentation"]["status"] == "incomplete"
@@ -89,7 +163,8 @@ def check_inspection(root, call, flags, fixtures):
     variable = dict(defs, documentation=True, kinds="variable", prefix="ta")
     assert call(variable)["evidence"]["items"][0]["matches"][0]["documentation"] == dict(status="unsupported")
     write(root, "docs.cpp", "int ignored; /// trailing\nvoid a() {}\n// unrelated\nvoid b() {}")
-    assert len(call(dict(defs, file="docs.cpp", missingDocs=True))["evidence"]["items"][0]["matches"]) == 2
+    undocumented, = call(dict(defs, file="docs.cpp", missingDocs=True))["evidence"]["items"]
+    assert [hit["name"] for hit in undocumented["matches"]] == ["a", "b"]
 
     file = "filter.cpp"
     source = "".join(f"void old{i}() {{}}\n" for i in range(300))

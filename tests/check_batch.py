@@ -181,6 +181,12 @@ def check_order(executable, root):
         for name in names:
             write(root, f"order/{name}.py", "a = b\n#" + "x" * (1000 * ord(name[0]) % 100000))
         with session(executable, root, "--batch-workers", str(workers)) as call:
+            # The clipped prefix below never reaches the non-ASCII names.
+            # U+E000 precedes U+1F600 in UTF-8, but follows it in UTF-16.
+            ordered, = complete(batch(call, [query("all")], paths=paths))
+            hits = [(m["path"], m["captures"][0]["text"]) for m in ordered["matches"]]
+            assert hits == [(f"order/{name}.py", value) for name in sorted(names, key=str.encode)
+                            for value in ("a", "b")], (workers, hits)
             data = batch(call, queries, paths=paths, maxTotalMatches=9)
             assert data["truncated"] and not data["incomplete"]
             items = data["items"]
