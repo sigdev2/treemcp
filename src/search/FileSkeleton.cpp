@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace treemcp {
@@ -21,6 +22,12 @@ constexpr int MAX_DEPTH = 96;
 constexpr qsizetype MAX_NAME_BYTES = 1024;
 
 using namespace Syntax;
+
+QString normalizeQualification(QString name)
+{
+    name.replace(" ::", "::").replace(":: ", "::");
+    return name;
+}
 
 struct Text {
     QByteArray bytes;
@@ -296,7 +303,7 @@ private:
                 identifier.end_point = ts_node_end_point(qualifiedText.last);
             }
             if (typeOf(nameNode) == "qualified_identifier") {
-                spelling.replace(" ::", "::").replace(":: ", "::");
+                spelling = normalizeQualification(std::move(spelling));
             } else if (typeOf(nameNode) == "nested_identifier") {
                 spelling.replace(" .", ".").replace(". ", ".");
             }
@@ -793,6 +800,17 @@ private:
 };
 
 } // namespace
+
+qsizetype Declaration::localOffset() const
+{
+    // Out-of-class conversion operators retain the local source spelling
+    // while the qualified name normalizes spaces around scope separators.
+    if (qualified.endsWith(name)) {
+        return qualified.size() - name.size();
+    }
+    const auto normalized = normalizeQualification(name);
+    return qualified.endsWith(normalized) ? qualified.size() - normalized.size() : 0;
+}
 
 QString visitDeclarations(
     TSNode root,

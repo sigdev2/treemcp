@@ -15,7 +15,6 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QSet>
 #include <QTextStream>
 #include <QTimer>
@@ -224,13 +223,14 @@ int runCall(
         return 2;
     }
     const auto result = reply->value("result").toObject();
+    const auto text = result.value("content").toArray().first().toObject().value("text").toString();
     if (result.value("isError").toBool()) {
-        diagnostics << result.value("content").toArray().first().toObject().value("text").toString() << '\n';
+        diagnostics << text << '\n';
         return 1;
     }
 
-    const auto output =
-        QJsonDocument(result.value("structuredContent").toObject()).toJson(QJsonDocument::Compact) + '\n';
+    // dataReply already rendered this compact JSON for MCP text clients.
+    const auto output = text.toUtf8() + '\n';
 #ifdef Q_OS_WIN
     if (_setmode(_fileno(stdout), _O_BINARY) == -1) {
         diagnostics << "Cannot set stdout to binary mode.\n";
@@ -247,22 +247,112 @@ int runCall(
     return 0;
 }
 
-} // namespace
-
-int main(int argc, char* argv[])
+int selfCheck(QCoreApplication& application)
 {
-    // Qt caches this setting on the first regex compilation. Keep glob matching
-    // in the interpreter even if the parent process explicitly enabled the JIT.
-    if (!qputenv("QT_ENABLE_REGEXP_JIT", QByteArrayLiteral("0"))) {
-        std::fputs("Cannot disable the Qt regular expression JIT.\n", stderr);
-        return 1;
-    }
-    treemcp::installParseBudget();
-    QCoreApplication application(argc, argv);
-    QCoreApplication::setApplicationName(QStringLiteral("treemcp"));
-    QCoreApplication::setApplicationVersion(QString::fromLatin1(treemcp::VERSION));
+    QTimer::singleShot(0, &application, []() {
+        const QStringList failures = treemcp::SelfCheck::run();
+        QTextStream report(stderr);
+        if (!failures.isEmpty()) {
+            report << failures.join(QLatin1Char('\n')) << '\n';
+            QCoreApplication::exit(1);
+            return;
+        }
+        report << "Self-check passed: Qt " << qVersion() << ", Tree-sitter and all registered grammars.\n";
+        QCoreApplication::exit(0);
+    });
+    return application.exec();
+}
+
+class CommandLine {
+public:
+    int run(QCoreApplication& application, int argc, char** argv);
+
+private:
+    void addSearchOptions();
+    bool readInvocation([[maybe_unused]] int argc, [[maybe_unused]] char** argv);
+    bool readLimits();
+    QSet<QString> ignoredDirectories() const;
+    int invokeTool();
 
     QCommandLineParser arguments;
+    QTextStream diagnostics { stderr };
+    QStringList textFlags { "--workspace-root" };
+    QString mode;
+    QString tool;
+    QJsonObject request;
+    treemcp::WorkspaceMode workspaceMode = treemcp::WorkspaceMode::Project;
+    qsizetype maxFileBytes = treemcp::MAX_FILE_BYTES;
+    int workers = 0;
+    int maxBatchQueries = 0;
+
+    const QStringList defaultIgnored { "docs",         "cmake",      "build", "target",   "venv",
+                                       "node_modules", "CMakeFiles", "dist",  "coverage", "__pycache__" };
+    const int defaultWorkers = treemcp::WorkerCount::recommended();
+    const QCommandLineOption selfCheckOption { QStringLiteral("self-check"),
+                                               QStringLiteral(
+                                                   "Check the embedded Tree-sitter runtime and grammars, then exit.") };
+    const QCommandLineOption workspaceOption { QStringLiteral("workspace-root"),
+                                               QStringLiteral(
+                                                   "Directory for workspace tools (default: current directory)."),
+                                               QStringLiteral("directory"),
+                                               QStringLiteral(".") };
+    const QCommandLineOption workspaceModeOption {
+        QStringLiteral("workspace-mode"),
+        QStringLiteral("Interpret --workspace-root as one project or a directory of projects (default: project)."),
+        QStringLiteral("project|multi-project"),
+        QStringLiteral("project")
+    };
+    const QCommandLineOption toolArgsOption {
+        QStringLiteral("args"),
+        QStringLiteral("Tool arguments as a JSON object, or - to read UTF-8 JSON from stdin (default: {})."),
+        QStringLiteral("JSON|-"),
+        QStringLiteral("{}")
+    };
+    const QCommandLineOption ignoreDirOption {
+        QStringLiteral("ignore-dir"),
+        QStringLiteral("Replace the default directory exclusions with these names. Repeatable. Matches exact, "
+                       "case-sensitive directory names at any depth in scoped searches and multi-project selection."),
+        QStringLiteral("NAME")
+    };
+    const QCommandLineOption addIgnoreDirOption {
+        QStringLiteral("add-ignore-dir"),
+        QStringLiteral("Add a directory name after choosing the default, empty, or replacement set. Repeatable."),
+        QStringLiteral("NAME")
+    };
+    const QCommandLineOption removeIgnoreDirOption {
+        QStringLiteral("remove-ignore-dir"),
+        QStringLiteral("Remove a directory name after all additions, regardless of argument order. Repeatable."),
+        QStringLiteral("NAME")
+    };
+    const QCommandLineOption noDefaultIgnoreOption {
+        QStringLiteral("no-default-ignore"),
+        QStringLiteral(
+            "Start with an empty directory exclusion set unless --ignore-dir is supplied. Default names: %1. "
+            "Other workspace filters still apply.")
+            .arg(defaultIgnored.join(QStringLiteral(", ")))
+    };
+    const QCommandLineOption workersOption { QStringList { QStringLiteral("workers"), QStringLiteral("batch-workers") },
+                                             QStringLiteral("Number of shared search workers (1 to %1, default %2).")
+                                                 .arg(treemcp::WorkerCount::MAX_WORKERS)
+                                                 .arg(defaultWorkers),
+                                             QStringLiteral("count"),
+                                             QString::number(defaultWorkers) };
+    const QCommandLineOption fileSizeOption { QStringLiteral("max-file-size"),
+                                              QStringLiteral("Workspace source byte limit (%1 to %2, default %1).")
+                                                  .arg(treemcp::MAX_FILE_BYTES)
+                                                  .arg(treemcp::FILE_SIZE_CEILING),
+                                              QStringLiteral("BYTES"),
+                                              QString::number(treemcp::MAX_FILE_BYTES) };
+    const QCommandLineOption batchQueriesOption { QStringLiteral("max-batch-queries"),
+                                                  QStringLiteral("Maximum queries in a batch (1 to %1, default %2).")
+                                                      .arg(treemcp::Tools::MAX_BATCH_QUERIES)
+                                                      .arg(treemcp::Tools::DEFAULT_BATCH_QUERIES),
+                                                  QStringLiteral("count"),
+                                                  QString::number(treemcp::Tools::DEFAULT_BATCH_QUERIES) };
+};
+
+void CommandLine::addSearchOptions()
+{
     arguments.setApplicationDescription(QStringLiteral("Run a TreeMCP stdio server or call one tool and exit."));
     arguments.addPositionalArgument(
         QStringLiteral("call"),
@@ -273,7 +363,6 @@ int main(int argc, char* argv[])
         QStringLiteral(
             "Find definitions, identifier references or syntax nodes, read source, measure or outline code, trace calls, find tests, review impact, map repositories or trace imports."),
         QStringLiteral("[search %1]").arg(treemcp::SearchCatalog::names().join('|')));
-    QStringList textFlags { "--workspace-root" };
     for (const auto& option : treemcp::SearchCatalog::options()) {
         // --kind is singular for source and repeatable for definitions.
         if (textFlags.contains("--" + QString::fromLatin1(option.flag))) {
@@ -289,84 +378,155 @@ int main(int argc, char* argv[])
             QString::fromLatin1(option.description),
             option.value == Value::Flag ? QString() : QString::fromLatin1(option.field)));
     }
+}
+
+bool CommandLine::readInvocation([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
+{
+    const auto positional = arguments.positionalArguments();
+    mode = positional.value(0);
+    const bool search = mode == "search";
+    const bool call = search || mode == "call";
+    if (!positional.isEmpty() && !call) {
+        diagnostics << "Unexpected positional argument. Use --help.\n";
+        return false;
+    }
+    if (call && (positional.size() != 2 || positional.at(1).isEmpty() || arguments.isSet(selfCheckOption))) {
+        diagnostics << "Expected call TOOL or search OPERATION as a separate mode from --self-check. Use --help.\n";
+        return false;
+    }
+    if (call) {
+        tool = search ? QStringLiteral("symbol_search") : positional.at(1);
+    }
+    if (search) {
+        request.insert("operation", positional.at(1));
+    }
+    if (!searchOptions(arguments, request, diagnostics)) {
+        return false;
+    }
+    if (arguments.isSet(toolArgsOption) && (search || !call || arguments.values(toolArgsOption).size() != 1)) {
+        diagnostics << "Use --args once with call TOOL.\n";
+        return false;
+    }
+#ifndef Q_OS_WIN
+    if (call) {
+        // Qt converts Unix arguments to QString, replacing invalid UTF-8.
+        for (int i = 1; i < argc; ++i) {
+            if (!QByteArrayView(argv[i]).isValidUtf8()) {
+                diagnostics << "Expected UTF-8 command-line arguments.\n";
+                return false;
+            }
+        }
+    }
+#endif
+    const QString workspaceModeValue = arguments.value(workspaceModeOption);
+    if ((workspaceModeValue != "project" && workspaceModeValue != "multi-project") ||
+        arguments.values(workspaceModeOption).size() != 1)
+    {
+        diagnostics << "Expected --workspace-mode project or multi-project.\n";
+        return false;
+    }
+    workspaceMode =
+        workspaceModeValue == "multi-project" ? treemcp::WorkspaceMode::MultiProject : treemcp::WorkspaceMode::Project;
+    if (call && workspaceMode == treemcp::WorkspaceMode::MultiProject) {
+        diagnostics << "--workspace-mode multi-project is only available over MCP. Use --workspace-root for " << mode
+                    << ".\n";
+        return false;
+    }
+    return true;
+}
+
+bool CommandLine::readLimits()
+{
+    const auto sizeText = arguments.value(fileSizeOption);
+    bool validSize = false;
+    maxFileBytes = sizeText.toLongLong(&validSize);
+    if (arguments.values(fileSizeOption).size() != 1 || !validSize ||
+        !std::all_of(sizeText.cbegin(), sizeText.cend(), [](QChar c) { return c >= '0' && c <= '9'; }) ||
+        maxFileBytes < treemcp::MAX_FILE_BYTES || maxFileBytes > treemcp::FILE_SIZE_CEILING)
+    {
+        diagnostics << "Expected --max-file-size once, between " << treemcp::MAX_FILE_BYTES << " and "
+                    << treemcp::FILE_SIZE_CEILING << " bytes.\n";
+        return false;
+    }
+    bool validWorkers = false;
+    workers = arguments.value(workersOption).toInt(&validWorkers);
+    if (!validWorkers || workers < 1 || workers > treemcp::WorkerCount::MAX_WORKERS) {
+        diagnostics << "Expected --batch-workers or --workers between 1 and " << treemcp::WorkerCount::MAX_WORKERS
+                    << ".\n";
+        return false;
+    }
+    bool validBatchQueries = false;
+    maxBatchQueries = arguments.value(batchQueriesOption).toInt(&validBatchQueries);
+    if (!validBatchQueries || maxBatchQueries < 1 || maxBatchQueries > treemcp::Tools::MAX_BATCH_QUERIES) {
+        diagnostics << "Expected --max-batch-queries between 1 and " << treemcp::Tools::MAX_BATCH_QUERIES << ".\n";
+        return false;
+    }
+    return true;
+}
+
+QSet<QString> CommandLine::ignoredDirectories() const
+{
+    QStringList baseNames;
+    if (arguments.isSet(ignoreDirOption)) {
+        baseNames = arguments.values(ignoreDirOption);
+    } else if (!arguments.isSet(noDefaultIgnoreOption)) {
+        baseNames = defaultIgnored;
+    }
+    QSet<QString> names(baseNames.cbegin(), baseNames.cend());
+    for (const auto& name : arguments.values(addIgnoreDirOption)) {
+        names.insert(name);
+    }
+    for (const auto& name : arguments.values(removeIgnoreDirOption)) {
+        names.remove(name);
+    }
+    return names;
+}
+
+int CommandLine::invokeTool()
+{
+    try {
+        if (mode == "call") {
+            if (const int error = readArguments(arguments.value(toolArgsOption), request, diagnostics)) {
+                return error;
+            }
+        }
+        return runCall(
+            tool,
+            request,
+            arguments.value(workspaceOption),
+            ignoredDirectories(),
+            maxFileBytes,
+            workers,
+            maxBatchQueries,
+            diagnostics);
+    } catch (const std::exception& error) {
+        diagnostics << "Tool execution failed: " << error.what() << '\n';
+        return 1;
+    } catch (...) {
+        diagnostics << "Tool execution failed.\n";
+        return 1;
+    }
+}
+
+int CommandLine::run(QCoreApplication& application, int argc, char** argv)
+{
+    addSearchOptions();
     const QCommandLineOption helpOption = arguments.addHelpOption();
     const QCommandLineOption versionOption = arguments.addVersionOption();
-    const QCommandLineOption selfCheckOption(
-        QStringLiteral("self-check"),
-        QStringLiteral("Check the embedded Tree-sitter runtime and grammars, then exit."));
     arguments.addOption(selfCheckOption);
-    const QCommandLineOption workspaceOption(
-        QStringLiteral("workspace-root"),
-        QStringLiteral("Directory for workspace tools (default: current directory)."),
-        QStringLiteral("directory"),
-        QStringLiteral("."));
     arguments.addOption(workspaceOption);
-    const QCommandLineOption workspaceModeOption(
-        QStringLiteral("workspace-mode"),
-        QStringLiteral("Interpret --workspace-root as one project or a directory of projects (default: project)."),
-        QStringLiteral("project|multi-project"),
-        QStringLiteral("project"));
     arguments.addOption(workspaceModeOption);
-    const QCommandLineOption toolArgsOption(
-        QStringLiteral("args"),
-        QStringLiteral("Tool arguments as a JSON object, or - to read UTF-8 JSON from stdin (default: {})."),
-        QStringLiteral("JSON|-"),
-        QStringLiteral("{}"));
     arguments.addOption(toolArgsOption);
-    const QStringList defaultIgnored { "docs",         "cmake",      "build", "target",   "venv",
-                                       "node_modules", "CMakeFiles", "dist",  "coverage", "__pycache__" };
-    const QCommandLineOption ignoreDirOption(
-        QStringLiteral("ignore-dir"),
-        QStringLiteral("Replace the default directory exclusions with these names. Repeatable. Matches exact, "
-                       "case-sensitive directory names at any depth in scoped searches and multi-project selection."),
-        QStringLiteral("NAME"));
-    const QCommandLineOption addIgnoreDirOption(
-        QStringLiteral("add-ignore-dir"),
-        QStringLiteral("Add a directory name after choosing the default, empty, or replacement set. Repeatable."),
-        QStringLiteral("NAME"));
-    const QCommandLineOption removeIgnoreDirOption(
-        QStringLiteral("remove-ignore-dir"),
-        QStringLiteral("Remove a directory name after all additions, regardless of argument order. Repeatable."),
-        QStringLiteral("NAME"));
-    const QCommandLineOption noDefaultIgnoreOption(
-        QStringLiteral("no-default-ignore"),
-        QStringLiteral(
-            "Start with an empty directory exclusion set unless --ignore-dir is supplied. Default names: %1. "
-            "Other workspace filters still apply.")
-            .arg(defaultIgnored.join(QStringLiteral(", "))));
     const auto directoryOptions = { &ignoreDirOption, &addIgnoreDirOption, &removeIgnoreDirOption };
     for (const auto* option : directoryOptions) {
         arguments.addOption(*option);
         textFlags.append("--" + option->names().constFirst());
     }
     arguments.addOption(noDefaultIgnoreOption);
-    const int defaultWorkers = treemcp::WorkerCount::recommended();
-    const QCommandLineOption workersOption(
-        QStringList { QStringLiteral("workers"), QStringLiteral("batch-workers") },
-        QStringLiteral("Number of shared search workers (1 to %1, default %2).")
-            .arg(treemcp::WorkerCount::MAX_WORKERS)
-            .arg(defaultWorkers),
-        QStringLiteral("count"),
-        QString::number(defaultWorkers));
     arguments.addOption(workersOption);
-    const QCommandLineOption fileSizeOption(
-        QStringLiteral("max-file-size"),
-        QStringLiteral("Workspace source byte limit (%1 to %2, default %1).")
-            .arg(treemcp::MAX_FILE_BYTES)
-            .arg(treemcp::FILE_SIZE_CEILING),
-        QStringLiteral("BYTES"),
-        QString::number(treemcp::MAX_FILE_BYTES));
     arguments.addOption(fileSizeOption);
-    const QCommandLineOption batchQueriesOption(
-        QStringLiteral("max-batch-queries"),
-        QStringLiteral("Maximum queries in a batch (1 to %1, default %2).")
-            .arg(treemcp::Tools::MAX_BATCH_QUERIES)
-            .arg(treemcp::Tools::DEFAULT_BATCH_QUERIES),
-        QStringLiteral("count"),
-        QString::number(treemcp::Tools::DEFAULT_BATCH_QUERIES));
     arguments.addOption(batchQueriesOption);
 
-    QTextStream diagnostics(stderr);
     auto commandLine = application.arguments();
     const auto textError = restoreTextArguments(commandLine, textFlags, argv);
     if (!arguments.parse(commandLine)) {
@@ -392,134 +552,38 @@ int main(int argc, char* argv[])
         diagnostics << textError << '\n';
         return 2;
     }
-    const auto positional = arguments.positionalArguments();
-    const bool search = positional.value(0) == "search";
-    const bool call = search || positional.value(0) == "call";
-    if (!positional.isEmpty() && !call) {
-        diagnostics << "Unexpected positional argument. Use --help.\n";
+    if (!readInvocation(argc, argv) || !readLimits()) {
         return 2;
     }
-    if (call && (positional.size() != 2 || positional.at(1).isEmpty() || arguments.isSet(selfCheckOption))) {
-        diagnostics << "Expected call TOOL or search OPERATION as a separate mode from --self-check. Use --help.\n";
+    if (arguments.isSet(selfCheckOption)) {
+        return selfCheck(application);
+    }
+    if (!tool.isEmpty()) {
+        return invokeTool();
+    }
+    treemcp::Workspace workspace { arguments.value(workspaceOption), ignoredDirectories() };
+    workspace.maxFileBytes = maxFileBytes;
+    if (workspace.root->kind() != treemcp::NodeKind::Directory) {
+        diagnostics << "Cannot open workspace root directory.\n";
         return 2;
     }
-    QJsonObject request;
-    if (search) {
-        request.insert("operation", positional.at(1));
-    }
-    if (!searchOptions(arguments, request, diagnostics)) {
-        return 2;
-    }
-    if (arguments.isSet(toolArgsOption) && (search || !call || arguments.values(toolArgsOption).size() != 1)) {
-        diagnostics << "Use --args once with call TOOL.\n";
-        return 2;
-    }
-#ifndef Q_OS_WIN
-    if (call) {
-        // Qt converts Unix arguments to QString, replacing invalid UTF-8.
-        for (int i = 1; i < argc; ++i) {
-            if (!QByteArrayView(argv[i]).isValidUtf8()) {
-                diagnostics << "Expected UTF-8 command-line arguments.\n";
-                return 2;
-            }
-        }
-    }
-#endif
-    const QString workspaceModeValue = arguments.value(workspaceModeOption);
-    if ((workspaceModeValue != "project" && workspaceModeValue != "multi-project") ||
-        arguments.values(workspaceModeOption).size() != 1)
-    {
-        diagnostics << "Expected --workspace-mode project or multi-project.\n";
-        return 2;
-    }
-    const auto workspaceMode =
-        workspaceModeValue == "multi-project" ? treemcp::WorkspaceMode::MultiProject : treemcp::WorkspaceMode::Project;
-    if (call && workspaceMode == treemcp::WorkspaceMode::MultiProject) {
-        diagnostics << "--workspace-mode multi-project is only available over MCP. Use --workspace-root for "
-                    << positional.first() << ".\n";
-        return 2;
-    }
-    const auto sizeText = arguments.value(fileSizeOption);
-    bool validSize = false;
-    const auto maxFileBytes = sizeText.toLongLong(&validSize);
-    if (arguments.values(fileSizeOption).size() != 1 || !validSize ||
-        !std::all_of(sizeText.cbegin(), sizeText.cend(), [](QChar c) { return c >= '0' && c <= '9'; }) ||
-        maxFileBytes < treemcp::MAX_FILE_BYTES || maxFileBytes > treemcp::FILE_SIZE_CEILING)
-    {
-        diagnostics << "Expected --max-file-size once, between " << treemcp::MAX_FILE_BYTES << " and "
-                    << treemcp::FILE_SIZE_CEILING << " bytes.\n";
-        return 2;
-    }
-    bool validWorkers = false;
-    const int workers = arguments.value(workersOption).toInt(&validWorkers);
-    if (!validWorkers || workers < 1 || workers > treemcp::WorkerCount::MAX_WORKERS) {
-        diagnostics << "Expected --batch-workers or --workers between 1 and " << treemcp::WorkerCount::MAX_WORKERS
-                    << ".\n";
-        return 2;
-    }
-    bool validBatchQueries = false;
-    const int maxBatchQueries = arguments.value(batchQueriesOption).toInt(&validBatchQueries);
-    if (!validBatchQueries || maxBatchQueries < 1 || maxBatchQueries > treemcp::Tools::MAX_BATCH_QUERIES) {
-        diagnostics << "Expected --max-batch-queries between 1 and " << treemcp::Tools::MAX_BATCH_QUERIES << ".\n";
-        return 2;
-    }
-    if (!arguments.isSet(selfCheckOption)) {
-        QStringList baseNames;
-        if (arguments.isSet(ignoreDirOption)) {
-            baseNames = arguments.values(ignoreDirOption);
-        } else if (!arguments.isSet(noDefaultIgnoreOption)) {
-            baseNames = defaultIgnored;
-        }
-        QSet<QString> ignoredDirectories(baseNames.cbegin(), baseNames.cend());
-        for (const auto& name : arguments.values(addIgnoreDirOption)) {
-            ignoredDirectories.insert(name);
-        }
-        for (const auto& name : arguments.values(removeIgnoreDirOption)) {
-            ignoredDirectories.remove(name);
-        }
-        if (call) {
-            try {
-                if (!search) {
-                    if (const int error = readArguments(arguments.value(toolArgsOption), request, diagnostics)) {
-                        return error;
-                    }
-                }
-                return runCall(
-                    search ? QStringLiteral("symbol_search") : positional.at(1),
-                    request,
-                    arguments.value(workspaceOption),
-                    std::move(ignoredDirectories),
-                    maxFileBytes,
-                    workers,
-                    maxBatchQueries,
-                    diagnostics);
-            } catch (const std::exception& error) {
-                diagnostics << "Tool execution failed: " << error.what() << '\n';
-                return 1;
-            } catch (...) {
-                diagnostics << "Tool execution failed.\n";
-                return 1;
-            }
-        }
-        treemcp::Workspace workspace { arguments.value(workspaceOption), std::move(ignoredDirectories) };
-        workspace.maxFileBytes = maxFileBytes;
-        if (workspace.root->kind() != treemcp::NodeKind::Directory) {
-            diagnostics << "Cannot open workspace root directory.\n";
-            return 2;
-        }
-        return treemcp::StdioServer::run(application, workspace, workers, maxBatchQueries, {}, workspaceMode);
-    }
+    return treemcp::StdioServer::run(application, workspace, workers, maxBatchQueries, {}, workspaceMode);
+}
 
-    QTimer::singleShot(0, &application, []() {
-        const QStringList failures = treemcp::SelfCheck::run();
-        QTextStream report(stderr);
-        if (!failures.isEmpty()) {
-            report << failures.join(QLatin1Char('\n')) << '\n';
-            QCoreApplication::exit(1);
-            return;
-        }
-        report << "Self-check passed: Qt " << qVersion() << ", Tree-sitter and all registered grammars.\n";
-        QCoreApplication::exit(0);
-    });
-    return application.exec();
+} // namespace
+
+int main(int argc, char* argv[])
+{
+    // Qt caches this setting on the first regex compilation. Keep glob matching
+    // in the interpreter even if the parent process explicitly enabled the JIT.
+    if (!qputenv("QT_ENABLE_REGEXP_JIT", QByteArrayLiteral("0"))) {
+        std::fputs("Cannot disable the Qt regular expression JIT.\n", stderr);
+        return 1;
+    }
+    treemcp::installParseBudget();
+    QCoreApplication application(argc, argv);
+    QCoreApplication::setApplicationName(QStringLiteral("treemcp"));
+    QCoreApplication::setApplicationVersion(QString::fromLatin1(treemcp::VERSION));
+
+    return CommandLine().run(application, argc, argv);
 }

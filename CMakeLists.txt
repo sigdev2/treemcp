@@ -56,11 +56,15 @@ add_library(treemcp_core STATIC
     src/search/References.cpp
     src/search/QueryExplanation.cpp
     src/search/Definitions.cpp
+    src/search/DefinitionQueries.cpp
     src/search/DeclarationSelector.cpp
     src/search/DeclarationSource.cpp
     src/search/FileGroup.cpp
     src/search/CallGraph.cpp
+    src/search/GraphBindings.cpp
+    src/search/GraphCollector.cpp
     src/search/GraphIndex.cpp
+    src/search/GraphResolver.cpp
     src/search/ModulePaths.cpp
     src/search/ModuleImports.cpp
     src/search/Repository.cpp

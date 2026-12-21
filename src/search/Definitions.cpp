@@ -1,73 +1,13 @@
 #include "Definitions.hpp"
 
+#include "DefinitionQueries.hpp"
 #include "FileSkeleton.hpp"
-#include "GrammarRules.hpp"
 #include "Matches.hpp"
 #include "SingleFile.hpp"
 
 #include <algorithm>
-#include <map>
-#include <mutex>
 
 namespace treemcp::Definitions {
-
-// Each query captures one spelling. Other kinds share the streaming
-// declaration extractor so scopes and headers agree with outline and calls.
-QString pattern(const QString& language, const QString& kind, bool details)
-{
-    if (GrammarRules::handles(language)) {
-        return {};
-    }
-    if (language == "python") {
-        if (kind == "type") {
-            return "(type_alias_statement left: (type (identifier) @name))";
-        }
-        if (kind == "variable") {
-            return "(assignment left: (identifier) @name)";
-        }
-        if (kind == "import") {
-            return "(import_statement name: (dotted_name) @name) "
-                   "(import_from_statement name: (dotted_name) @name) "
-                   "(future_import_statement name: (dotted_name) @name) "
-                   "(aliased_import alias: (identifier) @name)";
-        }
-        if (!details && kind == "function") {
-            return "(function_definition name: (identifier) @name)";
-        }
-        if (!details && kind == "class") {
-            return "(class_definition name: (identifier) @name)";
-        }
-    } else if (kind == "import") {
-        if (language == "cpp" || language == "c") {
-            return "(preproc_include path: (_) @name)";
-        }
-        if (language == "go") {
-            return "(import_spec path: (_) @name)";
-        }
-        if (language == "rust") {
-            return "(use_declaration argument: (_) @name)";
-        }
-        if (language == "java") {
-            return "(import_declaration [(identifier) (scoped_identifier)] @name)";
-        }
-        return "(import_statement source: (string) @name)";
-    } else if (kind == "variable") {
-        if (language == "go") {
-            // Only the first const name has a field in this grammar. Values
-            // are nested in expression_list, outside the direct children.
-            return "(var_spec name: (identifier) @name) (const_spec (identifier) @name) "
-                   "(short_var_declaration left: (expression_list (identifier) @name))";
-        }
-        if (language == "rust") {
-            return "(let_declaration pattern: (identifier) @name) (const_item name: (identifier) @name) "
-                   "(static_item name: (identifier) @name)";
-        }
-        if (language != "cpp" && language != "c") {
-            return "(variable_declarator name: (identifier) @name)";
-        }
-    }
-    return {};
-}
 
 bool accepts(const QString& kind, const Declaration& decl)
 {
@@ -87,42 +27,7 @@ bool accepts(const QString& kind, const Declaration& decl)
     return kind == decl.kind;
 }
 
-namespace {
-
-// The key space is limited to the bundled grammars and fixed strings from
-// pattern(). No client query, filter, capture or cursor enters this table.
-const CompiledQuery*
-    builtinQuery(const TSLanguage* grammar, const QString& source, const SearchStop& stop, QString& error)
-{
-    static std::mutex mutex;
-    static std::map<const TSLanguage*, std::map<QString, CompiledQuery>> templates;
-    {
-        std::lock_guard lock(mutex);
-        const auto& queries = templates[grammar];
-        const auto found = queries.find(source);
-        if (found != queries.end()) {
-            return &found->second;
-        }
-    }
-
-    // Compile outside the lock. Concurrent first users may race to publish
-    // the same immutable query. Map insertions preserve existing addresses.
-    CompiledQuery query;
-    const auto result = query.compile(grammar, source, stop);
-    if (const auto* diagnostic = std::get_if<QueryDiagnostic>(&result)) {
-        error = diagnostic->message;
-        return nullptr;
-    }
-    if (std::get<QueryStatus>(result) == QueryStatus::Interrupted) {
-        return nullptr;
-    }
-    std::lock_guard lock(mutex);
-    return &templates[grammar].try_emplace(source, std::move(query)).first->second;
-}
-
-} // namespace
-
-Search::Search(const QJsonObject& plan, const TSLanguage* grammar, const SearchStop& observer) :
+Search::Search(const QJsonObject& plan, const LanguageDefinition& grammar, const SearchStop& observer) :
         options(plan),
         stop(observer),
         filter(plan.value("name").toString()),
@@ -134,18 +39,12 @@ Search::Search(const QJsonObject& plan, const TSLanguage* grammar, const SearchS
         explicitRanges(plan.value("explicitRanges").toBool()),
         maxMatches(plan.value("maxMatches").toInt())
 {
-    const auto language = plan.value("language").toString();
+    const bool needDeclaration =
+        details || explicitRanges || !owner.isEmpty() || !qualified.isEmpty() || plan.value("documentation").toBool();
     for (const auto kind : plan.value("kinds").toArray()) {
         auto& item = items.emplace_back();
         item.kind = kind.toString();
-        const auto source = pattern(
-            language,
-            item.kind,
-            details || explicitRanges || !owner.isEmpty() || !qualified.isEmpty() ||
-                plan.value("documentation").toBool());
-        if (!source.isEmpty()) {
-            item.query = builtinQuery(grammar, source, stop, item.error);
-        }
+        item.query = DefinitionQueries::lookup(grammar, item.kind, needDeclaration, stop, item.error);
     }
 }
 
@@ -189,8 +88,7 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
     if (std::any_of(items.begin(), items.end(), declaration)) {
         const auto wanted = [&](const Declaration& decl) {
             if (!ownerPrefix.isEmpty() &&
-                (decl.qualified.size() != ownerPrefix.size() + decl.name.size() ||
-                 !decl.qualified.startsWith(ownerPrefix)))
+                (decl.localOffset() != ownerPrefix.size() || !decl.qualified.startsWith(ownerPrefix)))
             {
                 return false;
             }

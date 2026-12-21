@@ -10,6 +10,8 @@
 
 namespace treemcp::Graph {
 
+inline constexpr int MAX_DEPTH = 96;
+
 struct Target {
     QString domain;
     QString name;
@@ -22,7 +24,7 @@ struct Bindings {
     qsizetype namePrefix = 0;
     bool namespaceScope = false;
     bool exported = false;
-    QHash<QString, uint32_t> shadowed; // Native locals hide outer names from the declaration onwards.
+    QHash<QString, uint32_t> shadowed; // First byte where each binding hides an outer name.
     QSet<QString> pythonClasses;
     QHash<QString, Target> imports;
 };
@@ -38,6 +40,7 @@ struct File {
 struct Function {
     qsizetype file;
     QString name;
+    qsizetype localOffset;
     TSRange range;
     bool dynamic;
     bool internal;
@@ -48,6 +51,13 @@ struct Function {
     bool singleton = false;
     QString testKind {};
     bool synthetic = false;
+    QString originalLocal {};
+
+    // A conversion operator can contain scope separators in its local spelling.
+    QStringView localName() const
+    {
+        return originalLocal.isEmpty() ? QStringView(name).sliced(localOffset) : QStringView(originalLocal);
+    }
 };
 
 struct Site {

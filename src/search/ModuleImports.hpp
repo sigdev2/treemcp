@@ -27,6 +27,7 @@ struct Import {
     bool typeOnly = false;
     bool sideEffect = false;
     qsizetype destination = -1;
+    bool suppressed = false; // Redundant Python origin or submodule fallback.
 
     QString resolution() const;
 };

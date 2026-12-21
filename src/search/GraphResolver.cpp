@@ -1,0 +1,316 @@
+#include "GraphIndex.hpp"
+
+#include "ModulePaths.hpp"
+
+#include <utility>
+
+namespace treemcp::Graph {
+namespace {
+
+// A domain is a module, Java package, Go directory/package or native
+// linkage scope. A bare Python or script name never searches other files.
+struct Symbols {
+    using Key = std::pair<QString, QString>;
+    using Candidates = QList<qsizetype>;
+    QHash<Key, Candidates> global;
+    QHash<Key, Candidates> rubySingletons;
+    QHash<Key, Candidates> local;
+    QHash<Key, Candidates> byStem;
+    QHash<QString, Candidates> kotlinPaths;
+    QHash<QString, const File*> scriptPaths, scriptStems;
+    QHash<std::pair<qsizetype, QString>, Candidates> nested;
+
+    explicit Symbols(const Index& index)
+    {
+        if (index.script) {
+            for (const auto& file : index.files) {
+                scriptPaths.insert(file.path, &file);
+                scriptStems.insert(file.scriptStem, scriptStems.contains(file.scriptStem) ? nullptr : &file);
+            }
+        }
+        for (qsizetype i = 0; i < index.functions.size() && !index.stop.requested(); ++i) {
+            const auto& fn = index.functions.at(i);
+            if (fn.synthetic) {
+                continue;
+            }
+            const auto& file = index.files.at(fn.file);
+            if (!fn.selfName.isEmpty()) {
+                nested[{ fn.bodyScope, fn.selfName }].append(i);
+            }
+            if (fn.declaredIn >= 0) {
+                // Strip the enclosing lexical scope. A local class still owns its methods.
+                nested[{ fn.declaredIn, fn.name.mid(index.scopes.at(fn.declaredIn).namePrefix) }].append(i);
+            } else if (index.language == "ruby" && fn.singleton) {
+                rubySingletons[{ file.domain, fn.name }].append(i);
+            } else if (fn.internal) {
+                local[{ file.path, fn.name }].append(i);
+            } else {
+                global[{ file.domain, fn.name }].append(i);
+                if (index.script) {
+                    byStem[{ file.scriptStem, fn.name }].append(i);
+                } else if (index.language == "kotlin") {
+                    // An imported path can contain both a package and an object.
+                    // Keep all matching declarations in a shared candidate list.
+                    const auto path = file.domain == "." ? fn.name : file.domain + "." + fn.name;
+                    kotlinPaths[path].append(i);
+                }
+            }
+        }
+    }
+};
+
+// Each lookup proceeds from the innermost lexical scope to the file.
+// A binding can stop the search even when it has no resolvable target.
+class Resolution {
+public:
+    Resolution(const Index& data, const Symbols& table, Site& call) :
+            index(data),
+            symbols(table),
+            site(call),
+            caller(data.functions.at(call.caller)),
+            file(data.files.at(caller.file)),
+            language(data.language),
+            spelling(call.lookupName())
+    {
+        if (language == "php") {
+            spelling.replace("::", ".").replace('\\', '.');
+        }
+
+        head = spelling.section(index.separator, 0, 0);
+        dotted = spelling.contains('.');
+        classCall = dotted || (language == "ruby" && caller.singleton);
+    }
+
+    void run()
+    {
+        for (auto id = site.scope; id >= 0; id = index.scopes.at(id).parent) {
+            if (resolveScope(id)) {
+                break;
+            }
+        }
+        classify();
+    }
+
+private:
+    const Index& index;
+    const Symbols& symbols;
+    Site& site;
+    const Function& caller;
+    const File& file;
+    const QString& language;
+    QString spelling;
+    QString head;
+    bool dotted;
+    bool classCall;
+
+    void lookup(const QString& domain, const QString& name)
+    {
+        if (language == "ruby" && classCall) {
+            site.candidates = symbols.rubySingletons.value({ domain, name });
+            return;
+        }
+        if (index.native || (index.script && domain == file.domain)) {
+            site.candidates = symbols.local.value({ file.path, name });
+        }
+        if (site.candidates.isEmpty()) {
+            site.candidates = symbols.global.value({ domain, name });
+        }
+        if (language == "kotlin" && site.candidates.isEmpty() && name.contains('.')) {
+            const auto split = name.lastIndexOf('.');
+            site.candidates = symbols.global.value({ domain, name.left(split) + ".companion" + name.mid(split) });
+        }
+    }
+
+    bool resolveScope(qsizetype id)
+    {
+        const auto& bindings = index.scopes.at(id);
+        if ((language != "java" || dotted) && bindings.shadowed.value(head, UINT32_MAX) <= site.range.start_byte) {
+            site.reason = dotted ? "dynamic" : "shadowed";
+            return true;
+        }
+        // A Python class binds the entire prefix, including earlier dotted imports.
+        // Keep explicit class method paths available in the declaring scope.
+        if (language == "python" && bindings.pythonClasses.contains(head)) {
+            if (!dotted) {
+                site.reason = "shadowed";
+            } else if (id == file.scope) {
+                lookup(file.domain, spelling);
+            } else {
+                site.candidates = symbols.nested.value({ id, spelling });
+            }
+            return true;
+        }
+        if (id != file.scope) {
+            if (!bindings.imports.contains(head)) {
+                site.candidates = symbols.nested.value({ id, spelling });
+                if (bindings.namespaceScope && site.candidates.isEmpty()) {
+                    lookup(file.domain, caller.name.left(bindings.namePrefix) + spelling);
+                }
+            }
+            if (!site.candidates.isEmpty()) {
+                return true;
+            }
+        }
+        if (!bindings.imports.isEmpty() && resolveImport(bindings, id)) {
+            return true;
+        }
+        if (id != file.scope) {
+            return false;
+        }
+        resolveFile();
+        return true;
+    }
+
+    bool resolveImport(const Bindings& bindings, qsizetype id)
+    {
+        auto imported = bindings.imports.constFind(head);
+        auto prefixLength = head.size();
+        if (dotted && (language == "python" || language == "haskell")) {
+            auto prefix = spelling;
+            for (int depth = 0; depth < MAX_DEPTH && prefix.contains('.'); ++depth) {
+                prefix.truncate(prefix.lastIndexOf('.'));
+                imported = bindings.imports.constFind(prefix);
+                if (imported != bindings.imports.cend()) {
+                    prefixLength = prefix.size();
+                    break;
+                }
+            }
+        }
+
+        if (imported == bindings.imports.cend()) {
+            return false;
+        }
+        // A conditional rebinding can leave either the import or a
+        // same-scope definition active after the module has loaded.
+        if (imported->conditional &&
+            (id == file.scope ? symbols.global.contains({ file.domain, head }) : symbols.nested.contains({ id, head })))
+        {
+            site.reason = "shadowed";
+            return true;
+        }
+        auto name = imported->name + spelling.mid(prefixLength);
+        if (name.startsWith('.')) {
+            name.remove(0, 1);
+        }
+        if (language == "kotlin") {
+            site.candidates = symbols.kotlinPaths.value(name);
+            if (site.candidates.isEmpty() && name.contains('.')) {
+                site.candidates = symbols.kotlinPaths.value(name.insert(name.lastIndexOf('.'), ".companion"));
+            }
+        } else if (index.script) {
+            resolveScript(*imported, name, prefixLength);
+        } else {
+            lookup(imported->domain, name);
+            // "from pkg import sub" can name a submodule rather than a class.
+            if (language == "python" && site.candidates.isEmpty() && !imported->name.isEmpty() && dotted) {
+                const auto submodule = imported->domain + "/" + imported->name;
+                lookup(submodule, spelling.mid(prefixLength + 1));
+            }
+        }
+        return true;
+    }
+
+    void resolveScript(const Target& imported, QString name, qsizetype prefixLength)
+    {
+        const auto* moduleFile = imported.inferExtension ? symbols.scriptStems.value(imported.domain)
+                                                         : symbols.scriptPaths.value(imported.domain);
+        if (moduleFile) {
+            const auto alias = moduleFile->exports.constFind(imported.name);
+            if (alias != moduleFile->exports.cend()) {
+                name = *alias + spelling.mid(prefixLength);
+                site.candidates = symbols.local.value({ moduleFile->path, name });
+            }
+            if (site.candidates.isEmpty()) {
+                site.candidates = symbols.global.value({ moduleFile->path, name });
+            }
+        } else if (imported.inferExtension && symbols.scriptStems.contains(imported.domain)) {
+            // A single exported symbol cannot disambiguate multiple modules.
+            site.candidates = symbols.byStem.value({ imported.domain, name });
+            if (site.candidates.size() < 2) {
+                site.candidates.clear();
+                site.reason = "dynamic";
+            }
+        }
+    }
+
+    void resolveFile()
+    {
+        if (spelling.startsWith("::")) {
+            lookup(file.domain, spelling.mid(2));
+            return;
+        }
+        if (language == "rust" && spelling.startsWith("crate::")) {
+            lookup(file.domain, spelling.mid(7));
+            return;
+        }
+        if (index.native || language == "java" || language == "rust" || index.useHeaders) {
+            resolveEnclosing();
+        }
+        if (site.candidates.isEmpty() && site.reason.isEmpty()) {
+            lookup(file.domain, spelling);
+        }
+        if (language == "rust" && site.candidates.isEmpty() && spelling.contains("::")) {
+            lookup(ModulePaths::directory(file.path) + head, spelling.section("::", 1));
+        }
+    }
+
+    void resolveEnclosing()
+    {
+        // Skip the entire local name, including separators inside C++ conversion operators.
+        const auto& separator = index.separator;
+        auto prefix = caller.name.left(caller.localOffset);
+        for (int depth = 0; depth < MAX_DEPTH && prefix.contains(separator); ++depth) {
+            prefix.truncate(prefix.lastIndexOf(separator));
+            const auto qualified = prefix + separator + spelling;
+            if (index.native && index.fields.contains(qualified)) {
+                site.reason = "shadowed";
+                break;
+            }
+            // PHP f() does not call a method. A qualified static call
+            // is handled above or by the enclosing namespace.
+            if (language == "php" && !dotted && prefix == caller.name.section('.', 0, -2) &&
+                (caller.instanceOnly || caller.singleton))
+            {
+                continue;
+            }
+            lookup(file.domain, qualified);
+            if (!site.candidates.isEmpty()) {
+                break;
+            }
+        }
+    }
+
+    void classify()
+    {
+        if (site.candidates.size() > 1) {
+            site.reason = "multipleDefinitions";
+        } else if (site.candidates.size() == 1) {
+            const auto& target = index.functions.at(site.candidates.constFirst());
+            if (target.dynamic || (target.instanceOnly && (classCall || language == "php")) ||
+                (target.singleton && !classCall))
+            {
+                site.candidates.clear();
+                site.reason = "dynamic";
+            }
+        } else if (site.reason.isEmpty()) {
+            site.reason = dotted ? "dynamic" : "notFound";
+        }
+    }
+};
+
+} // namespace
+
+void Index::resolve()
+{
+    const Symbols symbols(*this);
+    for (auto& site : sites) {
+        if (stop.requested()) {
+            return;
+        }
+        if (site.reason.isEmpty()) {
+            Resolution(*this, symbols, site).run();
+        }
+    }
+}
+
+} // namespace treemcp::Graph

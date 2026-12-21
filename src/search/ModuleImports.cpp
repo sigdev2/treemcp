@@ -130,6 +130,10 @@ private:
         const auto origin = field(node, "module_name");
         const auto name = text(origin);
         const auto base = pythonModule(file.path, name);
+        if (!base) {
+            add(origin, "from", {});
+            return;
+        }
         const bool from = !ts_node_is_null(origin);
         const bool relativeOnly = from && name.startsWith('.') && name.count('.') == name.size();
         // Resolve a named origin once. If it has no provider, any of the
@@ -140,16 +144,16 @@ private:
                 return;
             }
             parent = index.imports.size();
-            add(origin, "from", "python:" + base, !name.startsWith('.'));
+            add(origin, "from", "python:" + *base, !name.startsWith('.'));
             if (index.full) {
                 return;
             }
         }
-        const auto prefix = base.isEmpty() ? QString() : base + "/";
+        const auto prefix = base->isEmpty() ? QString() : *base + "/";
         children(node, [&](TSNode child, std::string_view key) {
             if (key == "name") {
                 const auto part = typeOf(child) == "aliased_import" ? field(child, "name") : child;
-                const auto path = pythonModule(file.path, text(part));
+                const auto path = text(part).replace('.', '/');
                 add(part, from ? "from" : "import", "python:" + prefix + path, !from, parent);
             }
             return !index.full && !index.stop.requested();
@@ -399,16 +403,16 @@ void Index::resolve()
         if (item.parentImport >= 0) {
             auto& parent = imports[item.parentImport];
             if (parent.destination != -1 || item.destination == -1) {
-                item.lookup.clear();
+                item.suppressed = true;
             } else {
-                parent.lookup.clear();
+                parent.suppressed = true;
             }
         }
     }
     if (rust) {
         resolveRust(*this);
     }
-    imports.removeIf([](const Import& item) { return item.kind == "from" && item.lookup.isEmpty(); });
+    imports.removeIf([](const Import& item) { return item.suppressed; });
 }
 
 } // namespace treemcp::ModuleImports

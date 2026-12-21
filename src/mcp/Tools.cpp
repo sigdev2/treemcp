@@ -35,9 +35,8 @@ QJsonArray textContent(const QString& text)
     return { QJsonObject { { "type", "text" }, { "text", text } } };
 }
 
-QString validateArguments(const QJsonObject& schema, QJsonObject& arguments)
+QString validateShape(const QJsonObject& schema, const QJsonObject& properties, const QJsonObject& arguments)
 {
-    const QJsonObject properties = schema.value("properties").toObject();
     for (auto it = arguments.begin(); it != arguments.end(); ++it) {
         if (!properties.contains(it.key())) {
             QString key = it.key().left(80);
@@ -68,6 +67,80 @@ QString validateArguments(const QJsonObject& schema, QJsonObject& arguments)
             return QStringLiteral("Select exactly one source input");
         }
     }
+    return {};
+}
+
+bool withinTextLimit(const QJsonObject& spec, const QJsonValue& value)
+{
+    if (!spec.contains("x-maxUtf8Bytes")) {
+        return true;
+    }
+    const auto bytes = value.toString().toUtf8().size();
+    return bytes >= spec.value("minLength").toInt() && bytes <= spec.value("x-maxUtf8Bytes").toInt();
+}
+
+QString validateString(const QString& key, const QJsonObject& spec, const QJsonValue& value)
+{
+    if (!value.isString()) {
+        return QStringLiteral("Invalid value for %1").arg(key);
+    }
+    const auto allowed = spec.value("enum").toArray();
+    if (!allowed.isEmpty() && !allowed.contains(value)) {
+        QStringList choices;
+        for (const auto choice : allowed) {
+            choices.append(choice.toString());
+        }
+        return QStringLiteral("Invalid value for %1. Expected one of %2").arg(key, choices.join(", "));
+    }
+    if (!withinTextLimit(spec, value)) {
+        return QStringLiteral("%1 is outside its UTF-8 byte limit").arg(key);
+    }
+    return {};
+}
+
+QString validateArguments(const QJsonObject& schema, QJsonObject& arguments);
+
+QString validateList(const QString& key, const QJsonObject& spec, const QJsonValue& value, QJsonObject& arguments)
+{
+    const auto entries = value.toArray();
+    if (!value.isArray() || entries.size() < spec.value("minItems").toInt() ||
+        entries.size() > spec.value("maxItems").toInt())
+    {
+        return QStringLiteral("Invalid list for %1").arg(key);
+    }
+    QJsonArray validated;
+    const auto item = spec.value("items").toObject();
+    const bool objects = item.value("type") == "object";
+    const auto allowed = item.value("enum").toArray();
+    for (const auto entry : entries) {
+        if (objects) {
+            if (!entry.isObject()) {
+                return QStringLiteral("Expected an object in %1").arg(key);
+            }
+            auto object = entry.toObject();
+            const QString error = validateArguments(item, object);
+            if (!error.isEmpty()) {
+                return error;
+            }
+            validated.append(object);
+        } else if (
+            !entry.isString() || (!allowed.isEmpty() && !allowed.contains(entry)) || !withinTextLimit(item, entry))
+        {
+            return QStringLiteral("Invalid entry for %1").arg(key);
+        }
+    }
+    if (objects) {
+        arguments.insert(key, validated);
+    }
+    return {};
+}
+
+QString validateArguments(const QJsonObject& schema, QJsonObject& arguments)
+{
+    const QJsonObject properties = schema.value("properties").toObject();
+    if (const auto error = validateShape(schema, properties, arguments); !error.isEmpty()) {
+        return error;
+    }
     const QJsonArray required = schema.value("required").toArray();
     for (auto it = properties.begin(); it != properties.end(); ++it) {
         const QString key = it.key();
@@ -93,56 +166,12 @@ QString validateArguments(const QJsonObject& schema, QJsonObject& arguments)
                 return QStringLiteral("Expected boolean for %1").arg(key);
             }
         } else if (spec.value("type") == "array") {
-            const auto entries = value.toArray();
-            if (!value.isArray() || entries.size() < spec.value("minItems").toInt() ||
-                entries.size() > spec.value("maxItems").toInt())
-            {
-                return QStringLiteral("Invalid list for %1").arg(key);
-            }
-            QJsonArray validated;
-            const auto item = spec.value("items").toObject();
-            for (const auto entry : entries) {
-                if (item.value("type") == "object") {
-                    if (!entry.isObject()) {
-                        return QStringLiteral("Expected an object in %1").arg(key);
-                    }
-                    auto object = entry.toObject();
-                    const QString error = validateArguments(item, object);
-                    if (!error.isEmpty()) {
-                        return error;
-                    }
-                    validated.append(object);
-                    continue;
-                }
-                const auto allowed = item.value("enum").toArray();
-                const auto bytes = entry.toString().toUtf8().size();
-                if (!entry.isString() || (!allowed.isEmpty() && !allowed.contains(entry)) ||
-                    (item.contains("x-maxUtf8Bytes") &&
-                     (bytes < item.value("minLength").toInt() || bytes > item.value("x-maxUtf8Bytes").toInt())))
-                {
-                    return QStringLiteral("Invalid entry for %1").arg(key);
-                }
-            }
-            if (item.value("type") == "object") {
-                arguments.insert(key, validated);
+            if (const auto error = validateList(key, spec, value, arguments); !error.isEmpty()) {
+                return error;
             }
         } else if (spec.value("type") == "string") {
-            if (!value.isString()) {
-                return QStringLiteral("Invalid value for %1").arg(key);
-            }
-            const auto allowed = spec.value("enum").toArray();
-            if (!allowed.isEmpty() && !allowed.contains(value)) {
-                QStringList choices;
-                for (const auto choice : allowed) {
-                    choices.append(choice.toString());
-                }
-                return QStringLiteral("Invalid value for %1. Expected one of %2").arg(key, choices.join(", "));
-            }
-            if (spec.contains("x-maxUtf8Bytes")) {
-                const qsizetype bytes = value.toString().toUtf8().size();
-                if (bytes < spec.value("minLength").toInt() || bytes > spec.value("x-maxUtf8Bytes").toInt()) {
-                    return QStringLiteral("%1 is outside its UTF-8 byte limit").arg(key);
-                }
+            if (const auto error = validateString(key, spec, value); !error.isEmpty()) {
+                return error;
             }
         } else {
             const int integer = value.toInt(-1);

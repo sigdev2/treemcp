@@ -36,18 +36,21 @@ QJsonObject DeclarationSelector::candidate(const QString& qualified, const QStri
              { "startByte", qint64 { range.start_byte } } };
 }
 
-DeclarationSelector::DeclarationSelector(const QJsonObject& options, const QString& delimiter) :
-        separator(delimiter),
+DeclarationSelector::DeclarationSelector(const QJsonObject& options) :
         target(options.value("target").toString()),
         signature(options.value("signature").toString()),
         start(options.value("startByte").toInt(-1))
 {
 }
 
-void DeclarationSelector::consider(qsizetype id, const QString& qualified, const TSRange& declaration)
+void DeclarationSelector::consider(
+    qsizetype id,
+    const QString& qualified,
+    QStringView local,
+    const TSRange& declaration)
 {
     if ((start < 0 || declaration.start_byte == static_cast<uint32_t>(start)) &&
-        (target == qualified || target == qualified.section(separator, -1)))
+        (target == qualified || target == local))
     {
         collision |= offsets.contains(declaration.start_byte);
         offsets.insert(declaration.start_byte, { id, qualified });

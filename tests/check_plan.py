@@ -140,6 +140,26 @@ def check_outlines(root, call, search):
     assert call(args, "partial")["evidence"]["results"][0]["status"] == "failed"
 
 
+def check_defaults(call, graph, outline):
+    # Check implicit and explicit values on both sides of every shared option.
+    defaults = [
+        (graph, "depth", 1, 2),
+        (dict(graph, operation="tests"), "depth", 3, 1),
+        (dict(operation="dependencies", scope="src", file="src/a.py"), "direction", "forward", "reverse"),
+        (dict(operation="repository_map", scope="src"), "maxEntries", 10, 5),
+        (outline, "maxEntries", 256, 5),
+        (dict(outline, operation="node_at", startByte=0), "maxTextBytes", 0, 10),
+        (dict(outline, operation="source", target="run"), "maxTextBytes", 4096, 10),
+        (dict(outline, documentation=True), "maxDocBytes", 256, 10),
+    ]
+    for args, field, default, explicit in defaults:
+        preview = dict(args, dryRun=True)
+        assert call(preview, "planned")["plan"][field] == default
+        assert call({**preview, field: explicit}, "planned")["plan"][field] == explicit
+    for args in (outline, dict(outline, missingDocs=True)):
+        assert "maxDocBytes" not in call(dict(args, dryRun=True), "planned")["plan"]
+
+
 def check(binary, root, request):
     def call(args, status):
         result = request("tools/call", {"name": "symbol_search", "arguments": dict(args, projectRoot=str(root))})
@@ -157,6 +177,7 @@ def check(binary, root, request):
     both = dict(names, kinds=["class", "function"])
     outline = dict(operation="outline", file="src/a.py", language="python")
     graph = dict(operation="callers", language="cpp", target="seal", file="flow/vault.h", scope=["flow"])
+    check_defaults(call, graph, outline)
     for args in [dict(names, file="src/a.py"), dict(names, scope=["../outside"]), dict(names, include=["src/"]),
                  dict(outline, maxFiles=2), dict(outline, file="."), dict(outline, exclude=["test"]),
                  dict(names, depth=1), dict(names, query="bad"), dict(names, maxMatches=0),

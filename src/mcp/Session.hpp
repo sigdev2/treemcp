@@ -45,16 +45,28 @@ private:
     };
 
     using Clock = std::chrono::steady_clock;
+    struct Resources {
+        int cost;
+        qsizetype outputBytes;
+        int descriptors;
+        bool graph;
+    };
+
+    // Captured by value. Workers never consult the session's project registry.
+    struct ToolCall {
+        QJsonValue id;
+        QString name;
+        QJsonObject args;
+        std::shared_ptr<const ProjectWorkspace> project;
+    };
+
     struct Work {
         std::atomic_bool cancelled = false;
         Clock::time_point deadline;
         Clock::time_point checkStarted;
-        int cost;
-        qsizetype outputBytes;
-        int descriptors;
+        Resources resources;
         FileJobs files;
         std::thread* coordinator = nullptr;
-        bool graph = false;
         bool planned = false;
         bool deadlineSignalled = false;
         bool finalizingDeadline = false;
@@ -76,6 +88,13 @@ private:
         const QJsonObject& args,
         Clock::time_point received,
         qsizetype frameBytes);
+    Resources estimate(const QString& name, const QJsonObject& args, qsizetype frameBytes) const;
+    ProjectResolution checkProject(const ToolCall& call, Work& work);
+    QJsonObject executeCall(const ToolCall& call, Work& work, FileJobs* files, QString& staleId, QByteArray* wire);
+    QJsonObject runInline(const ToolCall& call, Work& work);
+    void reserve(const QJsonValue& id, const std::shared_ptr<Work>& work);
+    std::optional<QJsonObject> launch(const ToolCall& call, const std::shared_ptr<Work>& work);
+    void runWorker(const ToolCall& call, const std::shared_ptr<Work>& work);
     void cancel(const QJsonValue& id);
     void complete(const QJsonValue& id);
     void storeReply(Work& work, QByteArray wire, QJsonObject batchData = {}, QString staleWorkspaceId = {});

@@ -187,7 +187,7 @@ QJsonObject definitions(
     const PreparedGlobs& globs,
     const SearchStop& stop)
 {
-    Definitions::Search search(plan, grammar.language, stop);
+    Definitions::Search search(plan, grammar, stop);
     auto data = scan(plan, workspace, &grammar, globs, stop, search);
     if (data.contains("status")) {
         return data;
@@ -414,34 +414,21 @@ QJsonObject selectInputs(QJsonObject& args, const SearchCatalog::Spec& spec)
     return spec.input == Input::Repository ? QJsonObject {} : selectLanguage(args, spec);
 }
 
-} // namespace
+using Op = SearchCatalog::Operation;
 
-QJsonObject failure(const QString& status, const QString& message)
+QJsonObject invalid(const QString& message)
 {
-    auto data = SearchResult::result(status, status == "failed" ? "inspectError" : "reviseRequest");
-    data.insert("message", message);
-    return data;
+    return failure("invalid", message);
 }
 
-QJsonObject prepare(QJsonObject& args, int batchLimit)
+QJsonObject normalizeFlags(QJsonObject& args)
 {
-    using Op = SearchCatalog::Operation;
-    const auto* spec = SearchCatalog::find(args.value("operation").toString());
-    if (!spec) {
-        return failure("unsupported", "Unsupported symbol_search operation");
-    }
-    const auto op = spec->operation;
-    const bool scope = args.contains("scope");
     if (args.value("missingDocs").toBool()) {
         if (!args.value("documentation").toBool(true) || args.contains("maxDocBytes")) {
             return failure("invalid", "missingDocs requires documentation and omits summaries");
         }
         args.insert("documentation", true);
-    } else if (args.value("documentation").toBool()) {
-        if (!args.contains("maxDocBytes")) {
-            args.insert("maxDocBytes", 256);
-        }
-    } else if (args.contains("maxDocBytes")) {
+    } else if (!args.value("documentation").toBool() && args.contains("maxDocBytes")) {
         return failure("invalid", "maxDocBytes requires documentation");
     }
     if (args.value("breakdown").toBool() || args.contains("minLines") || args.contains("minComplexity") ||
@@ -452,38 +439,82 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
         }
         args.insert("details", true);
     }
-    const bool details = args.value("details").toBool();
-    if (op == Op::Dependencies && !args.contains("direction")) {
-        args.insert("direction", "forward");
-    }
-    if (op == Op::RepositoryMap && !args.contains("maxEntries")) {
-        args.insert("maxEntries", 10);
-    }
-    if (op == Op::Tests && !args.contains("depth")) {
-        args.insert("depth", 3);
-    }
-    if (op == Op::Source && !args.contains("maxTextBytes")) {
-        args.insert("maxTextBytes", 4096);
-    }
-    const auto invalid = [](const QString& message) { return failure("invalid", message); };
+    return {};
+}
+
+QJsonObject applyOptions(QJsonObject& args, Op operation)
+{
     for (const auto& field : SearchCatalog::options()) {
         const auto key = QString::fromLatin1(field.field);
-        const bool scoped = field.requirement == SearchCatalog::Requirement::Scope;
-        const bool detail = field.requirement == SearchCatalog::Requirement::DetailOrOutline && op != Op::Outline &&
-            op != Op::RepositoryMap;
-        if (!field.operations.testFlag(op) || (scoped && !scope) || (detail && !details)) {
+        if (!field.applies(operation, args)) {
             if (args.contains(key)) {
                 return invalid(key + " does not apply to this operation, scope or detail level");
             }
-        } else if (field.defaultValue >= 0 && !args.contains(key)) {
-            args.insert(key, field.defaultValue);
+            continue;
+        }
+        const auto value = field.defaultFor(operation);
+        if (!value.isUndefined() && !args.contains(key)) {
+            args.insert(key, value);
         }
     }
-    if (const auto error = selectInputs(args, *spec); !error.isEmpty()) {
-        return error;
+    return {};
+}
+
+QJsonObject prepareDefinitions(QJsonObject& args, int batchLimit)
+{
+    if ((args.contains("name") && args.contains("prefix")) ||
+        (args.contains("qualifiedName") &&
+         (args.contains("owner") || args.contains("name") || args.contains("prefix"))))
+    {
+        return invalid("Use qualifiedName alone, or combine owner with at most one of name and prefix");
     }
-    args.insert("strategy", QString::fromLatin1(spec->strategy));
-    args.insert("fields", QString::fromLatin1(spec->fields));
+    const auto language = args.value("language").toString();
+    const auto available = QJsonArray::fromStringList(LanguageRegistry::getLanguage(language)->definitionKinds);
+    QJsonArray kinds;
+    const auto selected = args.value("kinds").toArray();
+    for (const auto kind : available) {
+        if (selected.isEmpty() ? (kind == "class" || kind == "function") : selected.contains(kind)) {
+            kinds.append(kind);
+        }
+    }
+    for (const auto kind : selected) {
+        if (!available.contains(kind)) {
+            return failure(
+                "unsupported",
+                QStringLiteral("%1 has no %2 template. Check languages for definitionKinds.")
+                    .arg(language, kind.toString()));
+        }
+    }
+    if (!selected.isEmpty() && selected.size() != kinds.size()) {
+        return invalid("Duplicate definition kind");
+    }
+    if (kinds.size() > batchLimit) {
+        return invalid("Selected kinds exceed max-batch-queries. Specify fewer kinds explicitly");
+    }
+    const bool qualified = args.contains("owner") || args.contains("qualifiedName");
+    const bool bindings =
+        kinds.contains("variable") || kinds.contains("import") || (language == "python" && kinds.contains("type"));
+    if (bindings && (qualified || args.value("missingDocs").toBool())) {
+        return failure(
+            "unsupported",
+            "Owner, qualifiedName and missingDocs require declaration kinds other than variable, import or Python type aliases");
+    }
+    args.insert("kinds", kinds);
+    if (kinds.size() > 1) {
+        args.insert("strategy", "batch_search");
+    }
+    args.insert("templateVersion", Definitions::VERSION);
+    if (args.value("details").toBool()) {
+        args.insert("fields", "signatures");
+    }
+    return {};
+}
+
+QJsonObject selectOutput(QJsonObject& args, const SearchCatalog::Spec& spec, int batchLimit)
+{
+    const auto op = spec.operation;
+    args.insert("strategy", QString::fromLatin1(spec.strategy));
+    args.insert("fields", QString::fromLatin1(spec.fields));
     if (args.value("impact").toBool()) {
         args.insert("fields", "impact");
     }
@@ -499,6 +530,7 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
             return invalid("Source requires a positive maxTextBytes");
         }
     } else if (op == Op::Metrics) {
+        const bool details = args.value("details").toBool();
         if (args.value("totalsOnly").toBool()) {
             if (details) {
                 return invalid("totalsOnly and details cannot both be true");
@@ -512,52 +544,13 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
             return invalid("References require an identifier name");
         }
     } else if (op == Op::Definitions) {
-        if ((args.contains("name") && args.contains("prefix")) ||
-            (args.contains("qualifiedName") &&
-             (args.contains("owner") || args.contains("name") || args.contains("prefix"))))
-        {
-            return invalid("Use qualifiedName alone, or combine owner with at most one of name and prefix");
-        }
-        const auto language = args.value("language").toString();
-        const auto available = QJsonArray::fromStringList(LanguageRegistry::getLanguage(language)->definitionKinds);
-        QJsonArray kinds;
-        const auto selected = args.value("kinds").toArray();
-        for (const auto kind : available) {
-            if (selected.isEmpty() ? (kind == "class" || kind == "function") : selected.contains(kind)) {
-                kinds.append(kind);
-            }
-        }
-        for (const auto kind : selected) {
-            if (!available.contains(kind)) {
-                return failure(
-                    "unsupported",
-                    QStringLiteral("%1 has no %2 template. Check languages for definitionKinds.")
-                        .arg(language, kind.toString()));
-            }
-        }
-        if (!selected.isEmpty() && selected.size() != kinds.size()) {
-            return invalid("Duplicate definition kind");
-        }
-        if (kinds.size() > batchLimit) {
-            return invalid("Selected kinds exceed max-batch-queries. Specify fewer kinds explicitly");
-        }
-        const bool qualified = args.contains("owner") || args.contains("qualifiedName");
-        const bool bindings =
-            kinds.contains("variable") || kinds.contains("import") || (language == "python" && kinds.contains("type"));
-        if (bindings && (qualified || args.value("missingDocs").toBool())) {
-            return failure(
-                "unsupported",
-                "Owner, qualifiedName and missingDocs require declaration kinds other than variable, import or Python type aliases");
-        }
-        args.insert("kinds", kinds);
-        if (kinds.size() > 1) {
-            args.insert("strategy", "batch_search");
-        }
-        args.insert("templateVersion", Definitions::VERSION);
-        if (details) {
-            args.insert("fields", "signatures");
-        }
+        return prepareDefinitions(args, batchLimit);
     }
+    return {};
+}
+
+QJsonObject validatePlan(const QJsonObject& args)
+{
     auto plan = args;
     const bool dry = plan.take("dryRun").toBool();
     plan.remove("projectRoot");
@@ -570,11 +563,40 @@ QJsonObject prepare(QJsonObject& args, int batchLimit)
     return {};
 }
 
+} // namespace
+
+QJsonObject failure(const QString& status, const QString& message)
+{
+    auto data = SearchResult::result(status, status == "failed" ? "inspectError" : "reviseRequest");
+    data.insert("message", message);
+    return data;
+}
+
+QJsonObject prepare(QJsonObject& args, int batchLimit)
+{
+    const auto* spec = SearchCatalog::find(args.value("operation").toString());
+    if (!spec) {
+        return failure("unsupported", "Unsupported symbol_search operation");
+    }
+    if (const auto error = normalizeFlags(args); !error.isEmpty()) {
+        return error;
+    }
+    if (const auto error = applyOptions(args, spec->operation); !error.isEmpty()) {
+        return error;
+    }
+    if (const auto error = selectInputs(args, *spec); !error.isEmpty()) {
+        return error;
+    }
+    if (const auto error = selectOutput(args, *spec, batchLimit); !error.isEmpty()) {
+        return error;
+    }
+    return validatePlan(args);
+}
+
 QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, const SearchStop& stop)
 {
     auto plan = arguments;
     plan.remove("projectRoot");
-    using Op = SearchCatalog::Operation;
     const auto* spec = SearchCatalog::find(plan.value("operation").toString());
     if (!spec) {
         return failure("unsupported", "Unsupported search operation");

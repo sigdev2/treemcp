@@ -17,8 +17,8 @@ public:
     static QString normalize(QJsonObject& args);
     static bool matchesSignature(const QString& text, const QString& signature);
     static QJsonObject candidate(const QString& qualified, const QString& signature, const TSRange& range);
-    DeclarationSelector(const QJsonObject& options, const QString& separator);
-    void consider(qsizetype id, const QString& qualified, const TSRange& declaration);
+    explicit DeclarationSelector(const QJsonObject& options);
+    void consider(qsizetype id, const QString& qualified, QStringView local, const TSRange& declaration);
     static void resolve(
         std::span<DeclarationSelector> selections,
         TSNode root,
@@ -32,7 +32,6 @@ private:
         qsizetype id;
         QString qualified;
     };
-    const QString separator;
     const QString target;
     const QString signature;
     const int start;

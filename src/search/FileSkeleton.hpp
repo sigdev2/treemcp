@@ -26,6 +26,9 @@ struct Declaration {
     TSNode parameters;                    // Parameter list of the native function declarator.
     std::span<const TSNode> equations {}; // Consecutive Haskell equations, including the first.
     TSNode node {};                       // Syntax node for the reported range, including any wrapper.
+
+    // Offset of the local name in the normalized qualified spelling (UTF-16).
+    qsizetype localOffset() const;
 };
 using DeclarationVisitor = std::function<bool(const Declaration&)>;
 // An optional filter runs before rendering the signature and never prunes children.

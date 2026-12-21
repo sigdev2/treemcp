@@ -1,3 +1,4 @@
+#include "DeclarationSource.hpp"
 #include "Definitions.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
@@ -102,19 +103,53 @@ bool definitionTemplates(const TSLanguage* language, const SearchStop& stop)
 #endif
     const std::atomic_bool cancelled = true;
     const SearchStop stopped { cancelled, Clock::time_point::max() };
-    const Definitions::Search interrupted(plan, language, stopped);
+    const Definitions::Search interrupted(plan, *LanguageRegistry::getLanguage("python"), stopped);
     if (interrupted.results().front().query) {
         return false;
     }
     for (const QString& name : { QStringLiteral("alpha"), QStringLiteral("beta") }) {
         plan.insert("name", name);
-        Definitions::Search search(plan, language, stop);
+        Definitions::Search search(plan, *LanguageRegistry::getLanguage("python"), stop);
         if (!search.collect(ts_tree_root_node(tree.get()), source, "example.py").isEmpty()) {
             return false;
         }
         const auto& item = search.results().front();
         if (!item.query || item.partial || item.clipped || !item.error.isEmpty() || item.names.size() != 1 ||
             item.names.first().toObject().value("name") != name) {
+            return false;
+        }
+    }
+#ifdef TREEMCP_WRAP_QUERY
+    if (nativeCalls != before + 1) {
+        return false;
+    }
+#endif
+    return true;
+}
+
+bool sourceTemplates(const TSLanguage* language, const SearchStop& stop)
+{
+    const QByteArray source = "value = 42\n";
+    const auto [tree, error] = parseTree(source, language, stop);
+    if (!tree) {
+        return false;
+    }
+    const auto root = ts_tree_root_node(tree.get());
+    QJsonObject plan { { "language", "python" }, { "kinds", QJsonArray { "variable" } }, { "maxMatches", 1 } };
+#ifdef TREEMCP_WRAP_QUERY
+    const int before = nativeCalls;
+#endif
+    Definitions::Search search(plan, *LanguageRegistry::getLanguage("python"), stop);
+    if (!search.collect(root, source, "bindings.py").isEmpty() || search.results().front().names.size() != 1) {
+        return false;
+    }
+    QJsonObject selector { { "language", "python" }, { "kind", "variable" }, { "target", "value" } };
+    for (int i = 0; i < 16; ++i) {
+        const auto path = QStringLiteral("file%1.py").arg(i);
+        selector.insert("file", path);
+        const auto rows = declarationSources(root, source, { selector }, 128, stop);
+        if (rows.size() != 1 || rows.first().value("status") != "complete" ||
+            rows.first().value("source").toObject().value("path") != path) {
             return false;
         }
     }
@@ -254,7 +289,7 @@ int main()
     const auto* language = LanguageRegistry::getLanguage("python")->language;
     const std::atomic_bool cancelled = false;
     const SearchStop stop { cancelled, Clock::time_point::max() };
-    if (!definitionTemplates(language, stop)) {
+    if (!definitionTemplates(language, stop) || !sourceTemplates(language, stop)) {
         std::fputs("Definition template reuse or request isolation failed\n", stderr);
         return 1;
     }

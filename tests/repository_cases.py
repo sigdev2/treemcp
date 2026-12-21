@@ -185,6 +185,20 @@ def check_languages(root, call):
 
 
 def check_resolution(root, call):
+    write(root, "provider.py", "def fetch(): pass\n")
+    args = dict(operation="dependencies", file="nested/client.py", scope="provider.py", destination="provider.py")
+    for origin in ("...provider import fetch", "... import provider", "....provider import fetch as get"):
+        source = f"from {origin}\n"
+        write(root, "nested/client.py", source)
+        graph = call(args)["evidence"]
+        site, = graph["imports"]
+        assert site["resolution"] == "unresolved" and "destination" not in site, site
+        assert not graph["pathFound"] and not graph["edgePath"] and len(graph["modules"]) == 1
+        assert site["range"] == span(source, origin.split()[0])
+    for origin in ("..provider import fetch", ".. import provider"):
+        write(root, "nested/client.py", f"from {origin}\n")
+        assert call(args)["evidence"]["pathFound"]
+
     # Include tempting local names for external imports and multiple providers
     # for ambiguous ones. Only resolved sites may introduce a new module.
     cases = [

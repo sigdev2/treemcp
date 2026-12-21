@@ -228,7 +228,7 @@ Check depth, coverage and clipping before drawing conclusions.
 | Grammar | Evidence and matching |
 | --- | --- |
 | JavaScript, TypeScript, TSX | Static imports and re-exports with a source literal. Relative paths use exact registered script suffixes or a unique matching stem across selected script files. Bare packages stay external. |
-| Python | Dotted imports, including aliases and relative `from` statements. Match paths from the project root or the importing directory, treating `__init__` as its package. A relative dot alone selects named submodules. If a named origin has no file, try each imported name as a submodule. |
+| Python | Dotted imports, including aliases and relative `from` statements. Match paths from the project root or the importing directory, treating `__init__` as its package. Relative imports can reach the project root. Going above it leaves the import unresolved. A relative dot alone selects named submodules. If a named origin has no file, try each imported name as a submodule. |
 | C, C++ | Quoted includes relative to the including file. Angle brackets indicate system headers. Macro includes stay unresolved. |
 | Ruby, Zig | Literal `require_relative` (optional `.rb`) and relative `@import` of `.zig` files. Other literal requires and package imports stay external. |
 | Go, Haskell | A Go path selects a project-relative directory, with multiple files ambiguous. Haskell uses declared module names before any alias. |
@@ -1123,6 +1123,8 @@ destructuring and catch parameters. It also recognizes Rust bindings in
 `for`, `if let`, `while let` and `match`, Python pattern captures,
 comprehension targets and `with` and `except` aliases. Local class methods
 keep their class qualification.
+A Rust `let` or local Go `:=` or `var` declaration takes effect after its
+initializer. In `let f = f();` the call can resolve to the outer function.
 In Python, a later function definition can replace a same-scope import.
 Conditional rebinding between the two leaves the target unresolved.
 In TypeScript and TSX, `import type` creates no callable bindings. In
@@ -1136,7 +1138,7 @@ default arguments and anonymous callback bodies are outside the graph.
 
 | Grammar | Supported lookup and boundaries |
 | --- | --- |
-| Python | Nested functions, file-level definitions, explicit class qualification, `import` and `from … import` with aliases. Absolute module names start at the workspace root. Relative imports start at the file's directory. The longest matching imported module prefix wins within a scope. Instance calls such as `self.run()` are dynamic. |
+| Python | Nested functions, file-level definitions, explicit class qualification, `import` and `from … import` with aliases. Absolute module names start at the project root. Relative imports start at the file's directory and stay unresolved if they go above the project root. The longest matching imported module prefix wins within a scope. Instance calls such as `self.run()` are dynamic. |
 | C | Direct identifiers across selected files. File-local static definitions take priority in their own file. Function pointers are indirect or shadowed. |
 | C++ | As for C, plus lexical class and namespace prefixes and explicit `::` qualification. Fields can hide free functions. Methods inside conditional directives are inspected across branches. Receiver calls and definitions marked `virtual` are dynamic. No preprocessing, header inclusion, inherited lookup or template instantiation. A virtual declaration elsewhere may be invisible. |
 | Rust | Nested functions, lexical modules, qualified functions in the same file and `modname::function` in a sibling `modname.rs`. `crate::` starts at the current file's top level. No crate loading, traits, `use` expansion or receiver dispatch. |

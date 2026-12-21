@@ -621,6 +621,89 @@ def binding_cases(root, call):
     assert links(graph("patterns.py")) == [("run", "leaf")]
 
 
+def python_import_boundary(root, call):
+    write(root, "provider.py", "def fetch(): pass\n")
+    file = "nested/client.py"
+    for origin, spelling in [("...provider import fetch", "fetch"), ("... import provider", "provider.fetch"),
+                             ("....provider import fetch as get", "get")]:
+        source = f"from {origin}\ndef run(): {spelling}()\n"
+        write(root, file, source)
+        outgoing = call(dict(file=file, target="run", scope="provider.py"))
+        edges(outgoing, ["run"], [])
+        site, = outgoing["evidence"]["unresolved"]
+        assert site["spelling"] == spelling and site["range"] == span(source, spelling + "()")
+        incoming = call(dict(operation="callers", file="provider.py", target="fetch", scope=file),
+                        "complete" if spelling.endswith("fetch") else "empty")
+        edges(incoming, ["fetch"], [])
+    # Ascending exactly to the project root is allowed, including a dot-only origin.
+    for origin, spelling in [("..provider import fetch", "fetch"), (".. import provider", "provider.fetch")]:
+        source = f"from {origin}\ndef run(): {spelling}()\n"
+        write(root, file, source)
+        edges(call(dict(file=file, target="run", scope="provider.py")), ["run", "fetch"],
+              [(0, 1, spelling, span(source, spelling + "()"))])
+
+
+def initializer_visibility(root, call):
+    cases = [
+        ("rs", "fn leaf() -> fn() { || {} }\nfn run() {", "let leaf = leaf();"),
+        ("rs", "fn leaf() -> (fn(),) { (|| {},) }\nfn run() {", "let (leaf,) = leaf();"),
+        ("go", "package demo\nfunc leaf() func() {return func(){}}\nfunc run() {", "leaf := leaf();"),
+        ("go", "package demo\nfunc leaf() func() {return func(){}}\nfunc run() {", "var leaf = leaf();"),
+        ("go", "package demo\nfunc leaf() (int, func()) {return 0, func(){}}\nfunc run() {", "_, leaf := leaf();"),
+        ("go", "package demo\nfunc leaf() (int, func()) {return 0, func(){}}\nfunc run() {", "var _, leaf = leaf();"),
+    ]
+    for ext, prefix, declaration in cases:
+        file = "initializer." + ext
+        source = prefix + "\nleaf();\n" + declaration + "\nleaf();\n}\n"
+        write(root, file, source)
+        for operation, target in [("callees", "run"), ("callers", "leaf")]:
+            graph = call(dict(operation=operation, file=file, target=target))
+            a, b = (0, 1) if operation == "callees" else (1, 0)
+            names = ["run", "leaf"] if operation == "callees" else ["leaf", "run"]
+            edges(graph, names, [(a, b, "leaf", span(source, "leaf()", i)) for i in (1, 2)])
+            site, = graph["evidence"]["unresolved"]
+            assert site["reason"] == "shadowed" and site["range"] == span(source, "leaf()", 3)
+
+
+def conversion_operator(root, call):
+    file = "conversion.cpp"
+    source = ("namespace lib { struct Value {}; }\nlib::Value make() { return {}; }\n"
+              "struct S { operator lib::Value() const { return make(); } };\n")
+    write(root, file, source)
+    name = "operator lib::Value"
+    qualified = "S::" + name
+    methods = dict(operation="definitions", file=file, kinds=["method"], details=True)
+    method, = call(methods)["evidence"]["items"][0]["matches"]
+    assert (method["name"], method["qualifiedName"]) == (name, qualified)
+    assert call(dict(operation="source", file=file, target=name))["evidence"]["source"]["qualifiedName"] == qualified
+    for selector in (dict(target=name), dict(target=qualified), dict(target=name, signature=method["signature"]),
+                     dict(target=name, startByte=method["declarationRange"]["startByte"])):
+        edges(call(dict(file=file, **selector)), [qualified, "make"], [(0, 1, "make", span(source, "make()", 1))])
+    call(dict(file=file, target="Value"), "stale")
+    impact = call(dict(operation="callers", impact=True, scope=file, changes=[dict(file=file, target=name)]), "empty")
+    assert impact["evidence"]["changes"] == [dict(status="mapped", node=0)]
+    assert impact["evidence"]["nodes"][0]["qualifiedName"] == qualified
+
+    # A static member hides the global function inside the conversion body.
+    source = source.replace("struct S {", "struct S { static lib::Value make() { return {}; }")
+    write(root, file, source)
+    edges(call(dict(file=file, target=name)), [qualified, "S::make"], [(0, 1, "make", span(source, "make()", 2))])
+
+    # Only the qualified spelling normalizes spaces around scope separators.
+    source = ("namespace lib { struct Value {}; }\n"
+              "struct S { static lib::Value make() { return {}; } operator lib::Value() const; };\n"
+              "S :: operator lib :: Value() const { return make(); }\n")
+    write(root, file, source)
+    local = "operator lib :: Value"
+    matches = call(dict(methods, owner="S", name=local))
+    method, = matches["evidence"]["items"][0]["matches"]
+    assert (method["name"], method["qualifiedName"]) == (local, qualified)
+    for target in (local, qualified):
+        selected = call(dict(operation="source", file=file, target=target))
+        assert selected["evidence"]["source"]["qualifiedName"] == qualified
+        edges(call(dict(file=file, target=target)), [qualified, "S::make"], [(0, 1, "make", span(source, "make()", 1))])
+
+
 def import_bindings(root, call):
     write(root, "__init__.py", "from . import helpers\ndef run(): helpers.leaf()\n")
     write(root, "helpers.py", "def leaf(): pass\n")
@@ -757,7 +840,7 @@ def budgets(root, call):
 def check(program, root, request, sizes):
     def call(args, status="complete"):
         args = dict(args)
-        if args.setdefault("operation", "callees") != "outline" and "file" in args:
+        if args.setdefault("operation", "callees") in ("callees", "callers", "tests") and "file" in args:
             args.setdefault("scope", args["file"])
         result = request("tools/call", dict(name="symbol_search", arguments=dict(args, projectRoot=str(root))))
         cli = subprocess.run([program, "--workspace-root", root, "call", "symbol_search", "--args", "-"],
@@ -779,6 +862,9 @@ def check(program, root, request, sizes):
     lookup_boundaries(root, call)
     declaration_scopes(root, call)
     binding_cases(root, call)
+    python_import_boundary(root, call)
+    initializer_visibility(root, call)
+    conversion_operator(root, call)
     import_bindings(root, call)
     accessors(root, call)
     budgets(root, call)

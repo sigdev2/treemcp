@@ -105,6 +105,11 @@ inline TSNode token(TSNode node, std::string_view type)
     return result;
 }
 
+inline bool hasToken(TSNode node, std::string_view type)
+{
+    return !ts_node_is_null(token(node, type));
+}
+
 // Comments can occupy any named child position, including the first.
 inline TSNode namedChild(TSNode node, int position, std::string_view type = {})
 {

@@ -47,12 +47,15 @@ QString module(const QString& file)
     return path;
 }
 
-QString pythonModule(const QString& file, QString path)
+std::optional<QString> pythonModule(const QString& file, QString path)
 {
     if (path.startsWith('.')) {
         auto base = directory(file);
         path.remove(0, 1);
         while (path.startsWith('.')) {
+            if (base.isEmpty()) {
+                return std::nullopt;
+            }
             base.chop(1);
             base = directory(base);
             path.remove(0, 1);

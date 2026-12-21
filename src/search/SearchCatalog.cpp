@@ -95,7 +95,9 @@ const QList<SearchOption>& options()
           "maxDocBytes",
           "Documentation bytes per summary (1-2048, default 256).",
           { Op::Outline, Op::Definitions },
-          Value::Number },
+          Value::Number,
+          256,
+          Requirement::DocSummary },
         { "breakdown", "breakdown", "Explain function complexity by decision kind.", Op::Metrics, Value::Flag },
         { "min-complexity", "minComplexity", "Minimum function complexity (inclusive).", Op::Metrics, Value::Number },
         { "min-lines", "minLines", "Minimum physical function lines (inclusive).", Op::Metrics, Value::Number },
@@ -110,7 +112,7 @@ const QList<SearchOption>& options()
           "Scoped metrics without individual file or function counts.",
           Op::Metrics,
           Value::Flag,
-          -1,
+          QJsonValue::Undefined,
           Requirement::Scope },
         { "explicit-ranges",
           "explicitRanges",
@@ -126,7 +128,9 @@ const QList<SearchOption>& options()
           "UTF-8 bytes per source (1-32768, default 4096) or node (0-4096, default 0).",
           { Op::NodeAt, Op::Source },
           Value::Number,
-          0 },
+          0,
+          Requirement::None,
+          { { Op::Source, 4096 } } },
         { "target", "target", "Local or qualified declaration name for source or calls.", GRAPH | Op::Source },
         { "impact", "impact", "Show shortest paths and affected files for callers.", Op::Callers, Value::Flag },
         { "change",
@@ -140,27 +144,34 @@ const QList<SearchOption>& options()
           "UTF-8 byte offset for node_at or declaration start for source or calls.",
           GRAPH | Op::NodeAt | Op::Source,
           Value::Number },
-        { "direction", "direction", "Module traversal from --file, forward (default) or reverse.", Op::Dependencies },
+        { "direction",
+          "direction",
+          "Module traversal from --file, forward (default) or reverse.",
+          Op::Dependencies,
+          Value::Text,
+          QStringLiteral("forward") },
         { "destination", "destination", "Project-relative end file for a shortest import path.", Op::Dependencies },
         { "depth",
           "depth",
           "Graph depth (tests default to 3, others to 1).",
           GRAPH | Op::Dependencies,
           Value::Number,
-          1 },
+          1,
+          Requirement::None,
+          { { Op::Tests, 3 } } },
         { "include",
           "include",
           "Include matching files. Repeat for more patterns.",
           SCOPED,
           Value::List,
-          -1,
+          QJsonValue::Undefined,
           Requirement::Scope },
         { "exclude",
           "exclude",
           "Exclude matching paths. Repeat for more patterns.",
           SCOPED,
           Value::List,
-          -1,
+          QJsonValue::Undefined,
           Requirement::Scope },
         { "max-files",
           "maxFiles",
@@ -181,14 +192,15 @@ const QList<SearchOption>& options()
           { Op::Outline, Op::Metrics, Op::RepositoryMap },
           Value::Number,
           256,
-          Requirement::DetailOrOutline },
+          Requirement::Details,
+          { { Op::RepositoryMap, 10 } } },
         { "max-signature-bytes",
           "maxSignatureBytes",
           "UTF-8 byte limit per signature.",
           { Op::Outline, Op::Definitions },
           Value::Number,
           512,
-          Requirement::DetailOrOutline },
+          Requirement::Details },
         { "max-nodes", "maxNodes", "Maximum graph nodes.", GRAPH | Op::Dependencies, Value::Number, 128 },
         { "max-edges",
           "maxEdges",
@@ -200,6 +212,42 @@ const QList<SearchOption>& options()
         { "dry-run", "dryRun", "Show the normalized plan without reading source files.", ALL, Value::Flag }
     };
     return fields;
+}
+
+bool SearchOption::applies(Operation operation, const QJsonObject& args) const
+{
+    if (!operations.testFlag(operation)) {
+        return false;
+    }
+    switch (requirement) {
+    case Requirement::Scope:
+        return args.contains("scope");
+    case Requirement::Details:
+        return operation == Op::Outline || operation == Op::RepositoryMap || args.value("details").toBool();
+    case Requirement::DocSummary:
+        return args.value("documentation").toBool() && !args.value("missingDocs").toBool();
+    case Requirement::None:
+        return true;
+    }
+    return false;
+}
+
+QJsonValue SearchOption::defaultFor(Operation operation) const
+{
+    return overrides.value(operation, defaultValue);
+}
+
+static bool validDefault(const QJsonValue& value, const QJsonObject& field)
+{
+    if (value.isUndefined()) {
+        return true;
+    }
+    if (value.isString()) {
+        return field.value("type") == "string" && field.value("enum").toArray().contains(value);
+    }
+    const auto number = value.toInt();
+    return field.value("type") == "integer" && value.isDouble() && value.toDouble() == number &&
+        number >= field.value("minimum").toInt() && number <= field.value("maximum").toInt();
 }
 
 bool matchesSchema(const QJsonObject& properties)
@@ -218,6 +266,14 @@ bool matchesSchema(const QJsonObject& properties)
     for (const auto& option : options()) {
         const auto field = properties.value(QString::fromLatin1(option.field)).toObject();
         const auto type = field.value("type").toString();
+        if (!validDefault(option.defaultValue, field)) {
+            return false;
+        }
+        for (auto it = option.overrides.cbegin(); it != option.overrides.cend(); ++it) {
+            if (!option.operations.testFlag(it.key()) || !validDefault(it.value(), field)) {
+                return false;
+            }
+        }
         switch (option.value) {
         case Value::Text:
             if (type != "string") {
@@ -225,11 +281,7 @@ bool matchesSchema(const QJsonObject& properties)
             }
             break;
         case Value::Number:
-            if (type != "integer" ||
-                (option.defaultValue >= 0 &&
-                 (option.defaultValue < field.value("minimum").toInt() ||
-                  option.defaultValue > field.value("maximum").toInt())))
-            {
+            if (type != "integer") {
                 return false;
             }
             break;

@@ -2,6 +2,8 @@
 #define TREEMCP_SEARCHCATALOG_HPP
 
 #include <QFlags>
+#include <QHash>
+#include <QJsonValue>
 #include <QStringList>
 
 class QJsonObject;
@@ -50,7 +52,8 @@ enum class Value {
 enum class Requirement {
     None,
     Scope,
-    DetailOrOutline
+    Details,
+    DocSummary
 };
 
 struct SearchOption {
@@ -59,8 +62,12 @@ struct SearchOption {
     const char* description;
     Operations operations;
     Value value = Value::Text;
-    int defaultValue = -1;
+    QJsonValue defaultValue = QJsonValue::Undefined;
     Requirement requirement = Requirement::None;
+    QHash<Operation, QJsonValue> overrides {};
+
+    bool applies(Operation operation, const QJsonObject& args) const;
+    QJsonValue defaultFor(Operation operation) const;
 };
 
 const Spec* find(const QString& name);

@@ -11,11 +11,11 @@
 
 namespace treemcp {
 struct Declaration;
+struct LanguageDefinition;
 namespace Definitions {
 
 inline constexpr int VERSION = 1;
 
-QString pattern(const QString& language, const QString& kind, bool details);
 bool accepts(const QString& kind, const Declaration& decl);
 
 struct Item {
@@ -30,7 +30,7 @@ struct Item {
 
 class Search {
 public:
-    Search(const QJsonObject& plan, const TSLanguage* grammar, const SearchStop& stop);
+    Search(const QJsonObject& plan, const LanguageDefinition& grammar, const SearchStop& stop);
     bool finished() const;
     QString collect(TSNode root, const QByteArray& source, const QString& path);
     const std::vector<Item>& results() const

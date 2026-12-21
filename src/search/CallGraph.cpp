@@ -77,7 +77,7 @@ void mapChanges(
         if (first < i) {
             duplicates.append({ i, first });
         } else if (item.contains("target")) {
-            selectors.emplace_back(item, index.separator);
+            selectors.emplace_back(item);
             positions.push_back(i);
         } else {
             roots[i] = mapRange(item, index, begin, bytes);
@@ -88,7 +88,7 @@ void mapChanges(
             const auto& fn = index.functions.at(i);
             if (!fn.synthetic) {
                 for (auto& selector : selectors) {
-                    selector.consider(i, fn.name, fn.range);
+                    selector.consider(i, fn.name, fn.localName(), fn.range);
                 }
             }
         }
@@ -144,7 +144,7 @@ public:
         for (int hop = 0; hop < depth && !frontier.isEmpty() && !full; ++hop) {
             QSet<QString> names;
             for (auto id : std::as_const(frontier)) {
-                names.insert(index.functions.at(id).name.section(index.separator, -1));
+                names.insert(index.functions.at(id).localName().toString());
             }
             QSet<qsizetype> next;
             QHash<const qsizetype*, bool> groupMatches;
@@ -302,14 +302,14 @@ private:
             return result;
         }
         const auto& root = index.functions.at(rootId);
-        const auto target = root.name.section(index.separator, -1);
+        const auto target = root.localName().toString();
         const auto stem = index.files.at(root.file).path.section('/', -1).section('.', 0, -2);
         for (qsizetype id = 0; id < index.functions.size() && !index.stop.requested(); ++id) {
             const auto& fn = index.functions.at(id);
             if (fn.testKind.isEmpty() || ids.contains(id)) {
                 continue;
             }
-            const auto name = fn.name.section(index.separator, -1);
+            const auto name = fn.localName();
             const auto& file = index.files.at(fn.file).path;
             const auto base = file.section('/', -1).section('.', 0, -2);
             QJsonObject hint;
@@ -462,11 +462,11 @@ SingleFile::Result callGraph(
             }
         }
         if (file == path) {
-            DeclarationSelector selector(arguments, index.separator);
+            DeclarationSelector selector(arguments);
             for (qsizetype id = 0; id < index.functions.size(); ++id) {
                 const auto& fn = index.functions.at(id);
                 if (!fn.synthetic) {
-                    selector.consider(id, fn.name, fn.range);
+                    selector.consider(id, fn.name, fn.localName(), fn.range);
                 }
             }
             if (!index.full && !index.incomplete) {

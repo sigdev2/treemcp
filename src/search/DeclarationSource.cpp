@@ -1,6 +1,7 @@
 #include "DeclarationSource.hpp"
 
 #include "DeclarationSelector.hpp"
+#include "DefinitionQueries.hpp"
 #include "Definitions.hpp"
 #include "FileSkeleton.hpp"
 #include "LanguageRegistry.hpp"
@@ -239,9 +240,8 @@ void collectBindings(
     const SearchStop& stop)
 {
     for (const auto& kind : language.definitionKinds) {
-        const auto pattern = Definitions::pattern(language.id, kind, true);
-        if (pattern.isEmpty() || stop.requested()) {
-            continue;
+        if (stop.requested()) {
+            return;
         }
         QList<Selection*> interested;
         for (auto& selection : selections) {
@@ -252,14 +252,14 @@ void collectBindings(
         if (interested.isEmpty()) {
             continue;
         }
-        CompiledQuery query;
-        const auto status = query.compile(language.language, pattern, stop);
-        bool incomplete = std::holds_alternative<QueryDiagnostic>(status) || !query.query;
-        if (!incomplete) {
+        QString diagnostic;
+        const auto* query = DefinitionQueries::lookup(language, kind, true, stop, diagnostic);
+        bool incomplete = !diagnostic.isEmpty();
+        if (query) {
             const auto error = visitMatches(
                 root,
                 bytes,
-                query,
+                *query,
                 [&](const TSQueryMatch& match, bool) {
                     const auto node = match.captures[0].node;
                     const auto offset = ts_node_start_byte(node);

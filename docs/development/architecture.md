@@ -129,8 +129,10 @@ within the existing scan-wide entry limit. Read the root first and skip that exa
 relative path in the filtered traversal.
 
 For each parse, the declaration walker passes function locations, body handles
-and C++ field names to the collector. A second walk records scopes, bindings
-and call expressions. An unvisited indexed body makes the result partial.
+and C++ field names to the collector. In a second walk, `GraphCollector` tracks
+the enclosing function and lexical scope. `GraphBindings` records imports and
+the byte at which each binding takes effect. `GraphIndex` owns the records
+and their memory budget. An unvisited indexed body makes the result partial.
 Release the source and tree before reading the next file.
 Only bounded strings, ranges and indices survive into resolution. Cap the
 index at 16,384 definitions, 65,536 sites and an 8 MiB accounting budget
@@ -141,10 +143,10 @@ with limit `index`.
 Actual container overhead, resolution tables and the current parse can add
 to this estimate. [Measurements](release-evidence.md#stage-86-runtime-limits)
 
-Record the enclosing scope of each declaration and call. Resolve names
-through parent scopes, keeping the caller identity separate from the
-current block. Exclude anonymous function bodies from the enclosing
-function's calls and complexity. Group candidates by lexical scope, file,
+After collection, `GraphResolver` builds lookup tables and resolves each
+site from the innermost scope outwards. The declaration supplies the local
+name boundary, since a C++ conversion type can itself contain `::`.
+Exclude anonymous function bodies from the enclosing function's calls and complexity. Group candidates by lexical scope, file,
 module or package. Keep exact script paths and extensionless module stems
 in separate lookup tables. Resolve once, then scan sites in stable order
 for each breadth-first level. A node index
@@ -172,11 +174,14 @@ All analysis data belongs to this request. [Resolution and limits](../user/tools
 
 The CLI maps `search` options to the same fields as `call symbol_search`.
 Both use the MCP descriptor with the transport-only `projectRoot` removed.
+The CLI writes the compact JSON already prepared for the MCP text content.
+The complete MCP response still determines the response byte limit.
 The MCP worker resolves the root per call without modifying the workspace
 registry used by custom queries.
 `SearchCatalog` describes operations, input shapes, applicable flags,
-numeric defaults and scheduling cost. The catalog checks the embedded
-input fields at startup. The CLI uses the same flag descriptors.
+defaults and scheduling cost. At startup it checks each default, including
+operation-specific values, against the embedded schema. The CLI uses the
+same flag descriptors.
 `LanguageRegistry` lists supported operations and kinds explicitly for
 each grammar. Discovery and validation use that same selection.
 `SearchPlan::prepare` checks cross-field constraints, normalizes defaults
@@ -194,8 +199,9 @@ The [definition templates](../user/tools.md#find-definitions-by-name)
 combine fixed single-capture queries and a streaming visitor over the
 outline extractor. Compact Python function and class searches keep the
 8.5 queries. Other declaration templates share lexical names, declarator
-handling and signature rendering with outlines. A process lazily compiles and
-shares immutable spelling queries keyed by grammar and fixed template.
+handling and signature rendering with outlines. `DefinitionQueries` lazily
+compiles immutable spelling queries keyed by grammar and fixed template.
+Both `definitions` and `source` reuse these queries across files and requests.
 Concurrent first callers may compile independently. Only successful results
 are retained. Filters, cursors and matches stay local to a request.
 Literal name tests run against the full capture
