@@ -621,6 +621,23 @@ def binding_cases(root, call):
     assert links(graph("patterns.py")) == [("run", "leaf")]
 
 
+def php_absolute_calls(root, call):
+    file = "php-calls/front.php"
+    source = (r"<?php namespace Front; use Acme\Pkg\{Box as B, function build}; "
+              r"use Other\Thing as Acme; function run(){ B::make(); build(); \Acme\Pkg\Box::make(); \Acme\Pkg\build(); }")
+    write(root, file, source)
+    write(root, "php-calls/pkg.php", r"<?php namespace Acme\Pkg; class Box { static function make() {} } function build() {}")
+    args = dict(file=file, target="run", scope="php-calls")
+    tokens = [r"B::make", "build", r"\Acme\Pkg\Box::make", r"\Acme\Pkg\build"]
+    graph = call(args)
+    edges(graph, ["Front.run", "Acme.Pkg.Box.make", "Acme.Pkg.build"],
+          [(0, i % 2 + 1, token, span(source, token + "()")) for i, token in enumerate(tokens)])
+    assert not graph["evidence"]["unresolved"]
+    incoming = call(dict(args, operation="callers", file="php-calls/pkg.php", target="Acme.Pkg.Box.make"))
+    edges(incoming, ["Acme.Pkg.Box.make", "Front.run"],
+          [(1, 0, token, span(source, token + "()")) for token in tokens[::2]])
+
+
 def python_import_boundary(root, call):
     write(root, "provider.py", "def fetch(): pass\n")
     file = "nested/client.py"
@@ -862,6 +879,7 @@ def check(program, root, request, sizes):
     lookup_boundaries(root, call)
     declaration_scopes(root, call)
     binding_cases(root, call)
+    php_absolute_calls(root, call)
     python_import_boundary(root, call)
     initializer_visibility(root, call)
     conversion_operator(root, call)

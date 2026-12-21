@@ -5,8 +5,6 @@
 #include "ModulePaths.hpp"
 #include "Syntax.hpp"
 
-#include <QSet>
-
 #include <utility>
 
 namespace treemcp::ModuleImports {
@@ -17,11 +15,6 @@ using namespace Syntax;
 constexpr qsizetype AMBIGUOUS = -2;
 constexpr qsizetype MAX_SPELLING = 4096;
 
-bool has(TSNode node, std::string_view type)
-{
-    return !ts_node_is_null(token(node, type));
-}
-
 QString unquote(const QString& literal)
 {
     return literal.size() >= 2 ? literal.mid(1, literal.size() - 2) : QString();
@@ -30,7 +23,7 @@ QString unquote(const QString& literal)
 // A type modifier on one specifier does not make the entire clause type-only.
 bool onlyTypes(TSNode node, const SearchStop& stop)
 {
-    if (has(node, "type")) {
+    if (hasToken(node, "type")) {
         return true;
     }
     const auto clause = firstNamed(node, "import_clause");
@@ -41,7 +34,7 @@ bool onlyTypes(TSNode node, const SearchStop& stop)
     bool found = false;
     children(list, [&](TSNode item, std::string_view) {
         if (typeOf(item) == "import_specifier" || typeOf(item) == "export_specifier") {
-            found = has(item, "type");
+            found = hasToken(item, "type");
             return found && !stop.requested();
         }
         return !stop.requested();
@@ -139,7 +132,7 @@ private:
         // Resolve a named origin once. If it has no provider, any of the
         // imported names could instead be a submodule of a namespace package.
         qsizetype parent = -1;
-        if (from && (!relativeOnly || has(node, "wildcard_import"))) {
+        if (from && (!relativeOnly || hasToken(node, "wildcard_import"))) {
             if (name.isEmpty()) {
                 return;
             }
@@ -195,10 +188,25 @@ private:
         }
         const bool local =
             declaration || path.startsWith("crate::") || path.startsWith("self::") || path.startsWith("super::");
-        // The crate root may be collected after this file. Keep the qualifier
-        // in spelling until all file-backed modules are known.
-        const auto name = declaration ? path : path.section("::", 1, 1);
-        add(part, declaration ? "mod" : "use", local && !name.contains('{') ? name : QString(), !local);
+        // The full use path is already retained as the source spelling.
+        // Interpret its qualifiers once the parent modules are known.
+        add(part, declaration ? "mod" : "use", declaration ? path : QString(), !local);
+    }
+
+    void namedImport(TSNode node)
+    {
+        const bool usingDirective = typeOf(node) == "using_directive";
+        const auto part =
+            usingDirective && !ts_node_is_null(field(node, "name")) ? namedChild(node, 1) : firstNamed(node);
+        auto name = text(part);
+        if (language == "php") {
+            const auto group = ts_node_parent(node);
+            if (typeOf(group) == "namespace_use_group") {
+                name.prepend(text(firstNamed(ts_node_parent(group), "namespace_name")) + ".");
+            }
+            name = phpName(std::move(name));
+        }
+        add(part, usingDirective ? "using" : "import", language + ":" + name, true);
     }
 
     void inspect(TSNode node)
@@ -238,16 +246,7 @@ private:
             (language == "csharp" && type == "using_directive") ||
             (language == "php" && type == "namespace_use_clause"))
         {
-            auto part = firstNamed(node);
-            if (language == "csharp" && !ts_node_is_null(field(node, "name"))) {
-                part = namedChild(node, 1);
-            }
-            auto name = text(part).replace('\\', '.');
-            if (language == "php" && typeOf(ts_node_parent(node)) == "namespace_use_group") {
-                name.prepend(text(firstNamed(ts_node_parent(ts_node_parent(node)), "namespace_name")) + ".");
-            }
-            const auto key = language + ":" + name;
-            add(part, type == "using_directive" ? "using" : "import", key, true);
+            namedImport(node);
         } else if (language == "swift" || language == "ruby" || language == "zig") {
             const auto part = GrammarRules::importName(language, node, source);
             if (ts_node_is_null(part)) {
@@ -265,79 +264,6 @@ private:
     }
 };
 
-// Follow declared module ownership. A nearby lib.rs can belong to a
-// different crate, and a child may be scanned before its parent.
-void resolveRust(Index& index)
-{
-    QList<qsizetype> parents(index.files.size(), -1);
-    QSet<qsizetype> standalone;
-    for (const auto& item : std::as_const(index.imports)) {
-        if (index.stop.requested()) {
-            return;
-        }
-        if (item.kind != "mod") {
-            continue;
-        }
-        const auto& file = index.files.at(item.source);
-        const auto child = index.targets.value("rust:" + file.domain + item.lookup, -1);
-        if (child >= 0 && child != item.source) {
-            auto& parent = parents[child];
-            if (parent == -1) {
-                parent = item.source;
-            } else if (parent >= 0 && index.files.at(parent).domain != file.domain) {
-                parent = AMBIGUOUS;
-            }
-        } else if (child == -1 && index.targets.contains("rust:" + directory(file.path) + item.lookup)) {
-            // A standalone crate file can declare siblings without a conventional name.
-            standalone.insert(item.source);
-        }
-    }
-    QList<QString> roots(index.files.size());
-    for (qsizetype id = 0; id < index.files.size() && !index.stop.requested(); ++id) {
-        auto& file = index.files[id];
-        if (file.language != "rust" || parents.at(id) != -1) {
-            continue;
-        }
-        const auto name = file.path.section('/', -1);
-        if (name == "lib.rs" || name == "main.rs" || standalone.contains(id)) {
-            file.domain = directory(file.path);
-            roots[id] = "rust:" + file.domain;
-        }
-    }
-    for (auto& item : index.imports) {
-        if (index.stop.requested()) {
-            return;
-        }
-        const auto& file = index.files.at(item.source);
-        if (file.language != "rust" || item.lookup.isEmpty()) {
-            continue;
-        }
-        auto base = "rust:" + file.domain;
-        if (item.spelling.startsWith("crate::")) {
-            auto id = item.source;
-            for (auto remaining = parents.size(); remaining && roots.at(id).isEmpty() && parents.at(id) >= 0;
-                 --remaining)
-            {
-                if (index.stop.requested()) {
-                    return;
-                }
-                id = parents.at(id);
-            }
-            base = roots.at(id);
-            if (base.isEmpty()) {
-                continue;
-            }
-            roots[item.source] = base;
-        } else if (item.spelling.startsWith("super::")) {
-            const auto parent = parents.at(item.source);
-            if (parent < 0 || item.lookup == "super") {
-                continue;
-            }
-            base = "rust:" + index.files.at(parent).domain;
-        }
-        item.destination = index.targets.value(base + item.lookup, -1);
-    }
-}
 } // namespace
 
 QString Import::resolution() const
@@ -410,7 +336,7 @@ void Index::resolve()
         }
     }
     if (rust) {
-        resolveRust(*this);
+        resolveRust();
     }
     imports.removeIf([](const Import& item) { return item.suppressed; });
 }

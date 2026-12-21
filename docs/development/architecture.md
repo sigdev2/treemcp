@@ -185,7 +185,9 @@ same flag descriptors.
 `LanguageRegistry` lists supported operations and kinds explicitly for
 each grammar. Discovery and validation use that same selection.
 `SearchPlan::prepare` checks cross-field constraints, normalizes defaults
-and assigns a strategy. Execution dispatches by operation. The strategy
+and assigns a strategy. A multi-change request infers a single grammar
+before checking every file, preserving the original change order.
+Execution dispatches by operation. The strategy
 names in a definitions plan describe one or several built-in searches.
 The collector shares one parse across all kinds. `SearchResult` assembles
 the status, next action and evidence after execution. MCP schedules
@@ -268,7 +270,15 @@ declaration-based resolution, the existing declaration visitor.
 the call index and the module index. Keep only bounded provider keys,
 spelling ranges, counts and ranked evidence. Resolve after the scan,
 then build the adjacency list for the requested direction or count
-distinct importing files. No module lookup opens another path.
+distinct importing files. `RustModules` links file-backed modules before
+resolving `crate::` and `super::` paths. A declared parent takes precedence
+over a sibling inferred from a standalone crate. No module lookup opens
+another path.
+
+The map ranks directory and importer counts after collection. A partial
+sort compares the stored counts directly, breaking ties by ascending path.
+Only the requested prefix needs sorting. Totals still cover all scanned
+modules.
 
 Call traces and module searches share the graph admission slot. `DeclarationSelector` matches
 qualified names and declaration offsets from eligible candidates before

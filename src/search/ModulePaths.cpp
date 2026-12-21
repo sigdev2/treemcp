@@ -47,6 +47,14 @@ QString module(const QString& file)
     return path;
 }
 
+QString phpName(QString path)
+{
+    if (path.startsWith('\\')) {
+        path.remove(0, 1);
+    }
+    return path.replace('\\', '.');
+}
+
 std::optional<QString> pythonModule(const QString& file, QString path)
 {
     if (path.startsWith('.')) {

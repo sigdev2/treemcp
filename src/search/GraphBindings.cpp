@@ -213,7 +213,7 @@ void Collector::importBinding(TSNode node, Bindings& bindings, const QString& gr
             bind(bindings, text(alias), { file.domain, text(target) });
         }
     } else if (type == "namespace_use_clause") {
-        const auto path = group + text(firstNamed(node)).replace('\\', '.');
+        const auto path = phpName(group + text(firstNamed(node)));
         const auto alias = text(field(node, "alias"));
         bind(bindings, alias.isEmpty() ? path.section('.', -1) : alias, { file.domain, path });
     } else if (type == "variable_declaration" && index.language == "zig") {

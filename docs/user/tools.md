@@ -232,8 +232,8 @@ Check depth, coverage and clipping before drawing conclusions.
 | C, C++ | Quoted includes relative to the including file. Angle brackets indicate system headers. Macro includes stay unresolved. |
 | Ruby, Zig | Literal `require_relative` (optional `.rb`) and relative `@import` of `.zig` files. Other literal requires and package imports stay external. |
 | Go, Haskell | A Go path selects a project-relative directory, with multiple files ambiguous. Haskell uses declared module names before any alias. |
-| Java, Kotlin, C#, PHP | Package or namespace names and qualified declarations. Aliases retain the imported target spelling. Multiple providers remain ambiguous. |
-| Rust | File-backed `mod` and simple local `use` paths. Both `sub.rs` and `sub/mod.rs` look under `sub/` for children. `self::` starts in the current module, `super::` in its parent and `crate::` at the inferred crate root. Include the declaring `mod` chain through `lib.rs` or `main.rs` in scope. A missing parent can leave a path unresolved. |
+| Java, Kotlin, C#, PHP | Package or namespace names and qualified declarations. Aliases retain the imported target spelling. PHP resolves a leading backslash from the global namespace and applies a grouped prefix to each clause. Multiple providers remain ambiguous. |
+| Rust | File-backed `mod` and simple local `use` paths. Both `sub.rs` and `sub/mod.rs` look under `sub/` for children. `self::` starts in the current module, each `super::` climbs one declared parent and `crate::` starts at the inferred crate root. Include the declaring `mod` chain through `lib.rs` or `main.rs` in scope. A standalone file declaring sibling modules can also serve as a root. A missing parent leaves the corresponding path unresolved. |
 | Swift | Import paths are external module names. A file name alone cannot identify a Swift build target. |
 
 TreeMCP reads syntax only. It never invokes Git, builds, package managers
@@ -1035,7 +1035,10 @@ send the equivalent object on stdin. Add `projectRoot` for MCP.
 - Supply either one ordinary call root or `changes`. Each change needs a
   project-relative `file`. Use a `target` with an optional `signature` or
   declaration `startByte`, or an exact declaration `startByte` alone.
-  Give the grammar explicitly if the first file is ambiguous.
+  TreeMCP uses the first unambiguous file or qualified header target to
+  select a grammar for the whole list and checks every change against it.
+  For example, a `.cpp` file selects C++ even when a `.h` header comes first.
+  Specify `language` when the list alone leaves the choice ambiguous.
 - For a changed range supply `startByte` and exclusive `endByte` in the
   current file. Both must be UTF-8 boundaries. A nonempty interval maps
   to the smallest indexed callable enclosing the entire interval. Split
@@ -1148,7 +1151,7 @@ default arguments and anonymous callback bodies are outside the graph.
 | Ruby | Direct calls in method bodies, including ordinary blocks, and constant-qualified singleton calls. Receiver variables and reflective sends stay dynamic. A bare identifier without call syntax is ambiguous with a local variable and is skipped. Loading order and mixins are unknown. |
 | Kotlin | Direct calls in the same package, explicit import aliases and object or companion paths. Nullable receiver dispatch and overload selection need type information. |
 | Swift | Direct names and dotted paths across selected files. Overloads stay ambiguous regardless of labels. No module loading, protocol dispatch or inferred receiver types. |
-| PHP | Direct functions and named static calls including grouped namespace aliases. Variable calls and instance dispatch stay unresolved. No autoloading or trait expansion. |
+| PHP | Direct functions and named static calls including grouped namespace aliases. A leading backslash starts at the global namespace and bypasses aliases. Variable calls and instance dispatch stay unresolved. No autoloading or trait expansion. |
 | Haskell | Named applications, infix operators, lexical `let` and `where` bindings and qualified module imports. A chain of curried applications contributes one site. No type-class selection, evaluation or implicit Prelude lookup. |
 | Zig | Direct calls, container members and literal relative `.zig` imports. Built-ins and test bodies create no direct edges. Function values can shadow names. No evaluation of `comptime`. |
 | C# | Direct calls, using aliases, local functions and dotted type paths across partial declarations. No overload selection by type, inheritance search or virtual dispatch. |

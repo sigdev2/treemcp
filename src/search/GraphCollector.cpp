@@ -421,7 +421,7 @@ void Collector::inspect(TSNode node, qsizetype owner, qsizetype scope, int depth
         }
         scope = childScope(scope);
     } else if (type == "namespace_use_declaration" && !ts_node_is_null(field(node, "body"))) {
-        const auto prefix = text(firstNamed(node, "namespace_name")).replace('\\', '.') + ".";
+        const auto prefix = text(firstNamed(node, "namespace_name")) + ".";
         children(field(node, "body"), [&](TSNode clause, std::string_view) {
             importBinding(clause, index.scopes[scope], prefix);
             return !index.full && !index.stop.requested();

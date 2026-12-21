@@ -280,6 +280,17 @@ def check(program, root, request, sizes):
     assert result["hasSyntaxErrors"] and not result["clipped"]
     assert [item["name"] for item in result["evidence"]["entries"]] == ["ok"]
 
+    # Both local names fit. The qualified name crosses the UTF-8 limit by one byte.
+    owner = "\u754c" * 300
+    for width, status in ((123, "complete"), (124, "partial")):
+        name = "a" * width
+        write(root, path, f"class {owner}:\n    def {name}(self): pass\n")
+        result = call(dict(base, maxSignatureBytes=2048), status)
+        expected = [owner, owner + "." + name] if status == "complete" else [owner]
+        assert [item["qualifiedName"] for item in result["evidence"]["entries"]] == expected
+        if status == "partial":
+            assert not result["hasSyntaxErrors"] and "1024" in result["diagnostics"][0]["message"]
+
     # The pinned C++ parser inserts a zero-width type before this braced default.
     write(root, path, "void setup(Config options = {}, int n = 1) { SKEL_BODY_ded27a(); }")
     result = call(dict(base, language="cpp"), "partial")

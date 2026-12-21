@@ -48,6 +48,9 @@ struct Index {
     QHash<QString, qsizetype> targets;
     qsizetype remaining = 8 * 1024 * 1024;
     bool full = false;
+
+private:
+    void resolveRust();
 };
 
 } // namespace treemcp::ModuleImports

@@ -200,7 +200,28 @@ def reverse_graph(root, call):
         assert len(graph.get("tests", graph.get("impact"))) == len(graph["edges"]) + int("impact" in operation)
 
 
+def changes_language(root, call):
+    header = dict(file="changes/shared.h", target="leaf")
+    write(root, header["file"], "static inline void leaf(void) {}")
+    args = dict(operation="callers", impact=True, scope="changes")
+    for ext, language in (("c", "c"), ("cpp", "cpp")):
+        other = dict(file="changes/extra." + ext, target="extra")
+        write(root, other["file"], "void extra(void) {}")
+        for items in ([header, other], [other, header]):
+            query = dict(args, changes=items)
+            preview = call(dict(query, dryRun=True), "planned")["plan"]
+            assert preview["language"] == language and preview["changes"] == items
+            result = call(query, "empty")
+            assert result["plan"] == preview
+            graph = verify_paths(result)
+            assert [n["path"] for n in graph["nodes"]] == [item["file"] for item in items]
+        call(dict(query, language="cpp" if ext == "c" else "c"), "invalid")
+    call(dict(args, changes=[header]), "invalid")
+    call(dict(args, changes=[header, dict(file="changes/app.py", target="run")]), "invalid")
+
+
 def changed_locations(root, call, program):
+    changes_language(root, call)
     file = "edits/lib.py"
     content = "# π\r\ndef outer():\r\n    def inner(): pass\r\n    inner()\r\ndef run(): outer()\r\n".encode()
     path = write(root, file, content)

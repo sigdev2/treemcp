@@ -67,6 +67,7 @@ add_library(treemcp_core STATIC
     src/search/GraphResolver.cpp
     src/search/ModulePaths.cpp
     src/search/ModuleImports.cpp
+    src/search/RustModules.cpp
     src/search/Repository.cpp
     src/search/TestDiscovery.cpp
     src/search/FileSkeleton.cpp

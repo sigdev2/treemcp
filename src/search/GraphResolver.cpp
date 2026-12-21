@@ -73,7 +73,8 @@ public:
             spelling(call.lookupName())
     {
         if (language == "php") {
-            spelling.replace("::", ".").replace('\\', '.');
+            absolute = spelling.startsWith('\\');
+            spelling = ModulePaths::phpName(spelling).replace("::", ".");
         }
 
         head = spelling.section(index.separator, 0, 0);
@@ -83,9 +84,14 @@ public:
 
     void run()
     {
-        for (auto id = site.scope; id >= 0; id = index.scopes.at(id).parent) {
-            if (resolveScope(id)) {
-                break;
+        if (absolute) {
+            // An absolute PHP call bypasses import aliases and enclosing namespaces.
+            lookup(file.domain, spelling);
+        } else {
+            for (auto id = site.scope; id >= 0; id = index.scopes.at(id).parent) {
+                if (resolveScope(id)) {
+                    break;
+                }
             }
         }
         classify();
@@ -102,6 +108,7 @@ private:
     QString head;
     bool dotted;
     bool classCall;
+    bool absolute = false;
 
     void lookup(const QString& domain, const QString& name)
     {

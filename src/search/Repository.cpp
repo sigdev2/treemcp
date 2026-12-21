@@ -6,6 +6,7 @@
 #include "ModulePaths.hpp"
 #include "SingleFile.hpp"
 
+#include <QHash>
 #include <QMap>
 
 #include <algorithm>
@@ -28,6 +29,26 @@ struct Counts {
         return { { "files", files }, { "declarations", declarations } };
     }
 };
+
+// Keep iterators into the completed counts. Comparing two ranks needs no
+// map lookup, and only the visible prefix has to be sorted.
+template<class T, class Score>
+auto topEntries(const QHash<QString, T>& items, qsizetype maximum, Score score)
+{
+    QList<decltype(items.cbegin())> order;
+    order.reserve(items.size());
+    for (auto it = items.cbegin(); it != items.cend(); ++it) {
+        order.append(it);
+    }
+    const auto size = std::min(maximum, order.size());
+    std::partial_sort(order.begin(), order.begin() + size, order.end(), [&](const auto& a, const auto& b) {
+        const auto left = score(a.value());
+        const auto right = score(b.value());
+        return left != right ? left > right : a.key() < b.key();
+    });
+    order.resize(size);
+    return order;
+}
 
 QJsonObject evidence(const ModuleImports::Index& index, const ModuleImports::Import& site)
 {
@@ -101,12 +122,11 @@ QString Repository::collect(TSNode root, const QByteArray& source, const QString
     const bool named = language == "java" || language == "kotlin" || language == "php" || language == "csharp";
     if (!index.full && (mapping || named)) {
         auto& file = index.files.last();
+        const auto prefix =
+            (language == "java" || language == "kotlin") && !file.domain.isEmpty() ? file.domain + "." : QString();
         const auto error = visitDeclarations(root, source, options, index.stop, [&](const Declaration& decl) {
             ++file.declarations;
             if (named) {
-                const auto prefix = (language == "java" || language == "kotlin") && !file.domain.isEmpty()
-                    ? file.domain + "."
-                    : QString();
                 index.provide(language + ":" + prefix + decl.qualified);
             }
             if (mapping && decl.kind == "function" && !ts_node_is_null(decl.body) &&
@@ -134,7 +154,8 @@ QString Repository::collect(TSNode root, const QByteArray& source, const QString
 QJsonObject Repository::inventory()
 {
     Counts total;
-    QMap<QString, Counts> languages, directories;
+    QMap<QString, Counts> languages;
+    QHash<QString, Counts> directories;
     for (const auto& file : std::as_const(index.files)) {
         total.add(file);
         languages[file.language].add(file);
@@ -155,7 +176,7 @@ QJsonObject Repository::inventory()
         qsizetype example = -1;
         qsizetype lastSource = -1;
     };
-    QMap<QString, Ranking> fanIn;
+    QHash<QString, Ranking> fanIn;
     int resolved = 0;
     for (qsizetype i = 0; i < index.imports.size() && !index.stop.requested(); ++i) {
         const auto& site = index.imports.at(i);
@@ -176,17 +197,17 @@ QJsonObject Repository::inventory()
         }
     }
     const auto ranked = [&](const auto& items, auto score, auto detail) {
-        auto paths = items.keys();
-        std::stable_sort(paths.begin(), paths.end(), [&](const QString& a, const QString& b) {
-            return score(items[a]) > score(items[b]);
-        });
         QJsonArray rows;
-        for (const auto& path : std::as_const(paths)) {
-            auto row = detail(items[path]);
-            row.insert("path", path);
+        const auto order = topEntries(items, maxEntries, score);
+        for (const auto& it : order) {
+            auto row = detail(it.value());
+            row.insert("path", it.key());
             if (!append(rows, row, maxEntries, "maxEntries")) {
-                break;
+                return rows;
             }
+        }
+        if (rows.size() < items.size()) {
+            limit("maxEntries");
         }
         return rows;
     };

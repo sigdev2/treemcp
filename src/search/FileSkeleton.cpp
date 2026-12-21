@@ -248,54 +248,45 @@ private:
         });
     }
 
-    std::optional<Scope>
-        add(const Scope& parent,
-            const QString& kind,
-            TSNode nameNode,
-            TSNode range,
-            const auto& renderSignature,
-            TSNode body = TSNode {},
-            TSNode function = TSNode {},
-            TSNode parameters = TSNode {},
-            std::span<const TSNode> equations = {})
+    bool identify(Declaration& decl, const Scope& parent, TSNode nameNode)
     {
-        QString name;
+        auto& name = decl.name;
+        auto& identifier = decl.identifier;
         QString spelling;
         TSNode local = nameNode;
-        TSRange identifier {};
         if (ts_node_is_null(nameNode)) {
             spelling = name = QStringLiteral("(anonymous)");
         } else {
             for (int depth = 0; native && typeOf(local) == "qualified_identifier"; ++depth) {
                 if (depth >= MAX_DEPTH || stop.requested()) {
                     markIncomplete("Declaration depth limit reached");
-                    return {};
+                    return false;
                 }
                 local = field(local, "name");
             }
             if (ts_node_is_null(local)) {
                 markIncomplete();
-                return {};
+                return false;
             }
             identifier = sourceRange(local);
             uint32_t end = ts_node_end_byte(nameNode);
             if (typeOf(local) == "operator_cast") {
-                parameters = conversionParameters(local);
-                if (ts_node_is_null(parameters)) {
+                decl.parameters = conversionParameters(local);
+                if (ts_node_is_null(decl.parameters)) {
                     markIncomplete();
-                    return {};
+                    return false;
                 }
-                end = ts_node_start_byte(parameters);
+                end = ts_node_start_byte(decl.parameters);
             }
             Text qualifiedText;
             render(qualifiedText, nameNode, end, MAX_NAME_BYTES);
             if (qualifiedText.clipped || qualifiedText.bytes.isEmpty()) {
                 markIncomplete(
                     qualifiedText.clipped ? "Declaration name exceeds 1024 UTF-8 bytes" : "Missing declaration name");
-                return {};
+                return false;
             }
             spelling = QString::fromUtf8(qualifiedText.bytes);
-            if (language == "php" && kind == "namespace") {
+            if (language == "php" && decl.kind == "namespace") {
                 spelling.replace('\\', '.');
             }
             if (typeOf(local) == "operator_cast") {
@@ -314,18 +305,72 @@ private:
                 name = QString::fromUtf8(localText.bytes);
             }
         }
-        QString qualified = spelling;
+        auto& qualified = decl.qualified;
+        qualified = std::move(spelling);
         if (qualified.startsWith("::")) {
             qualified.remove(0, 2);
         } else if (!parent.qualified.isEmpty()) {
             qualified.prepend(parent.qualified + separator);
         }
-        if (name.isEmpty() || qualified.isEmpty() || qualified.toUtf8().size() > MAX_NAME_BYTES) {
+        // Each UTF-16 code unit produces at most three UTF-8 bytes.
+        if (name.isEmpty() || qualified.isEmpty() ||
+            (qualified.size() > MAX_NAME_BYTES / 3 && qualified.toUtf8().size() > MAX_NAME_BYTES))
+        {
             markIncomplete(
                 name.isEmpty() || qualified.isEmpty() ? "Missing declaration name"
                                                       : "Qualified name exceeds 1024 UTF-8 bytes");
+            return false;
+        }
+        return true;
+    }
+
+    std::optional<Scope> appendOutline(
+        const Declaration& decl,
+        const QJsonValue& parent,
+        bool named,
+        bool container,
+        const auto& renderSignature)
+    {
+        QJsonObject entry;
+        if (!documentation.include(entry, decl.node, decl.body, source, stop, syntaxErrors)) {
+            return Scope { decl.qualified, QJsonValue::Null, container };
+        }
+        if (entries.size() == maxEntries) {
+            full = truncated = true;
             return {};
         }
+        Text signature;
+        renderSignature(signature);
+        entry.insert("kind", decl.kind);
+        entry.insert("name", decl.name);
+        entry.insert("qualifiedName", decl.qualified);
+        entry.insert("parent", parent);
+        entry.insert("signature", QString::fromUtf8(signature.bytes));
+        entry.insert("signatureTruncated", signature.clipped);
+        entry.insert(explicitRanges ? "declarationRange" : "range", nodeRange(decl.range));
+        if (explicitRanges && named) {
+            entry.insert("nameRange", nodeRange(decl.identifier));
+        }
+        if (!SingleFile::appendEntry(entries, entry, remaining)) {
+            full = truncated = true;
+            return {};
+        }
+        docsClipped |= entry.value("documentation").toObject().value("summaryTruncated").toBool();
+        truncated |= signature.clipped || docsClipped;
+        return Scope { decl.qualified, entries.size() - 1, container };
+    }
+
+    std::optional<Scope>
+        add(const Scope& parent,
+            const QString& kind,
+            TSNode nameNode,
+            TSNode range,
+            const auto& renderSignature,
+            TSNode body = TSNode {},
+            TSNode function = TSNode {},
+            TSNode parameters = TSNode {},
+            std::span<const TSNode> equations = std::span<const TSNode> {})
+    {
         const bool container = kind == "class" || kind == "struct" || kind == "union" || kind == "interface" ||
             ((language == "java" || useHeaders) && kind == "enum") ||
             (useHeaders && (kind == "extension" || kind == "trait" || kind == "field" || kind == "module"));
@@ -334,13 +379,15 @@ private:
             extent.end_byte = ts_node_end_byte(equations.back());
             extent.end_point = ts_node_end_point(equations.back());
         }
-        Text signature;
+        const bool member = parent.member || (native && typeOf(nameNode) == "qualified_identifier");
+        Declaration decl { kind, {}, {}, {}, extent, {}, false, member, body, function, parameters, equations, range };
+        if (!identify(decl, parent, nameNode)) {
+            return {};
+        }
         if (emitDeclaration) {
-            const bool member = parent.member || (native && typeOf(nameNode) == "qualified_identifier");
-            Declaration decl { kind,   name, qualified, identifier, extent,    {},   false,
-                               member, body, function,  parameters, equations, range };
             // A skipped parent still qualifies its children. Render only requested headers.
-            if (!ts_node_is_null(local) && (!wanted || (*wanted)(decl))) {
+            if (!ts_node_is_null(nameNode) && (!wanted || (*wanted)(decl))) {
+                Text signature;
                 if (maxSignature) {
                     renderSignature(signature);
                     decl.signature = signature.bytes;
@@ -351,34 +398,9 @@ private:
                     return {};
                 }
             }
-            return Scope { qualified, QJsonValue::Null, container || kind == "impl" || kind == "trait" };
+            return Scope { decl.qualified, QJsonValue::Null, container || kind == "impl" || kind == "trait" };
         }
-        QJsonObject entry;
-        if (!documentation.include(entry, range, body, source, stop, syntaxErrors)) {
-            return Scope { qualified, QJsonValue::Null, container };
-        }
-        if (entries.size() == maxEntries) {
-            full = truncated = true;
-            return {};
-        }
-        renderSignature(signature);
-        entry.insert("kind", kind);
-        entry.insert("name", name);
-        entry.insert("qualifiedName", qualified);
-        entry.insert("parent", parent.index);
-        entry.insert("signature", QString::fromUtf8(signature.bytes));
-        entry.insert("signatureTruncated", signature.clipped);
-        entry.insert(explicitRanges ? "declarationRange" : "range", nodeRange(extent));
-        if (explicitRanges && !ts_node_is_null(local)) {
-            entry.insert("nameRange", nodeRange(identifier));
-        }
-        if (!SingleFile::appendEntry(entries, entry, remaining)) {
-            full = truncated = true;
-            return {};
-        }
-        docsClipped |= entry.value("documentation").toObject().value("summaryTruncated").toBool();
-        truncated |= signature.clipped || docsClipped;
-        return Scope { qualified, entries.size() - 1, container };
+        return appendOutline(decl, parent.index, !ts_node_is_null(nameNode), container, renderSignature);
     }
 
     void definition(TSNode node, TSNode outer, const Scope& parent, int depth, const QString& kind)
@@ -644,7 +666,7 @@ private:
         }
     }
 
-    void inspect(TSNode node, Scope& parent, int depth, std::span<const TSNode> equations = {})
+    void inspect(TSNode node, Scope& parent, int depth, std::span<const TSNode> equations = std::span<const TSNode> {})
     {
         if (depth >= MAX_DEPTH) {
             markIncomplete("Declaration depth limit reached");

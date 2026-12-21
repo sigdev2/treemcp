@@ -184,7 +184,77 @@ def check_languages(root, call):
     assert all(s["destination"] == "mixed/lib.ts" and not s["sideEffect"] for s in sites)
 
 
+def check_php_imports(root, call):
+    file = "php-uses/client.php"
+    provider = "php-uses/types.php"
+    source = (r"<?php namespace Front; use Acme\Pkg\{Box as B, function build}; "
+              r"use \Acme\Pkg\Extra as E; use Missing\Pkg\{Absent};")
+    write(root, file, source)
+    write(root, provider, r"<?php namespace Acme\Pkg; class Box {} class Extra {} function build() {}")
+    args = dict(operation="dependencies", file=file, scope="php-uses")
+    sites = call(args)["evidence"]["imports"]
+    tokens = ["Box", "build", r"\Acme\Pkg\Extra", "Absent"]
+    assert [s["spelling"] for s in sites] == tokens
+    assert [s["range"] for s in sites] == [span(source, token) for token in tokens]
+    assert [s.get("destination") for s in sites] == [provider] * 3 + [None], sites
+    assert sites[-1]["resolution"] == "external"
+    reverse = call(dict(args, direction="reverse", file=provider))["evidence"]
+    assert reverse["imports"] == sites[:3]
+    inventory = call(dict(operation="repository_map", scope="php-uses"))["evidence"]["inventory"]
+    assert inventory["resolvedImportCount"] == 3
+    assert inventory["frequentlyReferenced"] == [dict(path=provider, importers=1, example=sites[0])]
+
+
+def check_rust_parents(root, call):
+    for entry in ("app.rs", "lib.rs"):
+        base = "crate-" + entry[:-3]
+        write(root, base + "/" + entry, "mod sub; mod util;")
+        write(root, base + "/util.rs", "pub fn root() {}")
+        write(root, base + "/sub.rs", "mod nested; mod util; use crate::util::root; use super::util::root as other;")
+        write(root, base + "/sub/util.rs", "pub fn child() {}")
+        nested = base + "/sub/nested.rs"
+        write(root, nested, "use super::util::child; use super::super::util::root; "
+              "use crate::util::root as other; use super::super::super::util::missing;")
+        target = base + "/util.rs"
+        child = base + "/sub/util.rs"
+        args = dict(operation="dependencies", scope=base, file=base + "/sub.rs")
+        sites = call(args)["evidence"]["imports"]
+        assert [s.get("destination") for s in sites] == [nested, child, target, target], sites
+        sites = call(dict(args, file=nested))["evidence"]["imports"]
+        assert [s.get("destination") for s in sites] == [child, target, target, None], sites
+        assert sites[-1]["resolution"] == "unresolved"
+        reverse = call(dict(args, file=target, direction="reverse"))["evidence"]
+        assert [s["source"] for s in reverse["imports"]].count(nested) == 2
+        narrowed = call(dict(args, file=nested, scope=[target, child]))["evidence"]["imports"]
+        assert all(s["resolution"] == "unresolved" for s in narrowed)
+
+
+def check_ranked_prefix(root, call):
+    # Mix ties at the cutoff with a late high score. Repeated imports from
+    # the same file contribute one vote but keep the first witness.
+    paths = ["rank/" + name for name in ("Alpha", "apps", "b", "c", "z")]
+    for directory in paths:
+        write(root, directory + "/lib.js", "")
+        write(root, directory + "/main.js", 'import "./lib.js";\nimport "./lib.js";\n')
+    write(root, "rank/z/extra.js", 'import "./lib.js";\n')
+    args = dict(operation="repository_map", scope="rank")
+    full = call(dict(args, maxEntries=5))["evidence"]["inventory"]
+    order = paths[-1:] + paths[:-1]
+    assert [d["path"] for d in full["directories"]] == order
+    assert [m["path"] for m in full["frequentlyReferenced"]] == [p + "/lib.js" for p in order]
+    assert [m["importers"] for m in full["frequentlyReferenced"]] == [2, 1, 1, 1, 1]
+    for count in (1, 3, 4):
+        data = call(dict(args, maxEntries=count), "clipped")
+        assert data["limitsReached"] == ["maxEntries"]
+        actual = data["evidence"]["inventory"]
+        assert actual == dict(full, directories=full["directories"][:count],
+                              frequentlyReferenced=full["frequentlyReferenced"][:count])
+
+
 def check_resolution(root, call):
+    check_ranked_prefix(root, call)
+    check_php_imports(root, call)
+    check_rust_parents(root, call)
     write(root, "provider.py", "def fetch(): pass\n")
     args = dict(operation="dependencies", file="nested/client.py", scope="provider.py", destination="provider.py")
     for origin in ("...provider import fetch", "... import provider", "....provider import fetch as get"):

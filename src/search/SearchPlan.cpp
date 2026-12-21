@@ -223,6 +223,22 @@ QJsonObject definitions(
     return data;
 }
 
+QStringList matchingLanguages(const QJsonObject& item)
+{
+    const auto path = item.value("file").toString();
+    const auto suffix = path.mid(path.lastIndexOf('.'));
+    QStringList choices;
+    for (const auto& candidate : LanguageRegistry::getLanguages()) {
+        if (candidate.extensions.contains(suffix)) {
+            choices.append(candidate.id);
+        }
+    }
+    if (suffix == ".h" && item.value("target").toString().contains("::")) {
+        choices.removeAll("c");
+    }
+    return choices;
+}
+
 // The same file selection rules apply to single requests and each grouped item.
 QJsonObject selectLanguage(QJsonObject& args, const SearchCatalog::Spec& spec)
 {
@@ -232,16 +248,7 @@ QJsonObject selectLanguage(QJsonObject& args, const SearchCatalog::Spec& spec)
         if (path == "." || !validSelector(path)) {
             return failure("invalid", "Expected a project-relative file");
         }
-        const auto suffix = path.mid(path.lastIndexOf('.'));
-        QStringList choices;
-        for (const auto& candidate : LanguageRegistry::getLanguages()) {
-            if (candidate.extensions.contains(suffix)) {
-                choices.append(candidate.id);
-            }
-        }
-        if (suffix == ".h" && args.value("target").toString().contains("::")) {
-            choices.removeAll("c");
-        }
+        const auto choices = matchingLanguages(args);
         if (language.isEmpty() && choices.size() == 1) {
             language = choices.first();
             args.insert("language", language);
@@ -281,15 +288,21 @@ QJsonObject selectChanges(QJsonObject& args, const SearchCatalog::Spec& spec)
         if (const auto error = DeclarationSelector::normalize(change); !error.isEmpty()) {
             return failure("invalid", error);
         }
-        auto selection = change;
-        if (args.contains("language")) {
-            selection.insert("language", args.value("language"));
+        // A later implementation file may disambiguate an earlier .h header.
+        if (!args.contains("language")) {
+            const auto choices = matchingLanguages(change);
+            if (choices.size() == 1) {
+                args.insert("language", choices.first());
+            }
         }
+        changes.append(change);
+    }
+    for (const auto item : std::as_const(changes)) {
+        auto selection = item.toObject();
+        selection.insert("language", args.value("language"));
         if (const auto error = selectLanguage(selection, spec); !error.isEmpty()) {
             return error;
         }
-        args.insert("language", selection.value("language"));
-        changes.append(change);
     }
     args.insert("changes", changes);
     return {};
@@ -327,32 +340,66 @@ QJsonObject selectItem(QJsonObject& item, const SearchCatalog::Spec& spec)
     return {};
 }
 
+QJsonObject selectRepository(const QJsonObject& args, const SearchCatalog::Spec& spec)
+{
+    const bool file = args.contains("file");
+    const bool scope = args.contains("scope");
+    const bool graph = spec.operation == SearchCatalog::Operation::Dependencies;
+    if (!scope || file != graph) {
+        return failure("invalid", "Expected scope for repository_map or file and scope for dependencies");
+    }
+    const auto* grammar = LanguageRegistry::getLanguage(args.value("language").toString());
+    if (args.contains("language") && (!grammar || !grammar->operations.testFlag(spec.operation))) {
+        return failure("unsupported", "Unsupported repository grammar");
+    }
+    for (const auto key : { "file", "destination" }) {
+        if (args.contains(key)) {
+            const auto path = args.value(key).toString();
+            const auto* selected = moduleGrammar(path, grammar);
+            if (!validSelector(path) || !selected || !selected->operations.testFlag(spec.operation)) {
+                return failure("invalid", "Expected a project-relative module with a supported extension");
+            }
+        }
+    }
+    return {};
+}
+
+QJsonObject selectItems(QJsonObject& args, const SearchCatalog::Spec& spec)
+{
+    if (args.contains("file") || args.contains("language") || hasSelector(args)) {
+        return failure("invalid", "Set file, language and selectors on individual items only");
+    }
+    QSet<QString> ids;
+    QJsonArray items;
+    for (const auto value : args.value("items").toArray()) {
+        auto item = value.toObject();
+        const auto id = item.value("id").toString();
+        if (id.trimmed().isEmpty() || ids.contains(id)) {
+            return failure("invalid", "Expected unique nonblank item IDs");
+        }
+        ids.insert(id);
+        auto error = selectItem(item, spec);
+        if (!error.isEmpty()) {
+            error.insert("message", id + ": " + error.value("message").toString());
+            return error;
+        }
+        items.append(item);
+    }
+    args.insert("items", items);
+    return {};
+}
+
 QJsonObject selectInputs(QJsonObject& args, const SearchCatalog::Spec& spec)
 {
     using SearchCatalog::Input;
     const bool file = args.contains("file");
     const bool scope = args.contains("scope");
     switch (spec.input) {
-    case Input::Repository: {
-        const bool graph = spec.operation == SearchCatalog::Operation::Dependencies;
-        if (!scope || file != graph) {
-            return failure("invalid", "Expected scope for repository_map or file and scope for dependencies");
-        }
-        const auto* grammar = LanguageRegistry::getLanguage(args.value("language").toString());
-        if (args.contains("language") && (!grammar || !grammar->operations.testFlag(spec.operation))) {
-            return failure("unsupported", "Unsupported repository grammar");
-        }
-        for (const auto key : { "file", "destination" }) {
-            if (args.contains(key)) {
-                const auto path = args.value(key).toString();
-                const auto* selected = moduleGrammar(path, grammar);
-                if (!validSelector(path) || !selected || !selected->operations.testFlag(spec.operation)) {
-                    return failure("invalid", "Expected a project-relative module with a supported extension");
-                }
-            }
+    case Input::Repository:
+        if (const auto error = selectRepository(args, spec); !error.isEmpty()) {
+            return error;
         }
         break;
-    }
     case Input::CallRoot:
         if (args.contains("changes")) {
             if (const auto error = selectChanges(args, spec); !error.isEmpty()) {
@@ -379,27 +426,7 @@ QJsonObject selectInputs(QJsonObject& args, const SearchCatalog::Spec& spec)
         break;
     case Input::FileOrItems:
         if (args.contains("items")) {
-            if (file || args.contains("language") || hasSelector(args)) {
-                return failure("invalid", "Set file, language and selectors on individual items only");
-            }
-            QSet<QString> ids;
-            QJsonArray items;
-            for (const auto value : args.value("items").toArray()) {
-                auto item = value.toObject();
-                const auto id = item.value("id").toString();
-                if (id.trimmed().isEmpty() || ids.contains(id)) {
-                    return failure("invalid", "Expected unique nonblank item IDs");
-                }
-                ids.insert(id);
-                auto error = selectItem(item, spec);
-                if (!error.isEmpty()) {
-                    error.insert("message", id + ": " + error.value("message").toString());
-                    return error;
-                }
-                items.append(item);
-            }
-            args.insert("items", items);
-            return {};
+            return selectItems(args, spec);
         }
         if (!file) {
             return failure("invalid", "Specify file or items");
@@ -549,6 +576,78 @@ QJsonObject selectOutput(QJsonObject& args, const SearchCatalog::Spec& spec, int
     return {};
 }
 
+QJsonObject singleFile(
+    Op operation,
+    const QJsonObject& plan,
+    const Workspace& workspace,
+    const LanguageDefinition& grammar,
+    const SearchStop& stop)
+{
+    const auto source = readWorkspaceFile(workspace, plan.value("file").toString(), [&] { return stop.requested(); });
+    const auto* bytes = std::get_if<QByteArray>(&source);
+    if (!bytes) {
+        const auto* error = std::get_if<QString>(&source);
+        return failure("failed", error ? *error : QStringLiteral("Expected UTF-8 source"));
+    }
+    if (operation == Op::NodeAt) {
+        return nodeAt(*bytes, grammar.language, plan, stop);
+    }
+    const auto [tree, parseError] = parseTree(*bytes, grammar.language, stop);
+    if (!tree) {
+        return failure("failed", parseError);
+    }
+    const auto root = ts_tree_root_node(tree.get());
+    if (operation == Op::Outline) {
+        return fileSkeleton(root, *bytes, plan, stop);
+    }
+    return declarationSources(root, *bytes, { plan }, plan.value("maxTextBytes").toInt(), stop).first();
+}
+
+QJsonObject
+    run(const SearchCatalog::Spec& spec,
+        const QJsonObject& plan,
+        const Workspace& workspace,
+        const PreparedGlobs& globs,
+        const SearchStop& stop)
+{
+    if (plan.contains("items")) {
+        return FileGroup::execute(plan, workspace, stop);
+    }
+    const auto* grammar = LanguageRegistry::getLanguage(plan.value("language").toString());
+    const auto collect = [&](auto&& search) {
+        auto data = scan(plan, workspace, grammar, globs, stop, search);
+        if (!data.contains("status")) {
+            search.finish(data);
+        }
+        return data;
+    };
+    switch (spec.operation) {
+    case Op::Dependencies:
+    case Op::RepositoryMap:
+        return collect(Repository(plan, stop));
+    case Op::Metrics:
+        return collect(FileMetrics(plan, stop));
+    case Op::References:
+        return collect(References(plan, stop));
+    case Op::Definitions:
+        return definitions(plan, workspace, *grammar, globs, stop);
+    case Op::Callers:
+    case Op::Callees:
+    case Op::Tests: {
+        auto raw = callGraph(plan, workspace, searchScope(plan, grammar), globs, *grammar, stop);
+        if (const auto* error = std::get_if<QString>(&raw)) {
+            return failure("failed", *error);
+        }
+        return std::get<QJsonObject>(std::move(raw));
+    }
+    case Op::Outline:
+    case Op::NodeAt:
+    case Op::Source:
+        return singleFile(spec.operation, plan, workspace, *grammar, stop);
+    }
+    return failure("unsupported", "Unsupported search strategy");
+}
+
 QJsonObject validatePlan(const QJsonObject& args)
 {
     auto plan = args;
@@ -601,11 +700,6 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, co
     if (!spec) {
         return failure("unsupported", "Unsupported search operation");
     }
-    const bool graph = spec->input == SearchCatalog::Input::CallRoot;
-    const bool lookup = spec->operation == Op::NodeAt;
-    const bool outline = spec->operation == Op::Outline;
-    const bool metrics = spec->operation == Op::Metrics;
-    QJsonObject data;
     // Both modes compile filters on a worker. A preview never opens a project.
     PreparedGlobs globs;
     const auto globError =
@@ -621,67 +715,7 @@ QJsonObject execute(const QJsonObject& arguments, const Workspace* workspace, co
     if (!workspace) {
         return failure("failed", "Missing workspace");
     }
-    const bool grouped = plan.contains("items");
-    const auto* grammar = LanguageRegistry::getLanguage(plan.value("language").toString());
-    if (grouped) {
-        data = FileGroup::execute(plan, *workspace, stop);
-    } else if (spec->input == SearchCatalog::Input::Repository) {
-        Repository search(plan, stop);
-        data = scan(plan, *workspace, grammar, globs, stop, search);
-        if (!data.contains("status")) {
-            search.finish(data);
-        }
-    } else if (graph) {
-        const auto scope = searchScope(plan, grammar);
-        auto raw = callGraph(plan, *workspace, scope, globs, *grammar, stop);
-        if (const auto* error = std::get_if<QString>(&raw)) {
-            data = failure("failed", *error);
-        } else {
-            data = std::get<QJsonObject>(std::move(raw));
-        }
-    } else if (outline || lookup || spec->operation == Op::Source) {
-        const auto source =
-            readWorkspaceFile(*workspace, plan.value("file").toString(), [&] { return stop.requested(); });
-        if (const auto* bytes = std::get_if<QByteArray>(&source)) {
-            if (lookup) {
-                data = nodeAt(*bytes, grammar->language, plan, stop);
-            } else {
-                const auto [tree, parseError] = parseTree(*bytes, grammar->language, stop);
-                if (!tree) {
-                    data = failure("failed", parseError);
-                } else if (outline) {
-                    data = fileSkeleton(ts_tree_root_node(tree.get()), *bytes, plan, stop);
-                } else {
-                    data = declarationSources(
-                               ts_tree_root_node(tree.get()),
-                               *bytes,
-                               { plan },
-                               plan.value("maxTextBytes").toInt(),
-                               stop)
-                               .first();
-                }
-            }
-        } else {
-            const auto* error = std::get_if<QString>(&source);
-            data = failure("failed", error ? *error : QStringLiteral("Expected UTF-8 source"));
-        }
-    } else if (spec->operation == Op::References) {
-        References search(plan, stop);
-        data = scan(plan, *workspace, grammar, globs, stop, search);
-        if (!data.contains("status")) {
-            search.finish(data);
-        }
-    } else if (metrics) {
-        FileMetrics search(plan, stop);
-        data = scan(plan, *workspace, grammar, globs, stop, search);
-        if (!data.contains("status")) {
-            search.finish(data);
-        }
-    } else if (spec->operation == Op::Definitions) {
-        data = definitions(plan, *workspace, *grammar, globs, stop);
-    } else {
-        return failure("unsupported", "Unsupported search strategy");
-    }
+    auto data = run(*spec, plan, *workspace, globs, stop);
     return SearchResult::finish(plan, std::move(data), spec->operation);
 }
 
