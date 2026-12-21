@@ -544,6 +544,23 @@ SingleFile::Result batchSearch(
     const ScanOptions limits { arguments.value("maxFiles").toInt(),
                                [&]() { return scope.extensions.isEmpty() || fileStop.requested(); },
                                &globs };
+    const auto search = [&batch, &fileStop](const QString& path, SelectedFile file) {
+        if (fileStop.requested()) {
+            return;
+        }
+        const auto read = std::move(file).read([&] { return fileStop.requested(); });
+        if (const auto* problem = std::get_if<QString>(&read)) {
+            batch.scanFailure(path, *problem, ScanFailure::File);
+            return;
+        }
+        {
+            std::lock_guard lock(batch.mutex);
+            ++batch.read;
+        }
+        if (const auto* source = std::get_if<QByteArray>(&read)) {
+            batch.searchFile(path, *source);
+        }
+    };
     auto cleanup = qScopeGuard([&] {
         scheduler.cancelFiles(files);
         scheduler.joinFiles(files);
@@ -552,25 +569,18 @@ SingleFile::Result batchSearch(
         workspace,
         scope,
         [&](const QString& path, SelectedFile selected) {
+            // With one slot, handing every small file to a worker forces a
+            // round trip through the queue. Borrow only an idle slot.
+            if (scheduler.workerCount() == 1 && selected.node.smallFileHint() &&
+                scheduler.tryRunFileInline(files, fileStop, [&] { search(path, std::move(selected)); }))
+            {
+                ++batch.visited;
+                return true;
+            }
             auto file = std::make_shared<SelectedFile>(std::move(selected));
-            const bool admitted =
-                scheduler.submitFile(files, fileStop, [&batch, &fileStop, path, file = std::move(file)] {
-                    if (fileStop.requested()) {
-                        return;
-                    }
-                    const auto read = std::move(*file).read([&] { return fileStop.requested(); });
-                    if (const auto* problem = std::get_if<QString>(&read)) {
-                        batch.scanFailure(path, *problem, ScanFailure::File);
-                        return;
-                    }
-                    {
-                        std::lock_guard lock(batch.mutex);
-                        ++batch.read;
-                    }
-                    if (const auto* source = std::get_if<QByteArray>(&read)) {
-                        batch.searchFile(path, *source);
-                    }
-                });
+            const bool admitted = scheduler.submitFile(files, fileStop, [search, path, file = std::move(file)] {
+                search(path, std::move(*file));
+            });
             if (admitted) {
                 ++batch.visited;
             }

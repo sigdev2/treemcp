@@ -61,6 +61,33 @@ bool compareQuantifiers(const TSLanguage* language, const SearchStop& stop)
     return true;
 }
 
+bool patternAnalysis(const TSLanguage* language, const SearchStop& stop)
+{
+    CompiledQuery query;
+    const auto flat = QStringLiteral("((identifier) @n (#eq? @n \"x\"))\n(integer) @i");
+    if (!compiled(query.compile(language, flat, stop)) || ts_query_pattern_count(query.query.get()) != 2 ||
+        query.predicates.at(0).size() != 1 || !query.predicates.at(1).isEmpty()) {
+        return false;
+    }
+    for (uint32_t i = 0; i < 2; ++i) {
+        const auto* native = query.query.get();
+        if (!ts_query_is_pattern_rooted(native, i) || ts_query_is_pattern_non_local(native, i) ||
+            ts_query_is_pattern_guaranteed_at_step(native, ts_query_start_byte_for_pattern(native, i))) {
+            return false;
+        }
+    }
+    // Siblings need the repetition analysis even without a parent step.
+    if (!compiled(query.compile(language, "((identifier) @a (identifier) @b)", stop)) ||
+        ts_query_is_pattern_rooted(query.query.get(), 0) || !ts_query_is_pattern_non_local(query.query.get(), 0)) {
+        return false;
+    }
+    // A simple first pattern must not hide an impossible parent/child pair.
+    const auto invalid = QStringLiteral("(identifier) @x (integer (identifier))");
+    const auto result = query.compile(language, invalid, stop);
+    const auto* error = std::get_if<QueryDiagnostic>(&result);
+    return error && error->byteOffset == invalid.lastIndexOf("(identifier)") && !query.query;
+}
+
 bool captureLimit(const TSLanguage* language, const SearchStop& stop)
 {
     CompiledQuery query;
@@ -189,6 +216,10 @@ int main()
     const auto* language = LanguageRegistry::getLanguage("python")->language;
     const std::atomic_bool cancelled = false;
     const SearchStop stop { cancelled, Clock::time_point::max() };
+    if (!patternAnalysis(language, stop)) {
+        std::fputs("Unexpected pattern analysis or structural error offset\n", stderr);
+        return 1;
+    }
     if (!compareQuantifiers(language, stop) || !captureLimit(language, stop)) {
         std::fputs("Quantifier or tree size boundary check failed\n", stderr);
         return 1;

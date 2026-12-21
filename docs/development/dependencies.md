@@ -31,6 +31,9 @@ reports `TSQueryErrorCaptureLimit` at a capture that exceeds the three capture
 slots on a query step. It reports `TSQueryErrorNestingLimit` at the first
 pattern nested deeper than 128 levels. It records repeated captures while
 computing quantifiers and exposes the result through `ts_query_has_repeated_capture`.
+After marking captures, the compiler skips the grammar table scan when
+neither parent steps nor non-rooted patterns require a subgraph. Queries
+with structural constraints still run the corresponding analysis.
 
 To update a dependency, check out the intended upstream commit in a temporary
 development directory, inspect its license and changes, copy the selected source

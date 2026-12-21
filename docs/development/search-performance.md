@@ -7,6 +7,36 @@ It also compares every timed response with a fresh one-worker baseline on the
 same filesystem. This checks traversal-order prefixes for structural search and
 path-order prefixes for batch search independently.
 
+## Compare 10, 100, 1,000 and 10,000 files
+
+Use the separate `--scale` suite with two Release executables on the same host.
+
+```sh
+python3 -B scripts/benchmark-search.py --scale \
+  --binary /path/to/reference/treemcp --binary /path/to/candidate/treemcp \
+  --output build/scale.json --workers 1 8 --warmups 2 --repeats 7 --resources
+```
+
+Each Python file defines one distinct two-line function. Directories contain
+up to 100 files. This measures the cost of opening, reading, parsing and
+searching many small files. Use the large and dense cases below to assess
+other file sizes and match densities.
+
+| Case suffix | Work completed per sample |
+| --- | --- |
+| `single` | One `structural_search` with an exact identifier predicate. |
+| `batch-many` | One `batch_search` with two predicates over the same files. |
+| `definitions` | One `symbol_search` for a function name, or five sequential calls covering disjoint groups of 2,000 files at 10,000. |
+
+The last case respects the 2,048-file limit per symbol request. Its elapsed
+time includes all calls and its throughput counts each file once. The driver
+checks every scanned path for definitions, all batch counters and the exact
+matches and ranges. It compares every timed reply with the reference running
+on one worker. The report records the temporary project root as
+`$WORKSPACE_ROOT` for repeatable comparisons. Each case lists the binary
+index, worker count, raw samples and median in nanoseconds. The scale suite
+has its own corpus manifest and leaves the release calibration cases unchanged.
+
 ## Reproduce the measurements
 
 Build the reference and candidate in Release with the same compiler and Qt.

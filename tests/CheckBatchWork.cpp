@@ -269,6 +269,13 @@ int main()
     {
         return 1;
     }
+    // Force the first file onto the queue even with a single worker. The
+    // scanner failure must overlap a worker blocked inside the parser.
+    QFile queued(directory.filePath("a.py"));
+    if (!queued.open(QIODevice::Append) || queued.write(QByteArray(2048, ' ')) != 2048) {
+        return 1;
+    }
+    queued.close();
     for (const auto failure : { Failure::Scanner, Failure::Worker }) {
         treemcp::Scheduler pool(failure == Failure::Scanner ? 1 : 2);
         treemcp::FileJobs files;

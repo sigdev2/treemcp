@@ -506,7 +506,8 @@ def check_inputs(call, root):
         assert result["isError"] and result["content"][0]["text"] == "Unknown argument: " + expected, result
     for path in ("", ".", "..", "src/../a.py", "src/./a.py", "src//a.py", "src/", "/a.py",
                  str(root / "a.py"), "C:relative", "a.py:stream", r"\\.\NUL", r"\\host\share",
-                 "aux.txt", "COM\u00b9.py", "a\x00b", "trailing.", "src\\a.py"):
+                 "aux.txt", "COM\u00b9.py", "lpt\u00b2.py", "  cOnIn$ .py", "conout$.txt", "PrN", "NuL.x.y",
+                 "a\x00b", "trailing.", "src\\a.py", *(f"bad{ch}.py" for ch in '"*?<>|')):
         result = call("syntax_tree", path=path)
         message = "Expected a relative workspace path" if path else "path is outside its UTF-8 byte limit"
         assert result.get("isError") and result["content"][0]["text"] == message, (path, result)
@@ -828,7 +829,14 @@ def check_selector_spelling(executable, root):
     write(root, "Folder/match.py", "visible\n")
     write(root, "Folder/.Ignore", "*.py\n")
     write(root, "Folder/.GITIGNORE", "*.py\n")
+    if os.name == "nt":
+        # Exercise the dynamic normalized-name buffer for both parent and child.
+        deep = "/".join(["directory" * 12] * 5)
+        write(Path("\\\\?\\" + str(root.resolve())), f"{deep}/Case.py", "long_path\n")
     with session(executable, root) as call:
+        if os.name == "nt":
+            assert captures(call(path=f"{deep}/Case.py")) == [(f"{deep}/Case.py", "long_path")]
+            assert call(path=f"{deep}/case.py").get("isError")
         assert captures(call(path="Folder/match.py")) == [("Folder/match.py", "visible")]
         for path in ("Folder/Match.py", "folder/match.py"):
             assert call(path=path).get("isError"), path

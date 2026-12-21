@@ -70,6 +70,7 @@ private:
     const FileVisitor& visit;
     const ScanDiagnostic& report;
     const ScanOptions& options;
+    ScanHandles handles;
     const PreparedGlobs* globs = nullptr;
     int entries = 0;
     int files = 0;
@@ -335,7 +336,7 @@ private:
                                      dataOpen.emplace(SearchProfile::Phase::Open);
                                      return true;
                                  })
-                           : parent->child(name);
+                           : parent->child(name, &handles);
         open.finish();
         dataOpen.reset();
         if (direct && node.kind() == NodeKind::Unknown) {

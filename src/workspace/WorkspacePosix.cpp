@@ -34,7 +34,11 @@ bool descriptorLimit()
     return errno == EMFILE || errno == ENFILE;
 }
 
-int openRegular(int parent, const QByteArray& name, [[maybe_unused]] const struct stat& expected)
+int openRegular(
+    int parent,
+    const QByteArray& name,
+    [[maybe_unused]] const struct stat& expected,
+    [[maybe_unused]] ScanHandles* handles)
 {
 #ifdef Q_OS_LINUX
     const int pinned = openat(parent, name.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
@@ -50,17 +54,9 @@ int openRegular(int parent, const QByteArray& name, [[maybe_unused]] const struc
         return -1;
     }
     // Only a kernel fd link may upgrade the pinned object to a readable descriptor.
-    const int proc = open("/proc/self/fd", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    ScanHandles local;
+    const int proc = (handles ? *handles : local).procDescriptors();
     if (proc < 0) {
-        if (!descriptorLimit()) {
-            errno = EIO;
-        }
-        return -1;
-    }
-    const auto releaseProc = qScopeGuard([proc] { close(proc); });
-    struct statfs fs {};
-    if (fstatfs(proc, &fs) < 0 || fs.f_type != PROC_SUPER_MAGIC) {
-        errno = EIO;
         return -1;
     }
     const int fd = openat(proc, QByteArray::number(pinned).constData(), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
@@ -127,10 +123,36 @@ WorkspaceNode WorkspaceNode::openRoot(const QString& path)
                                                                     : NodeKind::Error);
 }
 
-WorkspaceNode WorkspaceNode::child(const QString& component) const
+#ifdef Q_OS_LINUX
+ScanHandles::~ScanHandles()
 {
-    return child(component, {});
+    if (proc >= 0) {
+        close(proc);
+    }
 }
+
+int ScanHandles::procDescriptors()
+{
+    if (proc >= 0) {
+        return proc;
+    }
+    const int fd = open("/proc/self/fd", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        if (!descriptorLimit()) {
+            errno = EIO;
+        }
+        return -1;
+    }
+    struct statfs fs {};
+    if (fstatfs(fd, &fs) < 0 || fs.f_type != PROC_SUPER_MAGIC) {
+        close(fd);
+        errno = EIO;
+        return -1;
+    }
+    proc = fd;
+    return proc;
+}
+#endif
 
 void WorkspaceNode::exactChildren(
     std::span<ExactChildLookup> children,
@@ -180,9 +202,12 @@ void WorkspaceNode::exactChildren(
     }
 }
 
-WorkspaceNode
-    WorkspaceNode::openChild(const QString& component, const ChildFilter& accept, bool verifyExact, bool directoryOnly)
-        const
+WorkspaceNode WorkspaceNode::openChild(
+    const QString& component,
+    const ChildFilter& accept,
+    bool verifyExact,
+    bool directoryOnly,
+    ScanHandles* handles) const
 {
     if (nodeKind != NodeKind::Directory || !validComponent(component)) {
         return WorkspaceNode(NodeKind::Error);
@@ -210,7 +235,7 @@ WorkspaceNode
     }
     const int parent = static_cast<int>(native);
     const int fd = directory ? openat(parent, name.constData(), DIRECTORY_FLAGS | O_NOFOLLOW | O_CLOEXEC)
-                             : openRegular(parent, name, entry);
+                             : openRegular(parent, name, entry, handles);
     if (fd < 0) {
         return WorkspaceNode(
             descriptorLimit()     ? NodeKind::Exhausted

@@ -51,6 +51,21 @@ struct ListedChild {
     std::optional<NodeKind> kind;
 };
 
+// Local to one traversal. Never shared with file workers or later requests.
+class ScanHandles {
+public:
+#ifdef Q_OS_LINUX
+    ScanHandles() = default;
+    ~ScanHandles();
+    ScanHandles(const ScanHandles&) = delete;
+    ScanHandles& operator=(const ScanHandles&) = delete;
+    int procDescriptors();
+
+private:
+    int proc = -1;
+#endif
+};
+
 /** Owns one native handle. Child lookup always starts from the opened directory. */
 class WorkspaceNode {
 public:
@@ -59,7 +74,7 @@ public:
     // A rejected entry returns Excluded. A failed data open still returns an error.
     // Unknown asks the scanner to resolve the spelling and type by listing the parent.
     using ChildFilter = std::function<bool(NodeKind)>;
-    WorkspaceNode child(const QString& component) const;
+    WorkspaceNode child(const QString& component, ScanHandles* handles = nullptr) const;
     WorkspaceNode child(const QString& component, const ChildFilter& accept) const;
     // For rule files and changed-read retries, the caller has no current directory entry.
     WorkspaceNode exactChild(const QString& component, const std::function<bool()>& stop) const;
@@ -81,9 +96,10 @@ public:
     {
         return nodeKind;
     }
-    qint64 openedSize() const
+    // Scheduling hint only. Reads always check the current file stamp.
+    bool smallFileHint() const
     {
-        return initialBytes;
+        return initialBytes >= 0 && initialBytes < 1024;
     }
     std::optional<FileStamp> stamp() const;
     std::optional<DirectoryIdentity> directoryIdentity() const;
@@ -92,8 +108,12 @@ public:
     qsizetype read(char* buffer, qsizetype size) const;
 
 private:
-    WorkspaceNode
-        openChild(const QString& component, const ChildFilter& accept, bool verifyExact, bool directoryOnly) const;
+    WorkspaceNode openChild(
+        const QString& component,
+        const ChildFilter& accept,
+        bool verifyExact,
+        bool directoryOnly,
+        ScanHandles* handles = nullptr) const;
     explicit WorkspaceNode(NodeKind kind, qintptr handle = -1, qint64 bytes = -1) :
             nodeKind(kind),
             native(handle),

@@ -56,7 +56,10 @@ as file jobs finish. A coordinator may hold one extra open file while waiting.
 diagnostics in discovery order. It stops once it can prove that one more match
 would exceed the budget. Limit speculation to W pending files (two for a match
 limit of four or less) and 240 KiB of entries per file. On POSIX, an idle slot
-can be borrowed for a small file when no earlier results await merging.
+can be borrowed for a file smaller than 1 KiB when no earlier results await
+merging. A one-worker batch can also borrow that slot for small files. Both
+paths check the scheduler's capacity and waiting work before borrowing.
+The size at open time is only a hint. Each read checks the current stamp.
 
 A batch compiles each valid query once, reads each eligible file once (apart
 from a changed-read retry), and builds one tree per required file/grammar pair.

@@ -34,6 +34,7 @@ int fileOpens = 0;
 int dataOpensByName = 0;
 bool forceListing = false;
 bool rejectProc = false;
+int procChecks = 0;
 int directoryOpens = 0;
 bool globMatchFailure = false;
 int openFailure = 0;
@@ -67,6 +68,9 @@ extern "C" int __wrap_fstatfs(int fd, struct statfs* fs);
 extern "C" int __wrap_fstatfs(int fd, struct statfs* fs)
 {
     const int result = __real_fstatfs(fd, fs);
+    if (result == 0 && fs->f_type == PROC_SUPER_MAGIC) {
+        ++procChecks;
+    }
     if (result == 0 && rejectProc && fs->f_type == PROC_SUPER_MAGIC) {
         fs->f_type = TMPFS_MAGIC;
     } else if (result == 0 && forceListing && fs->f_type != PROC_SUPER_MAGIC) {
@@ -316,6 +320,18 @@ int main(int argc, char** argv)
     }
     markerPosition = 0;
     entries = { { "z.py", DT_REG }, { "marker.py", DT_REG } };
+    // Siblings share the verified procfs handle. The next traversal must
+    // verify a fresh handle, and a failed check must never be reused.
+    procChecks = 0;
+    if (!selection({ "." }, 10) || files != QStringList { "z.py", "marker.py" } ||
+        !diagnostics.isEmpty() || procChecks != 1) {
+        return 1;
+    }
+    rejectProc = true;
+    if (!selection({ "." }, 10) || !files.isEmpty() || diagnostics.size() != 2 || procChecks != 3) {
+        return 1;
+    }
+    rejectProc = false;
     if (!selection({ "marker.py", "z.py" }, 1) || files != QStringList { "z.py" } || listed != 2 ||
         diagnostics != QStringList { "marker.py: Workspace file limit exceeded" }) {
         return 1;

@@ -26,6 +26,11 @@ WorkspaceNode WorkspaceNode::exactDirectory(const QString& component, const std:
     return std::move(*lookup.result);
 }
 
+WorkspaceNode WorkspaceNode::child(const QString& component, ScanHandles* handles) const
+{
+    return openChild(component, {}, false, false, handles);
+}
+
 WorkspaceNode WorkspaceNode::child(const QString& component, const ChildFilter& accept) const
 {
     return openChild(component, accept, bool(accept), false);
@@ -39,11 +44,30 @@ bool validComponent(const QString& component)
         return false;
     }
     for (const QChar ch : component) {
-        if (ch.unicode() < 32 || QStringLiteral("/\\:\"*?<>|").contains(ch)) {
+        if (ch.unicode() < 32) {
+            return false;
+        }
+        switch (ch.unicode()) {
+        case '/':
+        case '\\':
+        case ':':
+        case '"':
+        case '*':
+        case '?':
+        case '<':
+        case '>':
+        case '|':
             return false;
         }
     }
-    const QString stem = component.section('.', 0, 0).trimmed().toUpper();
+    const auto dot = component.indexOf('.');
+    const auto base = QStringView(component).first(dot < 0 ? component.size() : dot).trimmed();
+    // Avoid allocating an uppercase copy for ordinary names. Keep Unicode
+    // case conversion for every non-ASCII initial, including expanding folds.
+    if (base.isEmpty() || (base.front().unicode() < 128 && !QStringLiteral("ACLNPaclnp").contains(base.front()))) {
+        return true;
+    }
+    const QString stem = base.toString().toUpper();
     if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" || stem == "CONOUT$") {
         return false;
     }

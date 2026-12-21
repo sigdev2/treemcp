@@ -1541,6 +1541,15 @@ static bool ts_query__analyze_patterns(TSQuery *self, unsigned *error_offset) {
     }
   }
 
+  // No parent or non-rooted step needs a parse-table subgraph. All real
+  // steps are already fallible, so predicate handling and propagation can
+  // only clear flags that are already false. Keep the capture flags above.
+  if (!parent_step_indices.size && !non_rooted_pattern_start_steps.size) {
+    array_delete(&parent_step_indices);
+    array_delete(&non_rooted_pattern_start_steps);
+    return true;
+  }
+
   // For every parent symbol in the query, initialize an 'analysis subgraph'.
   // This subgraph lists all of the states in the parse table that are directly
   // involved in building subtrees for this symbol.

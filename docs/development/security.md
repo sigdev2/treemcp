@@ -31,14 +31,17 @@ POSIX resolves each workspace component relative to its parent and verifies
 its type, device and inode. On Linux, the server first pins a candidate file
 with `O_PATH | O_NOFOLLOW`. After verifying that it is the expected regular
 file, it opens that descriptor for reading through the system procfs at
-`/proc/self/fd`. File reads therefore require this procfs directory in Linux
-containers as well. On other POSIX platforms the nonblocking data open precedes
-the final identity check. There, restrict who can place device nodes in
+`/proc/self/fd`. A scan can reuse a verified procfs directory descriptor for
+listed files until the walk ends. Every file still gets its own pinned and
+readable descriptors and identity checks. File reads require this procfs
+directory in Linux containers as well. On other POSIX platforms the nonblocking
+data open precedes the final identity check. There, restrict who can place device nodes in
 mutable workspace directories or use a filesystem mounted with `nodev`.
 Windows opens a single component relative to the parent handle with
-`NtCreateFile` and `FILE_OPEN_REPARSE_POINT`. It checks disk type, attributes
-and the normalized final handle name. Child handles deny concurrent write and
-delete sharing during inspection. The file worker releases the source handle
+`NtCreateFile` and `FILE_OPEN_REPARSE_POINT`. It checks disk type and attributes
+and compares the normalized NT device paths of the parent and opened child.
+Child handles deny concurrent write and delete sharing during inspection.
+The file worker releases the source handle
 as soon as reading finishes and parses the in-memory snapshot. The reader checks
 the opened file's identity, size, modification and change times. At the end of
 a POSIX read it compares that stamp with the entry in the pinned parent directory,

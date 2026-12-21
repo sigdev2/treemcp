@@ -1,6 +1,5 @@
 #include "Workspace.hpp"
 
-#include <array>
 #include <QDir>
 #include <QFileInfo>
 #include <QStringList>
@@ -96,30 +95,27 @@ std::optional<SourceRead> readOnce(
         }
         return QStringLiteral("Workspace file exceeds byte limit");
     }
-    QByteArray bytes;
-    bytes.reserve(before->size);
-    std::array<char, 65536> buffer;
-    while (bytes.size() <= before->size) {
+    // Read directly into the snapshot. Leave one extra byte for the growth
+    // probe so even a changed file cannot trigger an unbounded append.
+    QByteArray bytes(before->size + 1, Qt::Uninitialized);
+    qsizetype used = 0;
+    while (used < bytes.size()) {
         if (stop && stop()) {
             return QStringLiteral("Workspace read interrupted");
         }
-        const qsizetype count =
-            file.read(buffer.data(), std::min<qsizetype>(buffer.size(), before->size - bytes.size() + 1));
+        const qsizetype count = file.read(bytes.data() + used, std::min<qsizetype>(65536, bytes.size() - used));
         if (count < 0) {
             return QStringLiteral("Cannot read workspace file");
         }
         if (count == 0) {
             break;
         }
-        // A growth probe must not double the reserved buffer before retrying.
-        if (count > before->size - bytes.size()) {
-            return std::nullopt;
-        }
-        bytes.append(buffer.data(), count);
+        used += count;
     }
-    if (file.entryStamp(parent, name) != before || bytes.size() != before->size) {
+    if (used != before->size || file.entryStamp(parent, name) != before) {
         return std::nullopt;
     }
+    bytes.truncate(used);
     // Other control bytes can be valid in source literals and ignore-file comments.
     if (bytes.contains('\0')) {
         return BinaryFile::ContainsNul;

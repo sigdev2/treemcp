@@ -24,6 +24,15 @@ from check_workspace import wire_session, write
 WORKERS = (1, 2, 4, 8)
 METHOD = "tools/call"
 CORPUS_VERSION = 1
+# Short paths keep all 2,000 scanned names inside the symbol metadata budget.
+SCALE_DIRS = {10: "a", 100: "b", 1000: "c", 10000: "d"}
+SCALE_SHARD = 2000
+SCALE_HASHES = {
+    "10": "81ad2550fed7e3cb3aefb5c211d67422561204c644d7c1404ddb6129294cdf6c",
+    "100": "bd5600ebebe3671005600a9dc004b1e02845c5a4d8d1a0b94afbcd21cb7940b8",
+    "1000": "f205d440a0fd7e2f0ded1ccc986a7449a9a22929f29cb8e436ee0603b2e8b39d",
+    "10000": "386b3e6a06b54c929aec8aaa5299febadd44b95cc26c54ded7c5904f8ac75d8c",
+}
 CORPUS_HASHES = {
     "1000": "aed288ea1b1cf760c11a864ac8560730e1e48f18db8898e7203ddd6208cd2e00",
     "10000": "e066771f8b62f2ae5ed1741b95a3344189df763e9b70c3d5532515b547b5ac21",
@@ -127,6 +136,10 @@ def generate(root):
                 yield f"wide/d{i}/drop/data{j}.py", b"ignored subtree\n"
 
     groups["wide"] = wide()
+    return write_groups(root, groups)
+
+
+def write_groups(root, groups):
     hashes = {}
     for group, files in groups.items():
         digest = hashlib.sha256()
@@ -135,6 +148,69 @@ def generate(root):
             digest.update(path.encode() + b"\0" + hashlib.sha256(data).digest())
         hashes[group] = digest.hexdigest()
     return hashes
+
+
+def scale_path(count, i):
+    shard, offset = divmod(i, SCALE_SHARD)
+    return f"{SCALE_DIRS[count]}/{shard}/{offset // 100}/{offset % 100}.py"
+
+
+def scale_files(count):
+    for i in range(count):
+        yield scale_path(count, i), f"def hit{i}(value):\n    return value + {i}\n".encode()
+
+
+def scale_workloads():
+    cases = {}
+    for count, directory in SCALE_DIRS.items():
+        limits = {"paths": [directory], "deadlineMs": 120000}
+        specs = [query(str(i), f'((identifier) @n (#eq? @n "hit{i}"))') for i in (count - 1, count - 2)]
+        cases[f"{count}.single"] = "sequential", [single(specs[0], **limits)]
+        cases[f"{count}.batch-many"] = "sequential", [params(specs, **limits)]
+        cases[f"{count}.definitions"] = "sequential", [
+            {"name": "symbol_search", "arguments": {
+                "projectRoot": "$WORKSPACE_ROOT", "operation": "definitions", "language": "python",
+                "scope": [f"{directory}/{start // SCALE_SHARD}"], "kinds": ["function"],
+                "name": f"hit{count - 1}", "maxFiles": SCALE_SHARD, "deadlineMs": 120000}}
+            for start in range(0, count, SCALE_SHARD)]
+    return cases
+
+
+def verify_scale(case, payloads):
+    size, mode = case.split(".")
+    count = int(size)
+
+    def expected(i):
+        name = f"hit{i}"
+        end = 4 + len(name)
+        return {"name": name, "path": scale_path(count, i),
+                "range": dict(startByte=4, endByte=end, startRow=0, endRow=0, startColumn=4, endColumn=end)}
+
+    if mode == "definitions":
+        assert len(payloads) == math.ceil(count / SCALE_SHARD)
+        for shard, payload in enumerate(payloads):
+            start = shard * SCALE_SHARD
+            paths = [scale_path(count, i) for i in range(start, min(start + SCALE_SHARD, count))]
+            last = shard == len(payloads) - 1
+            assert payload["status"] == ("complete" if last else "empty") and not payload["limitsReached"]
+            assert payload["scanned"] == dict(files=sorted(paths), filesTruncated=False,
+                                               filesRead=len(paths), treeBuilds=len(paths))
+            item, = payload["evidence"]["items"]
+            assert item["kind"] == "function" and item["matches"] == ([expected(count - 1)] if last else [])
+        return
+    reply, = payloads
+    assert not (reply["incomplete"] or reply["truncated"] or reply["diagnostics"])
+    if mode == "batch-many":
+        assert not reply["deadlineExceeded"]
+        assert reply["stats"] == dict(filesVisited=count, filesRead=count, filesParsed=count,
+                                      treeBuilds=count, queryExecutions=2 * count)
+        payloads = reply["items"]
+        assert [item["id"] for item in payloads] == [str(count - 1), str(count - 2)]
+    for offset, item in enumerate(payloads):
+        hit = expected(count - 1 - offset)
+        assert not (item["truncated"] or item["incomplete"] or item["hasSyntaxErrors"])
+        assert item["matches"] == [dict(path=hit["path"], patternIndex=0, capturesTruncated=False, captures=[
+            dict(name="n", text=hit["name"], textTruncated=False, range=hit["range"])])]
 
 
 def workloads():
@@ -354,6 +430,8 @@ def main():
     parser.add_argument("--tail-repeats", type=int, default=0, help="Separate tail-latency series, at least 40.")
     parser.add_argument("--tail-case", action="append", choices=workloads().keys(), help="Defaults to the mixed workload.")
     parser.add_argument("--case", action="append", choices=workloads().keys())
+    parser.add_argument("--scale", action="store_true",
+                        help="Run single, batch and definition searches over 10, 100, 1000 and 10000 Python files.")
     parser.add_argument("--workers", type=int, nargs="+", default=WORKERS, choices=WORKERS)
     parser.add_argument("--metadata", type=Path, help="JSON with revisions, build commands, Qt, compiler and storage.")
     parser.add_argument("--resources", action="store_true", help="Sample process memory and handle/descriptor counts.")
@@ -364,6 +442,8 @@ def main():
     parser.add_argument("--max-short-p95-ratio", type=float)
     parser.add_argument("--max-memory-ratio", type=float)
     args = parser.parse_args()
+    if args.scale and (args.case or args.tail_repeats):
+        parser.error("--scale uses its own cases and cannot be combined with --case or tail series")
     if args.warmups < 0 or args.repeats < 1 or (args.tail_repeats != 0 and args.tail_repeats < 40):
         parser.error("use nonnegative warmups, positive repeats and at least 40 tail repeats")
     if args.batch_buffer and (len(args.batch_buffer) != len(args.binary) or
@@ -380,7 +460,7 @@ def main():
         parser.error("the short p95 gate requires a mixed tail series")
     if args.max_memory_ratio and not args.resources:
         parser.error("the memory gate requires --resources")
-    cases = workloads()
+    cases = scale_workloads() if args.scale else workloads()
     selected = args.case or [case for case in cases if case != "long.paused"]
     if "long.paused" in [*selected, *tail_cases] and not args.profiles:
         parser.error("long.paused requires --profiles and binaries built with the writer profile event")
@@ -398,17 +478,28 @@ def main():
               "tailRepeats": args.tail_repeats, "metadata": json.loads(args.metadata.read_text(encoding="utf-8-sig"))
               if args.metadata else {}, "batchBuffers": args.batch_buffer, "cases": {}}
     with tempfile.TemporaryDirectory(prefix="treemcp-speed-") as directory:
-        root = Path(directory)
-        output["corpusSha256"] = generate(root)
-        assert output["corpusSha256"] == CORPUS_HASHES, "Corpus changed without updating its version and manifest"
+        root = Path(directory).resolve()
+        if args.scale:
+            output["corpusVersion"] = "scale-1"
+            output["corpusSha256"] = write_groups(root, {str(n): scale_files(n) for n in SCALE_DIRS})
+            assert output["corpusSha256"] == SCALE_HASHES, "Scale corpus changed"
+        else:
+            output["corpusSha256"] = generate(root)
+            assert output["corpusSha256"] == CORPUS_HASHES, "Corpus changed without updating its version and manifest"
         runs = [(name, name, args.repeats) for name in selected]
         runs += [(name + ".tail", name, args.tail_repeats) for name in tail_cases]
         for label, case, repeats in runs:
-            mode, specs = cases[case]
+            mode, requests = cases[case]
+            # Keep the recorded workload identical across temporary directories.
+            specs = [dict(spec, arguments=dict(spec["arguments"], projectRoot=str(root)))
+                     if spec["name"] == "symbol_search" else spec for spec in requests]
             print(label, flush=True)
             with wire_session(args.binary[0], root, "--workers", "1", env=environments[0] if environments else None) as connection:
                 oracle, _ = exchange(connection, "sequential" if mode in ("paused", "free") else mode, specs)
-                verify_sparse(case, oracle)
+                if args.scale:
+                    verify_scale(case, oracle)
+                else:
+                    verify_sparse(case, oracle)
             samples = {config: [] for config in configurations}
             with ExitStack() as stack:
                 pids = {}
@@ -423,14 +514,15 @@ def main():
                         profile = args.profiles / f"{pid}.jsonl" if args.profiles else None
                         payload, sample = measured_exchange(connections[config], mode, specs, pid, args.resources, profile)
                         assert payload == oracle, (label, config, "response differs from the one-worker baseline")
-                        file_count = {"1000": 1000, "10000": 10000, "large": 8, "wide": 128,
-                                      "dense": 1000, "long": 8, "mixed": 8}[case.split(".")[0]]
+                        group = case.split(".")[0]
+                        file_count = int(group) if group.isdigit() else {
+                            "large": 8, "wide": 128, "dense": 1000, "long": 8, "mixed": 8}[group]
                         if case not in {"dense.single", "long.single"}:
                             traversals = len(specs) if case.endswith((".sequential", ".concurrent")) else 1
                             sample["filesPerSecond"] = file_count * traversals * 1e9 / sample["elapsedNs"]
                         if iteration >= args.warmups:
                             samples[config].append(sample)
-            output["cases"][label] = {"requests": specs, "oracle": oracle, "configurations": [
+            output["cases"][label] = {"requests": requests, "oracle": oracle, "configurations": [
                 {"binary": index, "workers": workers, "samples": values,
                  "elapsedNs": summary([sample["elapsedNs"] for sample in values]),
                  **({"shortNs": summary([sample["replyNs"][-1] for sample in values])} if mode == "mixed" else {})}

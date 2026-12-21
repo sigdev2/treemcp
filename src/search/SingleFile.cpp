@@ -300,10 +300,7 @@ Result searchScope(
             workspace,
             scope,
             [&](const QString& path, SelectedFile file) {
-                // Use the size observed during the POSIX open only as a scheduling hint.
-                constexpr qint64 SMALL_FILE_BYTES = 1024;
-                const auto size = file.node.openedSize();
-                if (pending.empty() && size >= 0 && size < SMALL_FILE_BYTES &&
+                if (pending.empty() && file.node.smallFileHint() &&
                     scheduler.tryRunFileInline(*files, fileStop, [&] { searchInOrder(path, std::move(file)); }))
                 {
                     return !stopped();

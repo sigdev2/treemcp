@@ -14,12 +14,19 @@ namespace {
 
 QString finalName(HANDLE handle)
 {
-    const DWORD size = GetFinalPathNameByHandleW(handle, nullptr, 0, FILE_NAME_NORMALIZED);
+    // Both sides of the comparison use the normalized device path. Avoid
+    // resolving drive letters and a separate length probe on every open.
+    constexpr DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_NT;
+    wchar_t local[512];
+    const DWORD size = GetFinalPathNameByHandleW(handle, local, std::size(local), flags);
     if (size == 0 || size > 32768) {
         return {};
     }
+    if (size < std::size(local)) {
+        return QString::fromWCharArray(local, size);
+    }
     std::wstring buffer(size, L'\0');
-    const DWORD count = GetFinalPathNameByHandleW(handle, buffer.data(), size, FILE_NAME_NORMALIZED);
+    const DWORD count = GetFinalPathNameByHandleW(handle, buffer.data(), size, flags);
     if (count == 0 || count >= size) {
         return {};
     }
@@ -137,11 +144,6 @@ WorkspaceNode WorkspaceNode::openRoot(const QString& path)
     return WorkspaceNode(NodeKind::Directory, reinterpret_cast<qintptr>(handle));
 }
 
-WorkspaceNode WorkspaceNode::child(const QString& component) const
-{
-    return child(component, {});
-}
-
 void WorkspaceNode::exactChildren(
     std::span<ExactChildLookup> children,
     const std::function<bool()>&,
@@ -154,8 +156,12 @@ void WorkspaceNode::exactChildren(
     }
 }
 
-WorkspaceNode
-    WorkspaceNode::openChild(const QString& component, const ChildFilter& accept, bool, bool directoryOnly) const
+WorkspaceNode WorkspaceNode::openChild(
+    const QString& component,
+    const ChildFilter& accept,
+    bool,
+    bool directoryOnly,
+    ScanHandles*) const
 {
     if (nodeKind != NodeKind::Directory || !validComponent(component)) {
         return WorkspaceNode(NodeKind::Error);
