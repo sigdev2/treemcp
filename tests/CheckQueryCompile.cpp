@@ -1,3 +1,4 @@
+#include "Definitions.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
 
@@ -86,6 +87,43 @@ bool patternAnalysis(const TSLanguage* language, const SearchStop& stop)
     const auto result = query.compile(language, invalid, stop);
     const auto* error = std::get_if<QueryDiagnostic>(&result);
     return error && error->byteOffset == invalid.lastIndexOf("(identifier)") && !query.query;
+}
+
+bool definitionTemplates(const TSLanguage* language, const SearchStop& stop)
+{
+    const QByteArray source = "def alpha(): pass\ndef beta(): pass\n";
+    const auto [tree, parseError] = parseTree(source, language, stop);
+    if (!tree) {
+        return false;
+    }
+    QJsonObject plan { { "language", "python" }, { "kinds", QJsonArray { "function" } }, { "maxMatches", 1 } };
+#ifdef TREEMCP_WRAP_QUERY
+    const int before = nativeCalls;
+#endif
+    const std::atomic_bool cancelled = true;
+    const SearchStop stopped { cancelled, Clock::time_point::max() };
+    const Definitions::Search interrupted(plan, language, stopped);
+    if (interrupted.results().front().query) {
+        return false;
+    }
+    for (const QString& name : { QStringLiteral("alpha"), QStringLiteral("beta") }) {
+        plan.insert("name", name);
+        Definitions::Search search(plan, language, stop);
+        if (!search.collect(ts_tree_root_node(tree.get()), source, "example.py").isEmpty()) {
+            return false;
+        }
+        const auto& item = search.results().front();
+        if (!item.query || item.partial || item.clipped || !item.error.isEmpty() || item.names.size() != 1 ||
+            item.names.first().toObject().value("name") != name) {
+            return false;
+        }
+    }
+#ifdef TREEMCP_WRAP_QUERY
+    if (nativeCalls != before + 1) {
+        return false;
+    }
+#endif
+    return true;
 }
 
 bool captureLimit(const TSLanguage* language, const SearchStop& stop)
@@ -216,6 +254,10 @@ int main()
     const auto* language = LanguageRegistry::getLanguage("python")->language;
     const std::atomic_bool cancelled = false;
     const SearchStop stop { cancelled, Clock::time_point::max() };
+    if (!definitionTemplates(language, stop)) {
+        std::fputs("Definition template reuse or request isolation failed\n", stderr);
+        return 1;
+    }
     if (!patternAnalysis(language, stop)) {
         std::fputs("Unexpected pattern analysis or structural error offset\n", stderr);
         return 1;

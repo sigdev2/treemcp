@@ -20,7 +20,7 @@ bool accepts(const QString& kind, const Declaration& decl);
 
 struct Item {
     QString kind;
-    CompiledQuery query;
+    const CompiledQuery* query = nullptr;
     QJsonArray names;
     QString error;
     bool partial = false;

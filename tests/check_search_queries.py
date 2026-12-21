@@ -162,6 +162,21 @@ def check_matches(result, expected, source, path, syntax_errors):
     assert Counter(actual) == Counter(expected), (actual, expected)
 
 
+def check_cursor_traversal(call, root):
+    # A selective query must descend through non-matching ancestors. At the
+    # arguments, a live sibling pattern spans a subtree with no pattern start.
+    expression = "send(314159, [None, True, False], café)"
+    source = "result = " + "(" * 48 + expression + ")" * 48 + "\r\n"
+    number = ("n", "314159")
+    check_group(call, root, "nested/service.py", "python", source, [
+        ("deep-leaf", "(integer) @n", [hit(number)]),
+        ("skip-siblings", "((integer) @n (identifier) @last)", [hit(number, ("last", "café"))]),
+        ("adjacent-only", "((integer) @n . (identifier) @last)", []),
+        ("wildcard-root", '((_) @n (#eq? @n "314159"))', [hit(number)]),
+        ("anonymous", '"," @comma', [hit(("comma", ","))] * 4),
+    ])
+
+
 def check_tree(call, root):
     # The missing semicolon is an anonymous, zero-width child after the identifier.
     source = "int x"
@@ -514,6 +529,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp, session(executable, Path(temp)) as call:
         root = Path(temp)
         check_languages(call, root)
+        check_cursor_traversal(call, root)
         check_tree(call, root)
         check_query_diagnostics(call)
         fields = "!alias !alternative !argument !arguments !attribute !cause !condition !consequence"

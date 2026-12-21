@@ -34,6 +34,9 @@ computing quantifiers and exposes the result through `ts_query_has_repeated_capt
 After marking captures, the compiler skips the grammar table scan when
 neither parent steps nor non-rooted patterns require a subgraph. Queries
 with structural constraints still run the corresponding analysis.
+The cursor computes progress offsets at callback checkpoints. It skips
+field, supertype and sibling lookups only when no pattern can start on the
+node and no state is active. Descent and range checks still run.
 
 To update a dependency, check out the intended upstream commit in a temporary
 development directory, inspect its license and changes, copy the selected source

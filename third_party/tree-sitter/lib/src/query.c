@@ -3645,7 +3645,7 @@ static inline bool ts_query_cursor__advance(
       self->operation_count = 0;
     }
 
-    if (self->query_options && self->query_options->progress_callback) {
+    if (self->operation_count == 0 && self->query_options && self->query_options->progress_callback) {
       self->query_state.current_byte_offset = ts_node_start_byte(ts_tree_cursor_current_node(&self->cursor));
     }
     if (
@@ -3774,8 +3774,16 @@ static inline bool ts_query_cursor__advance(
       bool parent_intersects_range = !parent_precedes_range && !parent_follows_range;
       bool node_intersects_range = !node_precedes_range && !node_follows_range;
 
-      if (self->on_visible_node) {
-        TSSymbol symbol = ts_node_symbol(node);
+      // Without an active state or a possible pattern start, the fields,
+      // supertypes and sibling flags cannot affect this node. Its children
+      // must still be visited, with the usual range and depth checks.
+      TSSymbol symbol = self->on_visible_node ? ts_node_symbol(node) : 0;
+      uint32_t first_pattern;
+      bool has_pattern = self->on_visible_node &&
+        ts_query__pattern_map_search(self->query, symbol, &first_pattern);
+      if (self->on_visible_node && (
+        has_pattern || self->states.size || self->query->wildcard_root_pattern_count
+      )) {
         bool is_named = ts_node_is_named(node);
         bool is_missing = ts_node_is_missing(node);
         bool has_later_siblings;
@@ -3831,8 +3839,8 @@ static inline bool ts_query_cursor__advance(
         }
 
         // Add new states for any patterns whose root node matches this node.
-        unsigned i;
-        if (ts_query__pattern_map_search(self->query, symbol, &i)) {
+        if (has_pattern) {
+          uint32_t i = first_pattern;
           PatternEntry *pattern = array_get(&self->query->pattern_map, i);
 
           QueryStep *step = array_get(&self->query->steps, pattern->step_index);

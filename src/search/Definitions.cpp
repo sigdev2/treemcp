@@ -6,6 +6,8 @@
 #include "SingleFile.hpp"
 
 #include <algorithm>
+#include <map>
+#include <mutex>
 
 namespace treemcp::Definitions {
 
@@ -85,6 +87,41 @@ bool accepts(const QString& kind, const Declaration& decl)
     return kind == decl.kind;
 }
 
+namespace {
+
+// The key space is limited to the bundled grammars and fixed strings from
+// pattern(). No client query, filter, capture or cursor enters this table.
+const CompiledQuery*
+    builtinQuery(const TSLanguage* grammar, const QString& source, const SearchStop& stop, QString& error)
+{
+    static std::mutex mutex;
+    static std::map<const TSLanguage*, std::map<QString, CompiledQuery>> templates;
+    {
+        std::lock_guard lock(mutex);
+        const auto& queries = templates[grammar];
+        const auto found = queries.find(source);
+        if (found != queries.end()) {
+            return &found->second;
+        }
+    }
+
+    // Compile outside the lock. Concurrent first users may race to publish
+    // the same immutable query. Map insertions preserve existing addresses.
+    CompiledQuery query;
+    const auto result = query.compile(grammar, source, stop);
+    if (const auto* diagnostic = std::get_if<QueryDiagnostic>(&result)) {
+        error = diagnostic->message;
+        return nullptr;
+    }
+    if (std::get<QueryStatus>(result) == QueryStatus::Interrupted) {
+        return nullptr;
+    }
+    std::lock_guard lock(mutex);
+    return &templates[grammar].try_emplace(source, std::move(query)).first->second;
+}
+
+} // namespace
+
 Search::Search(const QJsonObject& plan, const TSLanguage* grammar, const SearchStop& observer) :
         options(plan),
         stop(observer),
@@ -107,10 +144,7 @@ Search::Search(const QJsonObject& plan, const TSLanguage* grammar, const SearchS
             details || explicitRanges || !owner.isEmpty() || !qualified.isEmpty() ||
                 plan.value("documentation").toBool());
         if (!source.isEmpty()) {
-            const auto compiled = item.query.compile(grammar, source, stop);
-            if (const auto* error = std::get_if<QueryDiagnostic>(&compiled)) {
-                item.error = error->message;
-            }
+            item.query = builtinQuery(grammar, source, stop, item.error);
         }
     }
 }
@@ -151,7 +185,7 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
     const auto separator = language == "cpp" || language == "c" || language == "rust" ? "::" : ".";
     const auto ownerPrefix = owner.isEmpty() ? QString() : owner + separator;
     const auto active = [](const Item& item) { return item.error.isEmpty() && !item.full; };
-    const auto declaration = [&](const Item& item) { return active(item) && !item.query.query; };
+    const auto declaration = [&](const Item& item) { return active(item) && !item.query; };
     if (std::any_of(items.begin(), items.end(), declaration)) {
         const auto wanted = [&](const Declaration& decl) {
             if (!ownerPrefix.isEmpty() &&
@@ -211,7 +245,7 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
             wanted);
         if (!issue.isEmpty()) {
             for (auto& item : items) {
-                if (!item.query.query) {
+                if (!item.query) {
                     item.partial = true;
                 }
             }
@@ -220,13 +254,13 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
     const auto literal = filter.toUtf8();
     const auto beginning = prefix.toUtf8();
     for (auto& item : items) {
-        if (!active(item) || !item.query.query || stop.requested()) {
+        if (!active(item) || !item.query || stop.requested()) {
             continue;
         }
         item.error = visitMatches(
             root,
             source,
-            item.query,
+            *item.query,
             [&](const TSQueryMatch& match, bool) {
                 const auto node = match.captures[0].node;
                 const auto start = ts_node_start_byte(node);
@@ -237,7 +271,7 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
                 {
                     return true;
                 }
-                const auto hit = copyMatch(match, item.query.query.get(), source, path, {});
+                const auto hit = copyMatch(match, item.query->query.get(), source, path, {});
                 QJsonObject extra;
                 documentation.include(extra, node, {}, source, stop, syntaxErrors, false);
                 if (hit.clipped()) {

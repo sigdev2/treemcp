@@ -63,6 +63,8 @@ public:
 
 private:
     int proc = -1;
+#elif defined(Q_OS_WIN)
+    QString parentPrefix;
 #endif
 };
 

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <QScopedValueRollback>
 #include <QSet>
 
 namespace treemcp {
@@ -114,6 +115,10 @@ private:
 
     void walk(Directory directory, const QStringList& prefix, const Selection& selection, IgnoreRules rules)
     {
+#ifdef Q_OS_WIN
+        // Only siblings opened relative to this pinned directory share its normalized name.
+        const QScopedValueRollback<QString> restore(handles.parentPrefix, {});
+#endif
         const QString directoryPath = prefix.isEmpty() ? QStringLiteral(".") : prefix.join('/');
         const auto baseOffset = prefix.isEmpty() ? 0 : directoryPath.toUtf8().size() + 1;
         const bool single = !selection.all && selection.children.size() == 1;

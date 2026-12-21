@@ -40,6 +40,9 @@ mutable workspace directories or use a filesystem mounted with `nodev`.
 Windows opens a single component relative to the parent handle with
 `NtCreateFile` and `FILE_OPEN_REPARSE_POINT`. It checks disk type and attributes
 and compares the normalized NT device paths of the parent and opened child.
+Sibling checks reuse the parent prefix only within one directory traversal.
+Each child handle supplies its own normalized name. A mismatch triggers
+a fresh parent lookup before the scanner classifies the entry.
 Child handles deny concurrent write and delete sharing during inspection.
 The file worker releases the source handle
 as soon as reading finishes and parses the in-memory snapshot. The reader checks

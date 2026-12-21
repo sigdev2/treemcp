@@ -33,8 +33,17 @@ QString finalName(HANDLE handle)
     return QString::fromWCharArray(buffer.data(), count);
 }
 
-std::optional<NodeKind> nameError(HANDLE directory, HANDLE handle, const QString& component)
+std::optional<NodeKind>
+    nameError(HANDLE directory, HANDLE handle, const QString& component, ScanHandles* siblings = nullptr)
 {
+    const QString actual = finalName(handle);
+    if (actual.isEmpty()) {
+        return NodeKind::Error;
+    }
+    if (siblings && !siblings->parentPrefix.isEmpty() && actual == siblings->parentPrefix + component) {
+        return std::nullopt;
+    }
+    // Recheck the parent on any mismatch, including a renamed ancestor.
     QString parent = finalName(directory);
     if (parent.isEmpty()) {
         return NodeKind::Error;
@@ -42,8 +51,10 @@ std::optional<NodeKind> nameError(HANDLE directory, HANDLE handle, const QString
     if (!parent.endsWith('\\')) {
         parent += '\\';
     }
-    const QString actual = finalName(handle);
     if (actual == parent + component) {
+        if (siblings) {
+            siblings->parentPrefix = parent;
+        }
         return std::nullopt;
     }
     if (actual.startsWith(parent) &&
@@ -161,7 +172,7 @@ WorkspaceNode WorkspaceNode::openChild(
     const ChildFilter& accept,
     bool,
     bool directoryOnly,
-    ScanHandles*) const
+    ScanHandles* handles) const
 {
     if (nodeKind != NodeKind::Directory || !validComponent(component)) {
         return WorkspaceNode(NodeKind::Error);
@@ -229,7 +240,7 @@ WorkspaceNode WorkspaceNode::openChild(
         CloseHandle(handle);
         return WorkspaceNode(NodeKind::Error);
     }
-    if (const auto failure = nameError(directory, handle, component)) {
+    if (const auto failure = nameError(directory, handle, component, handles)) {
         CloseHandle(handle);
         return WorkspaceNode(*failure);
     }

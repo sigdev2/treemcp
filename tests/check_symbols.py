@@ -679,7 +679,32 @@ def check_positions(root, call, flags):
     call(dict(lookup, startByte=0), "failed")
 
 
+def check_template_isolation(program):
+    with tempfile.TemporaryDirectory() as temp, wire_session(program, Path(temp), "--workers", "4") as session:
+        send, receive, _ = session
+        args = dict(projectRoot=temp, operation="definitions", language="python", scope=["src"], kinds=["function"])
+        path = "src/shared.py"
+        names = ["alpha", "bravo", "gamma", "delta"]
+        # Concurrent first use, then a same-size edit that moves every name.
+        for order in (names, names[::-1]):
+            source = "".join(f"def {name}(): pass\n" for name in order)
+            write(Path(temp), path, source)
+            pending = {}
+            for name in names:
+                params = dict(name="symbol_search", arguments=dict(args, name=name))
+                pending[send("tools/call", params)] = name
+            for _ in names:
+                reply, _ = receive()
+                name = pending.pop(reply["id"])
+                result = reply["result"]["structuredContent"]
+                assert result["status"] == "complete" and not result["clipped"], result
+                item, = result["evidence"]["items"]
+                assert item["matches"] == [dict(name=name, path=path, range=span(source, name))], result
+
+
 if __name__ == "__main__":
     program = Path(sys.argv[1]).resolve()
+    if len(sys.argv) == 2:
+        check_template_isolation(program)
     with tempfile.TemporaryDirectory() as temp, wire_session(program, Path(temp)) as session:
         check(program, Path(temp), session[2], sys.argv[2:])

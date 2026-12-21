@@ -194,8 +194,11 @@ The [definition templates](../user/tools.md#find-definitions-by-name)
 combine fixed single-capture queries and a streaming visitor over the
 outline extractor. Compact Python function and class searches keep the
 8.5 queries. Other declaration templates share lexical names, declarator
-handling and signature rendering with outlines. Each spelling query
-compiles once per request. Literal name tests run against the full capture
+handling and signature rendering with outlines. A process lazily compiles and
+shares immutable spelling queries keyed by grammar and fixed template.
+Concurrent first callers may compile independently. Only successful results
+are retained. Filters, cursors and matches stay local to a request.
+Literal name tests run against the full capture
 or extracted name before result limits. No client text enters a template.
 Local prefixes use the same spelling path. Owner and qualified names
 select the declaration visitor, which compares the full lexical path
