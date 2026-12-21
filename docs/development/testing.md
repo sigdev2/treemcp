@@ -432,18 +432,19 @@ routing errors.
 ## Soak
 
 CI runs a 30-second smoke test against Linux Release. The separate
-[Five-hour search soak](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/.github/workflows/soak.yml) runs only on manual
-dispatch. In GitHub Actions, select **Five-hour search soak** → **Run workflow**
-and choose `main`, or use the GitHub CLI.
+[Five-hour search soak](https://github.com/sigdev2/treemcp/actions/workflows/soak.yml)
+runs only on manual dispatch. Select **Run workflow** and choose `dev` or
+`main`. With the GitHub CLI, run the following command for `dev` or replace
+`dev` with `main` to test that branch.
 
 ```sh
-gh workflow run soak.yml --ref main
+gh workflow run soak.yml --ref dev
 ```
 
-The job skips other branches and tags. If `main` has advanced by checkout,
-start a new run. The job builds Linux Release from the selected commit and
-then runs the workload for five continuous hours. To reproduce it locally
-from the same checkout, use a fresh output path.
+The job skips other branches and all tags. It checks out and verifies the
+commit selected at dispatch, even if the branch advances before checkout.
+It builds Linux Release and runs the workload for five continuous hours.
+To reproduce it locally from the same checkout, use a fresh output path.
 
 ```sh
 python3 -B scripts/soak-search.py build/linux-release/treemcp \
