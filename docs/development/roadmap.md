@@ -10,6 +10,16 @@
   Actions. Verify progress, memory growth after warm-up and clean shutdowns.
   [Post-release verification, 2026-12-14](release-evidence.md#post-release-verification-2026-12-14)
 
+### Pre-release search soak
+
+- [x] Keep the classic workload, add a mixed profile covering stages 8–15
+  and pace the same scenarios across one long-lived process. Check the
+  [soak evidence](testing.md#acceptance-and-evidence) and all three short
+  profiles in Linux Release CI.
+- [ ] Run all three five-hour profiles at the same release candidate commit.
+  Review per-operation latency, recovery, resource trends and shutdowns.
+  Keep the validated reports with the revision and executable hash.
+
 ## 8. After MVP — file skeletons, call graphs and agent workflows
 
 Start with Python and C++, the two languages covered by the existing OpenCode

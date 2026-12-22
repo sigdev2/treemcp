@@ -431,34 +431,86 @@ routing errors.
 
 ## Soak
 
-CI runs a 30-second smoke test against Linux Release. The separate
-[Five-hour search soak](https://github.com/sigdev2/treemcp/actions/workflows/soak.yml)
-runs only on manual dispatch. Select **Run workflow** and choose `dev` or
-`main`. With the GitHub CLI, run the following command for `dev` or replace
-`dev` with `main` to test that branch.
+The manual [Five-hour search soak](https://github.com/sigdev2/treemcp/actions/workflows/soak.yml)
+builds Linux Release at the exact commit selected on `dev` or `main`. It skips
+tags and other branches. Choose **Run workflow** and select a profile.
+Each job runs for 18,000 seconds after fixture creation, with four workers
+and seed 7303. The default is `mixed`.
+
+| Profile | Workload | Interpretation |
+| --- | --- | --- |
+| `classic` | The original two competing batches, cancellation, file edit, fresh search and ping in each round. | Compare with the [previous five-hour run](release-evidence.md#five-hour-search-soak). Runner hardware can differ. |
+| `mixed` | All eight MCP tools, eleven planned operations, sixteen grammars and four scan sizes. | Measures sustained throughput and recovery. Sessions rotate before the 16,384 request ID limit. |
+| `long-session` | The same scenarios in a single process. Bursts are paced by IDs actually used, including setup and retries. | Tests resource retention over five hours. The pacing delay is excluded from latency. Throughput is intentionally limited. |
+| `all` | Dispatches all three profiles as independent jobs. | Uses three runners when capacity allows. A failed job does not cancel the others. |
+
+For example, use the GitHub CLI to dispatch the mixed profile on `dev`.
 
 ```sh
-gh workflow run soak.yml --ref dev
+gh workflow run soak.yml --ref dev -f profile=mixed
 ```
 
-The job skips other branches and all tags. It checks out and verifies the
-commit selected at dispatch, even if the branch advances before checkout.
-It builds Linux Release and runs the workload for five continuous hours.
-To reproduce it locally from the same checkout, use a fresh output path.
+Reproduce one job locally with a Linux Release binary and a new output path.
 
 ```sh
+profile=mixed
+revision=$(git rev-parse HEAD)
 python3 -B scripts/soak-search.py build/linux-release/treemcp \
-  --revision "$(git rev-parse HEAD)" --seconds 18000 --interval 60 --output build/soak.jsonl
+  --revision "$revision" --profile "$profile" --seconds 18000 --interval 60 --output build/soak.jsonl
+python3 -B scripts/soak_report.py build/soak.jsonl --profile "$profile" \
+  --seconds 18000 --revision "$revision" > build/soak.md
 ```
 
-The workload overlaps batch admission, overload, cancellation, edits and fresh
-searches with seed 7303. Each round has 45 seconds. After the first 60 seconds
-peak RSS may grow by at most 64 MiB. Check progress in the job log and keep
-`soak.jsonl` from the `soak-<commit>-<attempt>` artifact for the revision, binary
-hash, round counts, latency, RSS and shutdown records. Acceptance requires
-clean shutdowns and a final `end` event with `passed: true` after at least
-18,000 seconds.
-[Verified five-hour run](release-evidence.md#five-hour-search-soak)
+### Mixed workload
+
+A seeded shuffle preserves the following counts in every 20 completed rounds.
+Percentages describe rounds. Large scans take a disproportionate share of elapsed time.
+
+| Rounds | Checked results |
+| ---: | --- |
+| 5 | Classic contention, overload, cancellation and a fresh read after an edit. |
+| 3 | Function names, ranges and signatures across all grammars, reference roles and ordered grouped outlines and source text. |
+| 3 | Direct callers with impact, callees and related tests. A same-name decoy must stay out of the graph. The impact scan reads 1,003 Python files. |
+| 3 | Mixed-language inventories, a 1,000-file map, repeatable tied rankings and both edges of a TypeScript import cycle. |
+| 2 | Two batch queries over overlapping paths. Rotate through 10, 100, 1,000 and 10,000 files. Check exact hits, reads, parses and query counts. |
+| 1 | Grammar discovery, metrics, node selection, syntax tree and query explanation. |
+| 1 | Create, edit, rename and delete a declaration, checking the full expected scope after every change. |
+| 1 | Register two projects with the same relative path, verify isolation, release both IDs and reject a stale ID. |
+| 1 | Check a partial map and a deadline, run an interactive search during a large graph request, cancel the graph and time recovery until a new graph returns correct edges. |
+
+A cancellation may race a completed response. Track the two outcomes separately
+and require observed cancellation as well as successful recovery. The mixed
+profiles must exercise every scenario, language and size. Linux Release CI
+runs 30 seconds of `mixed` and 15 seconds each of `classic` and `long-session`,
+then checks the pacing math and rejection of corrupted evidence. Short runs use
+a minimum delay of 25 ms per ID in `long-session`.
+
+### Acceptance and evidence
+
+Keep both files from the `soak-<profile>-<commit>-<attempt>` artifact. The
+Markdown job summary reports throughput by hour, server CPU (100% per core),
+resource peaks, scenario counts and per-operation P50, P95, P99 and maximum
+latency. Percentiles use individual observations rounded to microseconds.
+The `recovery` measurement includes retries until the graph slot is available.
+Compare only like profiles and check sample counts before interpreting tails.
+
+The JSONL records the binary hash, revision, per-interval latency distributions,
+PID, progress, memory, open descriptors, thread count, shutdowns and final result.
+A round has 45 seconds. Peak RSS across all processes may grow by at most
+64 MiB after the first 60 seconds. Between rounds, sampled descriptor and
+thread counts must stay within 8 and 4 respectively of the initialized process.
+These checks use Linux procfs. They do not measure transient peaks inside a request.
+
+RSS drift is measured separately per PID after five seconds in rotating sessions
+and after the full warm-up in `long-session`. The long-session report fits a
+linear trend only after at least an hour of post-warm-up observations. Check
+sustained growth even when the peak is within budget. The slope alone cannot
+establish a leak.
+
+Acceptance requires continuous progress, validated responses, clean shutdowns
+and a final `end` with `passed: true` after the requested duration. The reporter
+checks the requested profile, revision and duration against the trace. A missing
+or inconsistent trace fails the job. A short CI run does not qualify a five-hour run.
 
 ## Runtime limits and isolation
 

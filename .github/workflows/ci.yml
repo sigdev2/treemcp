@@ -159,11 +159,19 @@ jobs:
         run: |
           python -B scripts/fuzz-smoke.py build/linux-fuzz build/ci/fuzz \
             --seconds ${{ github.event_name == 'schedule' && '900' || '15' }}
-      - name: Run concurrent soak smoke
+      - name: Check search soak profiles and evidence
         if: matrix.preset == 'linux-release'
         run: |
-          python -B scripts/soak-search.py build/linux-release/treemcp --revision "$GITHUB_SHA" \
-            --seconds 30 --warmup 5 --interval 2 --output build/ci/soak.jsonl
+          for profile in mixed classic long-session; do
+            seconds=15
+            if [[ "$profile" == mixed ]]; then seconds=30; fi
+            trace="build/ci/soak-$profile"
+            python -B scripts/soak-search.py build/linux-release/treemcp --revision "$GITHUB_SHA" \
+              --profile "$profile" --seconds "$seconds" --warmup 5 --interval 2 --output "$trace.jsonl"
+            python -B scripts/soak_report.py "$trace.jsonl" --revision "$GITHUB_SHA" \
+              --profile "$profile" --seconds "$seconds" > "$trace.md"
+          done
+          python -B tests/check_soak.py build/ci
       - name: Stage Windows Release with its matching runtime DLLs
         if: matrix.preset == 'windows-release'
         shell: pwsh

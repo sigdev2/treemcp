@@ -2,6 +2,17 @@ name: Five-hour search soak
 
 on:
   workflow_dispatch:
+    inputs:
+      profile:
+        description: Search workload (all runs three independent jobs)
+        required: true
+        default: mixed
+        type: choice
+        options:
+          - mixed
+          - classic
+          - long-session
+          - all
 
 permissions:
   contents: read
@@ -9,8 +20,14 @@ permissions:
 jobs:
   soak:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(inputs.profile == 'all' && '["classic","mixed","long-session"]' || format('["{0}"]', inputs.profile)) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 360
+    env:
+      PROFILE: ${{ matrix.profile }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,16 +52,24 @@ jobs:
         run: |
           cmake --preset linux-release
           cmake --build --preset linux-release --target treemcp --parallel 2
-      - name: Run the mixed workload for five hours
+      - name: Run the search workload for five hours
         id: workload
         timeout-minutes: 310
         run: |
           python -B scripts/soak-search.py build/linux-release/treemcp --revision "$GITHUB_SHA" \
-            --seconds 18000 --interval 60 --output build/soak.jsonl
+            --profile "$PROFILE" --seconds 18000 --interval 60 --output build/soak.jsonl
+      - name: Check evidence and publish the job summary
+        if: always() && steps.workload.outcome != 'skipped'
+        shell: bash
+        run: |
+          python -B scripts/soak_report.py build/soak.jsonl --profile "$PROFILE" \
+            --seconds 18000 --revision "$GITHUB_SHA" | tee build/soak.md >> "$GITHUB_STEP_SUMMARY"
       - name: Save workload evidence
         if: always() && steps.workload.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: soak-${{ github.sha }}-${{ github.run_attempt }}
-          path: build/soak.jsonl
+          name: soak-${{ matrix.profile }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            build/soak.jsonl
+            build/soak.md
           if-no-files-found: error
