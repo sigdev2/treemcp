@@ -11,7 +11,23 @@ from tempfile import TemporaryDirectory
 from check_workspace import wire_session
 
 
-exchange = run_path(str(Path(__file__).resolve().parents[1] / "scripts/benchmark-search.py"))["exchange"]
+benchmark = run_path(str(Path(__file__).resolve().parents[1] / "scripts/benchmark-search.py"))
+exchange = benchmark["exchange"]
+
+
+def check_scale_throughput():
+    # Count the input bytes once, even for a batch or a sequence of disjoint scopes.
+    sizes = {}
+    with TemporaryDirectory() as tmp:
+        benchmark["write_groups"](Path(tmp), {"small": [("a.py", b"x\n"), ("b.py", "π\n".encode())]}, sizes)
+    assert sizes == {"small": 5}
+    samples = [{"elapsedNs": ns, "wireBytes": 321} for ns in (1000000, 4000000, 2000000)]
+    config = {"samples": samples}
+    case = {"requests": [{}, {}], "configurations": [config]}
+    benchmark["scale_throughput"](case, sizes["small"])
+    assert case["sourceBytes"] == 5
+    assert [s["sourceKbitPerSecond"] for s in samples] == [40, 10, 20]
+    assert config["sourceKbitPerSecond"] == {"min": 10, "max": 40, "median": 20, "p95": None}
 
 
 def check_mixed(outcomes):
@@ -141,3 +157,4 @@ if __name__ == "__main__":
         check_serialization(Path(sys.argv[1]).resolve())
     else:
         check_retries()
+        check_scale_throughput()

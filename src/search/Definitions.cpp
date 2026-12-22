@@ -9,6 +9,20 @@
 
 namespace treemcp::Definitions {
 
+namespace {
+
+QString qualifiedPrefix(const QJsonObject& plan)
+{
+    const auto owner = plan.value("owner").toString();
+    if (owner.isEmpty()) {
+        return {};
+    }
+    const auto language = plan.value("language").toString();
+    return owner + (language == "cpp" || language == "c" || language == "rust" ? "::" : ".");
+}
+
+} // namespace
+
 bool accepts(const QString& kind, const Declaration& decl)
 {
     if (decl.kind == "function" && ts_node_is_null(decl.body)) {
@@ -31,16 +45,18 @@ Search::Search(const QJsonObject& plan, const LanguageDefinition& grammar, const
         options(plan),
         stop(observer),
         filter(plan.value("name").toString()),
-        owner(plan.value("owner").toString()),
+        ownerPrefix(qualifiedPrefix(plan)),
         qualified(plan.value("qualifiedName").toString()),
         prefix(plan.value("prefix").toString()),
+        literal(filter.toUtf8()),
+        beginning(prefix.toUtf8()),
         documentation(plan),
         details(plan.value("details").toBool()),
         explicitRanges(plan.value("explicitRanges").toBool()),
         maxMatches(plan.value("maxMatches").toInt())
 {
-    const bool needDeclaration =
-        details || explicitRanges || !owner.isEmpty() || !qualified.isEmpty() || plan.value("documentation").toBool();
+    const bool needDeclaration = details || explicitRanges || !ownerPrefix.isEmpty() || !qualified.isEmpty() ||
+        plan.value("documentation").toBool();
     for (const auto kind : plan.value("kinds").toArray()) {
         auto& item = items.emplace_back();
         item.kind = kind.toString();
@@ -80,9 +96,6 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
 {
     QString issue;
     const bool syntaxErrors = ts_node_has_error(root);
-    const auto language = options.value("language").toString();
-    const auto separator = language == "cpp" || language == "c" || language == "rust" ? "::" : ".";
-    const auto ownerPrefix = owner.isEmpty() ? QString() : owner + separator;
     const auto active = [](const Item& item) { return item.error.isEmpty() && !item.full; };
     const auto declaration = [&](const Item& item) { return active(item) && !item.query; };
     if (std::any_of(items.begin(), items.end(), declaration)) {
@@ -126,7 +139,7 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
                     if (details || explicitRanges) {
                         extra.insert("declarationRange", nodeRange(decl.range));
                     }
-                    if (details || !owner.isEmpty() || !qualified.isEmpty()) {
+                    if (details || !ownerPrefix.isEmpty() || !qualified.isEmpty()) {
                         extra.insert("qualifiedName", decl.qualified);
                     }
                     if (details) {
@@ -149,8 +162,6 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
             }
         }
     }
-    const auto literal = filter.toUtf8();
-    const auto beginning = prefix.toUtf8();
     for (auto& item : items) {
         if (!active(item) || !item.query || stop.requested()) {
             continue;
@@ -180,7 +191,8 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
                 return !item.full;
             },
             item.partial,
-            stop);
+            stop,
+            &cursor);
     }
     return issue;
 }

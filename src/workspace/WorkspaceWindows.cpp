@@ -40,7 +40,11 @@ std::optional<NodeKind>
     if (actual.isEmpty()) {
         return NodeKind::Error;
     }
-    if (siblings && !siblings->parentPrefix.isEmpty() && actual == siblings->parentPrefix + component) {
+    const auto matches = [&](const QString& prefix) {
+        return actual.size() == prefix.size() + component.size() && actual.startsWith(prefix) &&
+            actual.endsWith(component);
+    };
+    if (siblings && !siblings->parentPrefix.isEmpty() && matches(siblings->parentPrefix)) {
         return std::nullopt;
     }
     // Recheck the parent on any mismatch, including a renamed ancestor.
@@ -51,7 +55,7 @@ std::optional<NodeKind>
     if (!parent.endsWith('\\')) {
         parent += '\\';
     }
-    if (actual == parent + component) {
+    if (matches(parent)) {
         if (siblings) {
             siblings->parentPrefix = parent;
         }
@@ -95,9 +99,19 @@ NTSTATUS openRelative(
         0);
 }
 
-bool diskInfo(HANDLE handle, BY_HANDLE_FILE_INFORMATION& info)
+bool diskInfo(HANDLE handle, BY_HANDLE_FILE_INFORMATION& info, bool needIdentity = true)
 {
-    return GetFileType(handle) == FILE_TYPE_DISK && GetFileInformationByHandle(handle, &info);
+    if (GetFileType(handle) != FILE_TYPE_DISK) {
+        return false;
+    }
+    // A listed child needs its actual attributes here. Full identity is
+    // checked in the read stamp, or now if comparing two opened handles.
+    FILE_BASIC_INFO basic {};
+    if (!needIdentity && GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic))) {
+        info.dwFileAttributes = basic.FileAttributes;
+        return true;
+    }
+    return GetFileInformationByHandle(handle, &info);
 }
 
 NodeKind entryKind(DWORD attributes, bool ruleFile)
@@ -235,13 +249,12 @@ WorkspaceNode WorkspaceNode::openChild(
         }
         return WorkspaceNode(NodeKind::Error);
     }
+    auto closeHandle = qScopeGuard([handle] { CloseHandle(handle); });
     BY_HANDLE_FILE_INFORMATION info {};
-    if (!diskInfo(handle, info)) {
-        CloseHandle(handle);
+    if (!diskInfo(handle, info, accept || directoryOnly)) {
         return WorkspaceNode(NodeKind::Error);
     }
     if (const auto failure = nameError(directory, handle, component, handles)) {
-        CloseHandle(handle);
         return WorkspaceNode(*failure);
     }
     const auto openedKind = entryKind(info.dwFileAttributes, ruleFile);
@@ -249,13 +262,12 @@ WorkspaceNode WorkspaceNode::openChild(
         (kind != openedKind || info.dwVolumeSerialNumber != observed.dwVolumeSerialNumber ||
          info.nFileIndexHigh != observed.nFileIndexHigh || info.nFileIndexLow != observed.nFileIndexLow))
     {
-        CloseHandle(handle);
         return WorkspaceNode(NodeKind::Error);
     }
     if (openedKind == NodeKind::Excluded) {
-        CloseHandle(handle);
         return WorkspaceNode(NodeKind::Excluded);
     }
+    closeHandle.dismiss();
     return WorkspaceNode(openedKind, reinterpret_cast<qintptr>(handle));
 }
 

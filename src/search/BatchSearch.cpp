@@ -231,6 +231,7 @@ struct Batch {
     void searchFile(const QString& path, const QByteArray& source)
     {
         const QByteArray pathBytes = path.toUtf8();
+        Cursor cursor { nullptr, ts_query_cursor_delete };
         QVarLengthArray<SearchMatch, 4> buffered;
         bool countedFile = false;
         for (const auto& [grammar, queries] : groups) {
@@ -318,7 +319,8 @@ struct Batch {
                         return true;
                     },
                     incomplete,
-                    stop);
+                    stop,
+                    &cursor);
                 SearchProfile::Timer wait(SearchProfile::Phase::CollectLock, !buffered.empty());
                 std::lock_guard lock(mutex);
                 wait.finish();
@@ -569,9 +571,10 @@ SingleFile::Result batchSearch(
         workspace,
         scope,
         [&](const QString& path, SelectedFile selected) {
-            // With one slot, handing every small file to a worker forces a
-            // round trip through the queue. Borrow only an idle slot.
-            if (scheduler.workerCount() == 1 && selected.node.smallFileHint() &&
+            // For short batches on tiny files the queue round trip can cost
+            // more than the queries. Borrow only an idle slot.
+            const auto workers = scheduler.workerCount();
+            if ((workers == 1 || queries.size() <= 2) && selected.node.smallFileHint(workers) &&
                 scheduler.tryRunFileInline(files, fileStop, [&] { search(path, std::move(selected)); }))
             {
                 ++batch.visited;

@@ -55,15 +55,20 @@ as file jobs finish. A coordinator may hold one extra open file while waiting.
 **Ordering and budgets.** A scoped single search merges file results and
 diagnostics in discovery order. It stops once it can prove that one more match
 would exceed the budget. Limit speculation to W pending files (two for a match
-limit of four or less) and 240 KiB of entries per file. On POSIX, an idle slot
-can be borrowed for a file smaller than 1 KiB when no earlier results await
-merging. A one-worker batch can also borrow that slot for small files. Both
-paths check the scheduler's capacity and waiting work before borrowing.
+limit of four or less) and 240 KiB of entries per file. On POSIX with multiple
+workers, a coordinator can borrow an idle slot for files under 64 bytes.
+A scoped single must have no earlier results awaiting merge. A batch must
+have at most two queries. A one-worker batch can borrow a slot for files
+under 1 KiB at any query count. The scheduler checks capacity and waiting
+work before lending a slot.
 The size at open time is only a hint. Each read checks the current stamp.
 
 A batch compiles each valid query once, reads each eligible file once (apart
 from a changed-read retry), and builds one tree per required file/grammar pair.
-The file worker owns its buffer, trees and cursors. It flushes up to 16 matches
+The file worker owns its buffer, trees and cursors. Sequential walks can
+reuse a cursor within the request. Each execution resets the traversal,
+captures and match limit flags. Repeated captures use a separate cursor.
+The worker flushes up to 16 matches
 or 64 KiB at a time into ordered per-item sets. Evict the last match of an
 overflowing item, then the last match of the lowest-priority item on global
 overflow. This preserves the same bounded selection at any worker count.
@@ -352,7 +357,7 @@ actual arguments and declared bounds, not just its tool name.
 
 Each file job occupies one of W worker slots, including an inline loan to
 a coordinator. Keep one source and one current grammar tree per slot.
-A growth probe goes into a fixed 64 KiB read buffer. Reject a changed
+A growth probe uses one extra byte in the source buffer. Reject a changed
 length before growing the source array. Tree-sitter allocator hooks count
 cumulative requests during each parse, including the full new size on
 reallocation. At 192 MiB, stop at the next parser checkpoint and discard
@@ -360,6 +365,12 @@ even a tree returned before the next checkpoint. Reset the per-thread
 counter on every exit. This cooperative allowance excludes Qt objects,
 allocator overhead and allocations outside the parser hooks. Use OS
 limits for a hard process ceiling.
+
+For inputs up to 4 KiB a thread can reuse one parser. The pinned runtime
+resets it and destroys the external scanner after a successful parse.
+Every parse starts with fresh input and no previous tree. Drop the parser
+on failure, cancellation, larger input or after its cumulative allocation
+requests exceed 1 MiB. The per-parse budget starts anew for every file.
 
 The weights above and memory limits follow the
 [calibration procedure](search-performance.md#calibrate-admission-and-memory-budgets).

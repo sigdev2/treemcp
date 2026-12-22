@@ -161,6 +161,36 @@ bool sourceTemplates(const TSLanguage* language, const SearchStop& stop)
     return true;
 }
 
+bool cursorReuse(const TSLanguage* language, const SearchStop& stop)
+{
+    Cursor cursor { nullptr, ts_query_cursor_delete };
+    const auto run = [&](const QByteArray& source, const QString& pattern, bool early, int expected) {
+        CompiledQuery query;
+        const auto [tree, parseError] = parseTree(source, language, stop);
+        if (!tree || !compiled(query.compile(language, pattern, stop))) {
+            return false;
+        }
+        bool incomplete = false;
+        int hits = 0;
+        const auto error = visitMatches(
+            ts_tree_root_node(tree.get()),
+            source,
+            query,
+            [&](const TSQueryMatch& match, bool) {
+                ++hits;
+                return !early && match.capture_count == 1;
+            },
+            incomplete,
+            stop,
+            &cursor);
+        return cursor && error.isEmpty() && !incomplete && hits == expected;
+    };
+    // The first walk stops with matches outstanding. Both its tree and query
+    // are destroyed before reusing the cursor for a different grammar rule.
+    return run("a = b + c", "(identifier) @id", true, 1) && run("x = 1 + 2", "(integer) @number", false, 2) &&
+        run("y = 0", "((identifier) @id (#eq? @id \"a\"))", false, 0);
+}
+
 bool captureLimit(const TSLanguage* language, const SearchStop& stop)
 {
     CompiledQuery query;
@@ -286,9 +316,14 @@ const char* __wrap_ts_query_string_value_for_id(const TSQuery* query, uint32_t i
 
 int main()
 {
+    installParseBudget();
     const auto* language = LanguageRegistry::getLanguage("python")->language;
     const std::atomic_bool cancelled = false;
     const SearchStop stop { cancelled, Clock::time_point::max() };
+    if (!cursorReuse(language, stop)) {
+        std::fputs("Cursor retained state across trees or queries\n", stderr);
+        return 1;
+    }
     if (!definitionTemplates(language, stop) || !sourceTemplates(language, stop)) {
         std::fputs("Definition template reuse or request isolation failed\n", stderr);
         return 1;

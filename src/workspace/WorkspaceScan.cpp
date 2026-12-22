@@ -150,6 +150,8 @@ private:
         }
         QSet<QString> found;
         bool reportedName = false;
+        QStringList parts = prefix;
+        parts.append(QString {});
         const bool buffered = options.ordered || bufferDirectory(prefix.size());
         QList<std::pair<QString, NodeKind>> pending;
         const auto select = [&](const QString& name, NodeKind kind) {
@@ -169,8 +171,7 @@ private:
                 }
                 static const Selection ALL { {}, true };
                 const Selection& child = selection.all ? ALL : explicitChild->second;
-                QStringList parts = prefix;
-                parts.append(name);
+                parts.last() = name;
                 process(directory, parts, child, rules, kind);
             }
             return !stopped && (selection.all || static_cast<size_t>(found.size()) < selection.children.size());

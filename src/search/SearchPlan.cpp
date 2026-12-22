@@ -108,7 +108,9 @@ QJsonObject scan(
             return;
         }
         ++parsed;
-        fileBytes -= QJsonDocument(QJsonArray { path }).toJson(QJsonDocument::Compact).size();
+        // Valid workspace components exclude quotes, backslashes and control
+        // characters. The compact single-element JSON array adds four bytes.
+        fileBytes -= path.toUtf8().size() + 4;
         if (fileBytes >= 0) {
             scanned.append(path);
         } else {

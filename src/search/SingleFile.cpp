@@ -146,7 +146,8 @@ QString searchSource(
     const QJsonObject& arguments,
     const QString& path,
     SearchResults& results,
-    const SearchStop& stop)
+    const SearchStop& stop,
+    Cursor* cursor = nullptr)
 {
     const auto [tree, parseError] = parseTree(source, language, stop);
     if (!tree) {
@@ -176,7 +177,8 @@ QString searchSource(
             return results.append({ std::move(json), bytes, entry.clipped(), cursorIncomplete }, maxMatches);
         },
         results.incomplete,
-        stop);
+        stop,
+        cursor);
 }
 
 QStringList strings(const QJsonValue& value)
@@ -219,8 +221,9 @@ Result searchScope(
             diagnostics.append(QJsonObject { { "path", clipped }, { "message", message } });
         }
     };
+    Cursor cursor { nullptr, ts_query_cursor_delete };
     const auto searchFile =
-        [&](const QString& path, SelectedFile file, SearchResults& into, const SearchStop& observer) {
+        [&](const QString& path, SelectedFile file, SearchResults& into, const SearchStop& observer, Cursor* scratch) {
             if (observer.requested()) {
                 return QString {};
             }
@@ -229,13 +232,13 @@ Result searchScope(
                 return *problem;
             }
             if (const auto* source = std::get_if<QByteArray>(&read); source && !observer.requested()) {
-                return searchSource(*source, grammar.language, compiled, arguments, path, into, observer);
+                return searchSource(*source, grammar.language, compiled, arguments, path, into, observer, scratch);
             }
             return QString {};
         };
     const auto searchInOrder = [&](const QString& path, SelectedFile file) {
         SearchProfile::count(SearchProfile::Phase::Committed);
-        const auto diagnostic = searchFile(path, std::move(file), results, stop);
+        const auto diagnostic = searchFile(path, std::move(file), results, stop, &cursor);
         if (!diagnostic.isEmpty()) {
             report(path, diagnostic, ScanFailure::File);
         }
@@ -300,7 +303,7 @@ Result searchScope(
             workspace,
             scope,
             [&](const QString& path, SelectedFile file) {
-                if (pending.empty() && file.node.smallFileHint() &&
+                if (pending.empty() && file.node.smallFileHint(scheduler.workerCount()) &&
                     scheduler.tryRunFileInline(*files, fileStop, [&] { searchInOrder(path, std::move(file)); }))
                 {
                     return !stopped();
@@ -308,7 +311,7 @@ Result searchScope(
                 using Task = std::packaged_task<FileResult()>;
                 auto task = std::make_shared<Task>([&, path, file = std::move(file)]() mutable {
                     FileResult result { path, {}, {} };
-                    result.diagnostic = searchFile(path, std::move(file), result.results, fileStop);
+                    result.diagnostic = searchFile(path, std::move(file), result.results, fileStop, nullptr);
                     return result;
                 });
                 auto next = task->get_future();

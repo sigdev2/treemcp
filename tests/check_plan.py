@@ -62,6 +62,8 @@ def check_budgets(root, call):
         count = len(scanned["files"])
         assert 0 < count < len(paths) and scanned["files"] == paths[:count]
         if operation == "definitions":
+            costs = [len(json.dumps([p], ensure_ascii=False).encode()) for p in paths]
+            assert sum(costs[:count]) <= 32 * 1024 < sum(costs[:count+1])
             hit, = data["evidence"]["items"][0]["matches"]
             assert hit["path"] == paths[-1] and hit["name"] == "last"
         else:

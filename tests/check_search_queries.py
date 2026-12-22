@@ -266,6 +266,22 @@ LANGUAGE_QUERIES = [
 ]
 
 
+def check_parser_reuse(executable):
+    cases = [("python", "def f(x):\n    return x\n"), ("cpp", "template<class T> struct Box {};")]
+    cases.extend((language, source) for language, _, source, _, _ in LANGUAGE_QUERIES)
+    # Force the same worker through grammar changes and error recovery. Compare
+    # the full tree, including missing nodes and byte ranges, with a new process.
+    with tempfile.TemporaryDirectory() as temp, session(executable, Path(temp), "--workers", "1") as warm:
+        for language, source in cases:
+            args = dict(language=language, source=source)
+            with session(executable, Path(temp), "--workers", "1") as fresh:
+                expected = fresh("syntax_tree", **args)
+            assert expected["nodes"] and not expected["hasSyntaxErrors"], language
+            assert warm("syntax_tree", **args) == expected, language
+            warm("syntax_tree", language=language, source="({\n")
+            assert warm("syntax_tree", **args) == expected, language
+
+
 def check_languages(call, root):
     for language, file, source, query, expected in LANGUAGE_QUERIES:
         assert call("query_validate", language=language, query=query)["valid"]
@@ -525,6 +541,7 @@ def check_skill_examples(executable):
 
 if __name__ == "__main__":
     executable = str(Path(sys.argv[1]).resolve())
+    check_parser_reuse(executable)
     check_skill_examples(executable)
     with tempfile.TemporaryDirectory() as temp, session(executable, Path(temp)) as call:
         root = Path(temp)

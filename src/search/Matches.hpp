@@ -55,7 +55,8 @@ QString visitMatches(
     const CompiledQuery& compiled,
     const std::function<bool(const TSQueryMatch&, bool cursorIncomplete)>& visit,
     bool& incomplete,
-    const SearchStop& stop);
+    const SearchStop& stop,
+    Cursor* reusable = nullptr);
 
 } // namespace treemcp
 #endif // TREEMCP_MATCHES_HPP

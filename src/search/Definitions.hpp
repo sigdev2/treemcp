@@ -46,9 +46,12 @@ private:
     const QJsonObject options;
     const SearchStop& stop;
     const QString filter;
-    const QString owner;
+    const QString ownerPrefix;
     const QString qualified;
     const QString prefix;
+    const QByteArray literal;
+    const QByteArray beginning;
+    Cursor cursor { nullptr, ts_query_cursor_delete };
     const Documentation documentation;
     const bool details;
     const bool explicitRanges;

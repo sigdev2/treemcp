@@ -139,14 +139,18 @@ def generate(root):
     return write_groups(root, groups)
 
 
-def write_groups(root, groups):
+def write_groups(root, groups, byte_counts=None):
     hashes = {}
     for group, files in groups.items():
         digest = hashlib.sha256()
+        size = 0
         for path, data in files:
             write(root, path, data)
             digest.update(path.encode() + b"\0" + hashlib.sha256(data).digest())
+            size += len(data)
         hashes[group] = digest.hexdigest()
+        if byte_counts is not None:
+            byte_counts[group] = size
     return hashes
 
 
@@ -397,6 +401,15 @@ def summary(values):
             "p95": sorted(values)[math.ceil(0.95 * len(values)) - 1] if len(values) >= 40 else None}
 
 
+def scale_throughput(case, source_bytes):
+    # All scale requests together cover one corpus, including sharded definitions.
+    case["sourceBytes"] = source_bytes
+    for config in case["configurations"]:
+        for sample in config["samples"]:
+            sample["sourceKbitPerSecond"] = source_bytes * 8_000_000 / sample["elapsedNs"]
+        config["sourceKbitPerSecond"] = summary([s["sourceKbitPerSecond"] for s in config["samples"]])
+
+
 def regressions(cases, args):
     def check(name, workers, metric, baseline, candidate, limit):
         if candidate > baseline * limit:
@@ -481,7 +494,8 @@ def main():
         root = Path(directory).resolve()
         if args.scale:
             output["corpusVersion"] = "scale-1"
-            output["corpusSha256"] = write_groups(root, {str(n): scale_files(n) for n in SCALE_DIRS})
+            source_bytes = {}
+            output["corpusSha256"] = write_groups(root, {str(n): scale_files(n) for n in SCALE_DIRS}, source_bytes)
             assert output["corpusSha256"] == SCALE_HASHES, "Scale corpus changed"
         else:
             output["corpusSha256"] = generate(root)
@@ -527,6 +541,12 @@ def main():
                  "elapsedNs": summary([sample["elapsedNs"] for sample in values]),
                  **({"shortNs": summary([sample["replyNs"][-1] for sample in values])} if mode == "mixed" else {})}
                 for (index, workers), values in samples.items()]}
+            if args.scale:
+                result = output["cases"][label]
+                scale_throughput(result, source_bytes[case.split(".")[0]])
+                for config in result["configurations"]:
+                    print(f"  binary {config['binary']}, workers {config['workers']}: "
+                          f"{config['sourceKbitPerSecond']['median']:.2f} kbit/s", flush=True)
             args.output.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
         for binary in output["binaries"]:
             times = []

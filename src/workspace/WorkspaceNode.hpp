@@ -99,9 +99,11 @@ public:
         return nodeKind;
     }
     // Scheduling hint only. Reads always check the current file stamp.
-    bool smallFileHint() const
+    bool smallFileHint(size_t workers) const
     {
-        return initialBytes >= 0 && initialBytes < 1024;
+        // When other workers can overlap the parse with discovery, only
+        // the smallest inputs justify processing on the coordinator.
+        return initialBytes >= 0 && initialBytes < (workers == 1 ? 1024 : 64);
     }
     std::optional<FileStamp> stamp() const;
     std::optional<DirectoryIdentity> directoryIdentity() const;

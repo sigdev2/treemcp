@@ -154,8 +154,11 @@ bool Predicate::accepts(const TSQueryMatch& match, QByteArrayView source, const 
             if (!other || ((*value == *other) == negated)) {
                 return false;
             }
-        } else if (literals.contains(*value) == negated) {
-            return false;
+        } else {
+            const bool found = literals.size() == 1 ? *value == *literals.cbegin() : literals.contains(*value);
+            if (found == negated) {
+                return false;
+            }
         }
     }
     return !otherCapture || !nextCapture(match, *otherCapture, right, source);

@@ -73,9 +73,18 @@ ParsedTree parseTree(const QByteArray& source, const TSLanguage* language, const
         SearchProfile::bufferBytes("parseAllocationBytes", static_cast<qsizetype>(PARSE_BUDGET - available));
 #endif
     });
-    const Parser parser { ts_parser_new(), ts_parser_delete };
+    // Reuse only a reset parser on this thread. Move it out while parsing so
+    // cancellation, failure and exceptions all destroy any resumable state.
+    thread_local Parser idle { nullptr, ts_parser_delete };
+    thread_local size_t allocated = 0;
+    const bool small = source.size() <= 4096;
+    Parser parser = std::move(idle);
+    if (!small || !parser) {
+        parser.reset(ts_parser_new());
+        allocated = 0;
+    }
     Tree tree { nullptr, ts_tree_delete };
-    if (!parser || !ts_parser_set_language(parser.get(), language)) {
+    if (!parser || (ts_parser_language(parser.get()) != language && !ts_parser_set_language(parser.get(), language))) {
         return { std::move(tree), QStringLiteral("Cannot parse source") };
     }
     struct Input {
@@ -104,8 +113,16 @@ ParsedTree parseTree(const QByteArray& source, const TSLanguage* language, const
         tree.reset();
         return { std::move(tree), QStringLiteral("Source exceeds parser allocation budget") };
     }
-    const auto error = tree ? QString() : QStringLiteral("Cannot parse source");
-    return { std::move(tree), error };
+    if (!tree) {
+        return { std::move(tree), QStringLiteral("Cannot parse source") };
+    }
+    // A successful parse resets the pinned runtime, including the external
+    // scanner. Bound retained scratch space by cumulative allocation requests.
+    allocated += PARSE_BUDGET - available;
+    if (small && allocated <= 1024 * 1024 && !stop.requested()) {
+        idle = std::move(parser);
+    }
+    return { std::move(tree), {} };
 }
 
 SearchMatch copyMatch(
@@ -185,7 +202,8 @@ QString visitMatches(
     const CompiledQuery& compiled,
     const std::function<bool(const TSQueryMatch&, bool cursorIncomplete)>& visit,
     bool& incomplete,
-    const SearchStop& stop)
+    const SearchStop& stop,
+    Cursor* reusable)
 {
     const SearchProfile::Timer query(SearchProfile::Phase::Query);
     // The pinned runtime records up to three captures per visited node, but the C API
@@ -194,7 +212,13 @@ QString visitMatches(
     if (compiled.hasRepeatedCapture && ts_node_descendant_count(root) > MAX_REPEAT_TREE_NODES) {
         return QStringLiteral("Source tree exceeds the node limit for repeated captures");
     }
-    const Cursor cursor { ts_query_cursor_new(), ts_query_cursor_delete };
+    // exec_with_options resets the capture pool, traversal and limit flags.
+    // A caller may lend a cursor exclusively for sequential visits.
+    Cursor local { nullptr, ts_query_cursor_delete };
+    auto& cursor = reusable && !compiled.hasRepeatedCapture ? *reusable : local;
+    if (!cursor) {
+        cursor.reset(ts_query_cursor_new());
+    }
     if (!cursor) {
         return QStringLiteral("Cannot allocate query cursor");
     }

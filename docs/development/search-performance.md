@@ -22,6 +22,16 @@ up to 100 files. This measures the cost of opening, reading, parsing and
 searching many small files. Use the large and dense cases below to assess
 other file sizes and match densities.
 
+The scale suite prints median source throughput in **kbit/s** for each
+binary and worker count. Each case records `sourceBytes`, the sum of the
+generated file sizes. Each sample reports `sourceKbitPerSecond` as
+`sourceBytes × 8,000,000 / elapsedNs` (1 kbit = 1,000 bits). The interval
+includes sending the requests, scanning and receiving the replies over
+stdio. Count each input file once even when multiple queries share it.
+Response size is recorded separately as `wireBytes`. For each configuration
+the JSON summarizes the measured rates after warmup. Compare the medians
+with `100 × (candidate / reference − 1)` for percentage change.
+
 | Case suffix | Work completed per sample |
 | --- | --- |
 | `single` | One `structural_search` with an exact identifier predicate. |
