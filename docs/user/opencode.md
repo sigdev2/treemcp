@@ -5,6 +5,11 @@ TreeMCP runs as a native stdio server or a standalone CLI. The
 explains both interfaces. OpenCode is the client used for the examples.
 Other clients can use the same [MCP calls and commands](tools.md#plan-a-search).
 
+TreeMCP 1.1.0 and the bundled skill passed all 22 integration checks on
+Windows with [OpenCode 2.7.0](https://github.com/anomalyco/opencode/releases/tag/v2.7.0),
+the latest stable release on 2026-12-30. The checks covered direct MCP
+tools and the CLI through Git Bash in standalone sessions.
+
 ## Install in a project
 
 1. [Install TreeMCP](install.md). Copy the complete `structural-search` directory including `references` into the project's `.opencode/skills/` directory, or use the [installer menu](install.md#optional-opencode-skill).
@@ -30,12 +35,14 @@ $env:TREEMCP_PROJECT_ROOT = $PWD.Path.Replace('\', '/')
 Run a session with a tool-capable model.
 
 ```sh
-opencode run --standalone --format json "Use the structural-search skill. List Python functions and classes under src."
+opencode run --standalone --format json "Use the structural-search skill. List Python functions and classes under src. Keep the default search limits."
 ```
 
-With default limits, expect one `treemcp_symbol_search` with the absolute editor root, operation
+Expect one `treemcp_symbol_search` with the absolute editor root, operation
 `definitions`, language `python` and scope `src`. Omitting `kinds` requests
-both groups. The tool verifies the project before reading files. Rows start at zero.
+both groups. To limit matches per kind, use `maxMatches`. The `definitions`
+operation rejects `maxEntries`. The tool verifies the project before reading
+files. Rows start at zero.
 If the server advertises a single kind per search (`--max-batch-queries 1`),
 request `class` and `function` separately with the same scope and filters.
 

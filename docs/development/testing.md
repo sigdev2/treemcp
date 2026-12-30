@@ -149,6 +149,19 @@ Measure end-to-end agent cost separately in the OpenCode scenarios.
 
 ## OpenCode
 
+On 2026-12-30 all 22 installed-skill scenarios passed with OpenCode 2.7.0
+on Windows, a local model and the TreeMCP 1.1.0 Release build.
+Each standalone session loaded `structural-search` once through the
+client's `skill` tool. Across the 22 sessions the model made 13 MCP calls
+and ran 13 CLI commands. The checks cover tool choice, arguments, results
+and selected answer fields.
+
+In a separate run of the [setup example](../user/opencode.md#install-in-a-project),
+the model added `maxEntries` to `definitions` and needed a second call.
+The revised prompt asks for default limits. One repeat returned both
+Python groups in one MCP call. A separate Russian prompt traced
+`main` → `reset` → `Cache::clear` in one CLI command and cited both call sites.
+
 `search.queries` runs the [skill examples](../../integrations/opencode-v2/.opencode/skills/structural-search/references/workflows.md)
 against the [fixture](../../tests/fixtures/opencode) over multi-project MCP
 and compares each result with its CLI equivalent. It checks name-only
