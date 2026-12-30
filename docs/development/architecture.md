@@ -103,11 +103,14 @@ the transport. The session keeps up to 16,384 admitted IDs to reject reuse.
 
 The `outline` operation uses the single-input admission path, workspace reader and
 one request-local parse. All sixteen grammars expose skeleton and graph
-support through discovery. The extractor follows declaration fields and walks header tokens
+support through discovery. `DeclarationWalker` follows declaration fields and walks header tokens
 up to the grammar's body boundary. It visits Python blocks for nested
 definitions and C++ declaration lists for members. A scope carries the
 parent entry index and qualified spelling. A template or decorator wrapper
-supplies the range start. No symbol table survives the call.
+supplies the range start. `OutlineBuilder` assigns indices to emitted entries
+and accounts for their serialized size. Other consumers use a declaration
+stream with an optional filter before signature rendering. The walker
+returns the first extraction issue directly. No symbol table survives the call.
 
 `GrammarRules` maps Ruby, Kotlin, Swift, PHP, Haskell, Zig and C# syntax
 to names, receivers, bodies and header boundaries. The same declaration
@@ -224,9 +227,12 @@ suppress missing claims across the file. Documentation and declaration
 source share the UTF-8 and CRLF prefix calculation.
 
 [References](../user/tools.md#find-identifier-occurrences) use the
-same selection and scan loop. The syntax walk keeps at most 200 matches.
+same selection and scan loop. A single tree cursor tracks ancestor nodes
+and import context, looking up field names only for matching identifiers.
+The syntax walk keeps at most 200 matches.
 The declaration visitor annotates those positions on the same tree,
-using source order to restrict each interval search. The 160 KiB list
+using source order to restrict each interval search. It continues beyond
+the last match to report later extraction issues. The 160 KiB list
 contains syntax roles only. Clients need the graph for resolved calls.
 
 One worker traverses the files in order. Every kind shares each tree.
@@ -235,8 +241,12 @@ and the configured batch limit. Each kind has its own count and status.
 End the scan when all kinds have exhausted their result budgets or failed.
 A count equal to the limit still needs an extra match to prove clipping.
 Truncating a name or signature leaves the group open.
-The result reserves 160 KiB for matches, 32 KiB for scanned paths
-and 16 KiB for diagnostics before envelope encoding.
+The result reserves 160 KiB for matches. `ScanMetadata` shares the same
+accounting across definitions, metrics, references, call graphs and module
+searches. Each scanned path costs its UTF-8 length plus four bytes for a
+compact single-element JSON array. The list keeps the longest prefix
+within 32 KiB. Up to 16 diagnostics share 16 KiB. Exhausting either
+metadata budget leaves the scan running.
 
 `node_at` uses the single-file path and startup coordinate ceiling.
 Validate the byte boundary on the original UTF-8 buffer, then descend
@@ -272,7 +282,10 @@ It parses a starting file first for dependencies and skips that path
 during scope traversal. Each tree feeds `ModuleImports` and, for maps or
 declaration-based resolution, the existing declaration visitor.
 `ModulePaths` supplies Python module names and script path rules to both
-the call index and the module index. Keep only bounded provider keys,
+the call index and the module index. Python lookup keys omit spacing and
+explicit line continuations while retaining relative import dots. Import
+evidence preserves the source spelling and byte range. Go providers and
+directory counts use `.` for the project root. Keep only bounded provider keys,
 spelling ranges, counts and ranked evidence. Resolve after the scan,
 then build the adjacency list for the requested direction or count
 distinct importing files. `RustModules` links file-backed modules before

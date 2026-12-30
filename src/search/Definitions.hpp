@@ -6,10 +6,12 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QStringList>
 
 #include <vector>
 
 namespace treemcp {
+class ScanMetadata;
 struct Declaration;
 struct LanguageDefinition;
 namespace Definitions {
@@ -37,10 +39,7 @@ public:
     {
         return items;
     }
-    QJsonArray limits() const
-    {
-        return reached;
-    }
+    QJsonObject finish(ScanMetadata& metadata) const;
 
 private:
     const QJsonObject options;
@@ -57,7 +56,7 @@ private:
     const bool explicitRanges;
     const int maxMatches;
     std::vector<Item> items;
-    QJsonArray reached;
+    QStringList reached;
     qsizetype remaining = 160 * 1024;
 
     void limit(Item& item, const QString& key, bool full = true);

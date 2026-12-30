@@ -48,6 +48,7 @@ add_library(treemcp_core STATIC
     src/mcp/Tools.cpp
     src/search/BatchSearch.cpp
     src/search/SearchCatalog.cpp
+    src/search/ScanMetadata.cpp
     src/search/SearchPlan.cpp
     src/search/SearchResult.cpp
     src/search/NodeAt.cpp

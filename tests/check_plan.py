@@ -46,6 +46,12 @@ def check_budgets(root, call):
             else:
                 assert [n["qualifiedName"] for n in evidence["nodes"]] == ["keep"] and not evidence["edges"]
 
+    # Diagnostics produced after the scan share the same budget.
+    args = dict(operation="dependencies", file=file, scope=missing[:16], destination=missing[-1])
+    data = call(args, "partial")
+    assert data["clipped"] and data["limitsReached"] == ["metadata"]
+    assert [item["path"] for item in data["diagnostics"]] == missing[:16]
+
     # The list of scanned paths has its own byte limit. The final file must
     # still contribute evidence even though it cannot appear in that list.
     paths = ["paths/api.py"] + [f"paths/{'λ'*96}{i:03}.py" for i in range(180)]
@@ -61,14 +67,27 @@ def check_budgets(root, call):
         assert scanned["filesRead"] == scanned["treeBuilds"] == len(paths)
         count = len(scanned["files"])
         assert 0 < count < len(paths) and scanned["files"] == paths[:count]
+        costs = [len(json.dumps([p], ensure_ascii=False).encode()) for p in paths]
+        assert sum(costs[:count]) <= 32 * 1024 < sum(costs[:count+1])
         if operation == "definitions":
-            costs = [len(json.dumps([p], ensure_ascii=False).encode()) for p in paths]
-            assert sum(costs[:count]) <= 32 * 1024 < sum(costs[:count+1])
             hit, = data["evidence"]["items"][0]["matches"]
             assert hit["path"] == paths[-1] and hit["name"] == "last"
         else:
             edge, = data["evidence"]["edges"]
             assert data["evidence"]["nodes"][edge["caller"]]["path"] == paths[-1]
+
+    # Each path costs exactly 128 bytes as a single-element JSON array.
+    paths = [f"p/{i:03}" + "x"*116 + ".py" for i in range(257)]
+    for i, path in enumerate(paths):
+        write(root, path, "def run(): pass\n" if i == 0 else "")
+    for operation, extra in (("metrics", dict(language="python", totalsOnly=True)),
+                             ("callers", dict(file=paths[0], target="run"))):
+        args = dict(operation=operation, scope="p", maxFiles=257, **extra)
+        data = call(dict(args, exclude=[paths[-1]]), "empty" if operation == "callers" else "complete")
+        assert data["scanned"]["files"] == paths[:-1] and not data["scanned"]["filesTruncated"]
+        data = call(args, "clipped")
+        assert data["limitsReached"] == ["metadata"]
+        assert data["scanned"] == dict(files=paths[:-1], filesTruncated=True, filesRead=257, treeBuilds=257)
 
 
 def check_outlines(root, call, search):

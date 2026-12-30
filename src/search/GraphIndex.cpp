@@ -7,6 +7,12 @@
 namespace treemcp::Graph {
 using namespace ModulePaths;
 
+QString Site::lookupName(const QString& language) const
+{
+    const auto name = parentheses ? spelling.sliced(parentheses, spelling.size() - 2 * parentheses) : spelling;
+    return language == "php" ? phpName(name).replace("::", ".") : name;
+}
+
 Index::Index(const QJsonObject& options, const SearchStop& observer) :
         arguments(options),
         stop(observer),

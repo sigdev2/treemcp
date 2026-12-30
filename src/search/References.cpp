@@ -2,6 +2,7 @@
 
 #include "FileSkeleton.hpp"
 #include "Matches.hpp"
+#include "ScanMetadata.hpp"
 #include "SingleFile.hpp"
 #include "Syntax.hpp"
 
@@ -145,39 +146,35 @@ References::References(const QJsonObject& options, const SearchStop& observer) :
 QString References::collect(TSNode root, const QByteArray& source, const QString& path)
 {
     std::vector<Occurrence> hits;
-    QString issue;
-    const auto scan = [&](auto&& self, TSNode parent, int depth, bool imported) -> void {
-        if (depth == 256) {
-            issue = QStringLiteral("Reference depth limit reached");
-            return;
-        }
-        const auto type = typeOf(parent);
-        imported |= importNode(type);
-        children(parent, [&](TSNode node, std::string_view key) {
-            if (stop.requested() || finished()) {
-                return false;
-            }
-            const auto kind = typeOf(node);
-            if (!ts_node_is_named(node) || isComment(kind)) {
-                return true;
-            }
-            if (identifier(kind) && (kind == "variable_name" || !ts_node_named_child_count(node))) {
-                const auto span = sourceRange(node);
-                if (QByteArrayView(source).sliced(span.start_byte, span.end_byte - span.start_byte) == name) {
-                    if (matches.size() + static_cast<qsizetype>(hits.size()) == maxMatches) {
-                        limit = QStringLiteral("maxMatches");
-                        return false;
-                    }
-                    const bool definition = !imported && binding(parent, node, key);
-                    hits.push_back({ span, definition ? QStringLiteral("definition") : role(node, imported), {} });
-                }
-            } else if (ts_node_named_child_count(node)) {
-                self(self, node, depth + 1, imported);
-            }
-            return !finished();
-        });
+    struct Ancestor {
+        TSNode node;
+        bool imported;
     };
-    scan(scan, root, 0, false);
+    Ancestor ancestors[MAX_WALK_DEPTH + 1];
+    const bool complete = walkCursor(root, stop, [&](TSNode node, int depth, const TSTreeCursor& cursor) {
+        const auto kind = typeOf(node);
+        if (depth && (!ts_node_is_named(node) || isComment(kind))) {
+            return WalkStep::Skip;
+        }
+        const bool imported = depth && ancestors[depth - 1].imported;
+        const bool hasChildren = ts_node_named_child_count(node) > 0;
+        if (!depth || !identifier(kind) || (kind != "variable_name" && hasChildren)) {
+            ancestors[depth] = { node, imported || importNode(kind) };
+            return hasChildren ? WalkStep::Descend : WalkStep::Skip;
+        }
+        const auto start = ts_node_start_byte(node);
+        if (QByteArrayView(source).sliced(start, ts_node_end_byte(node) - start) != name) {
+            return WalkStep::Skip;
+        }
+        if (matches.size() + static_cast<qsizetype>(hits.size()) == maxMatches) {
+            limit = QStringLiteral("maxMatches");
+            return WalkStep::Stop;
+        }
+        const bool definition = !imported && binding(ancestors[depth - 1].node, node, currentField(cursor));
+        hits.push_back({ sourceRange(node), definition ? QStringLiteral("definition") : role(node, imported), {} });
+        return WalkStep::Skip;
+    });
+    const auto issue = complete || stop.requested() ? QString() : QStringLiteral("Reference depth limit reached");
     if (hits.empty() || stop.requested()) {
         return issue;
     }
@@ -218,15 +215,12 @@ QString References::collect(TSNode root, const QByteArray& source, const QString
     return issue.isEmpty() ? problem : issue;
 }
 
-void References::finish(QJsonObject& data) const
+QJsonObject References::finish(ScanMetadata& metadata) const
 {
     if (finished()) {
-        auto limits = data.value("limitsReached").toArray();
-        limits.append(limit);
-        data.insert("limitsReached", limits);
-        data.insert("truncated", true);
+        metadata.clip(limit);
     }
-    data.insert("evidence", QJsonObject { { "references", matches } });
-    data.insert("empty", matches.isEmpty());
+    return metadata.finish(
+        { { "evidence", QJsonObject { { "references", matches } } }, { "empty", matches.isEmpty() } });
 }
 } // namespace treemcp

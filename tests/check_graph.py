@@ -637,6 +637,15 @@ def php_absolute_calls(root, call):
     edges(incoming, ["Acme.Pkg.Box.make", "Front.run"],
           [(1, 0, token, span(source, token + "()")) for token in tokens[::2]])
 
+    # A missing namespace gives a lead by final name, never a confirmed edge.
+    source = r"<?php namespace Front; function run(){ \Other\build(); \Other\skip(); }"
+    write(root, file, source)
+    outgoing = call(args)["evidence"]["unresolved"]
+    incoming = call(dict(args, operation="callers", file="php-calls/pkg.php", target="Acme.Pkg.build"))
+    edges(incoming, ["Acme.Pkg.build"], [])
+    assert incoming["unresolvedDispatch"] and incoming["evidence"]["unresolved"] == outgoing[:1]
+    assert outgoing[0]["spelling"] == r"\Other\build"
+
 
 def python_import_boundary(root, call):
     write(root, "provider.py", "def fetch(): pass\n")
@@ -658,6 +667,19 @@ def python_import_boundary(root, call):
         write(root, file, source)
         edges(call(dict(file=file, target="run", scope="provider.py")), ["run", "fetch"],
               [(0, 1, spelling, span(source, spelling + "()"))])
+
+    library = "pkg/data.py"
+    write(root, library, "def fetch(): pass\n")
+    for statement, spelling in [("from pkg . data import fetch as f", "f"),
+                                ("from . . pkg . data import fetch as f", "f"),
+                                ("import pkg . data", "pkg.data.fetch"),
+                                ("import pkg . \\\n    data as lib", "lib.fetch")]:
+        source = f"{statement}\ndef run(): {spelling}()\n"
+        write(root, file, source)
+        site = span(source, spelling + "()")
+        edges(call(dict(file=file, target="run", scope=library)), ["run", "fetch"], [(0, 1, spelling, site)])
+        incoming = call(dict(operation="callers", file=library, target="fetch", scope=file))
+        edges(incoming, ["fetch", "run"], [(1, 0, spelling, site)])
 
 
 def initializer_visibility(root, call):

@@ -12,9 +12,9 @@
 #include "NodeAt.hpp"
 #include "References.hpp"
 #include "Repository.hpp"
+#include "ScanMetadata.hpp"
 #include "SearchCatalog.hpp"
 #include "SearchResult.hpp"
-#include "SingleFile.hpp"
 #include "Workspace.hpp"
 #include "WorkspaceFilter.hpp"
 
@@ -60,76 +60,37 @@ QJsonObject scan(
     const SearchStop& stop,
     Collector& search)
 {
-    int filesRead = 0;
-    QJsonArray scanned, diagnostics, limits;
-    bool partial = false;
-    bool clipped = false;
-    bool filesClipped = false;
-    bool syntaxErrors = false;
-    int parsed = 0;
-    qsizetype fileBytes = 32 * 1024;
-    qsizetype diagnosticBytes = 16 * 1024;
-    const auto diagnose = [&](const QString& path, const QString& message) {
-        if (diagnostics.size() >= 16 ||
-            !SingleFile::appendEntry(diagnostics, { { "path", path }, { "message", message } }, diagnosticBytes))
-        {
-            clipped = true;
-        }
-    };
-    const auto report = [&](const QString& path, const QString& message, ScanFailure failure) {
-        partial = true;
-        if (failure == ScanFailure::FileLimit) {
-            limits.append("maxFiles");
-        }
-        diagnose(path, message);
-    };
+    ScanMetadata metadata;
+    // Definitions mark only the groups that depend on the extractor.
+    const bool grouped = plan.value("operation") == "definitions";
     const auto collect = [&](const QString& path, const SourceRead& read) {
         if (const auto* error = std::get_if<QString>(&read)) {
-            report(path, *error, ScanFailure::File);
+            metadata.report(path, *error);
             return;
         }
         const auto* source = std::get_if<QByteArray>(&read);
         if (!source) {
             if (plan.value("strategy") == "module_graph") {
-                report(path, "Skipped non-UTF-8 or binary source", ScanFailure::File);
+                metadata.report(path, "Skipped non-UTF-8 or binary source");
             }
             // Scoped searches skip binary entries. readWorkspaceFile rejects them for explicit files.
             return;
         }
-        ++filesRead;
+        ++metadata.filesRead;
         const auto* selected = grammar ? grammar : moduleGrammar(path);
         if (!selected) {
-            report(path, "No grammar for module", ScanFailure::File);
+            metadata.report(path, "No grammar for module");
             return;
         }
         const auto [tree, parseError] = parseTree(*source, selected->language, stop);
         if (!tree) {
-            report(path, parseError, ScanFailure::File);
+            metadata.report(path, parseError);
             return;
         }
-        ++parsed;
-        // Valid workspace components exclude quotes, backslashes and control
-        // characters. The compact single-element JSON array adds four bytes.
-        fileBytes -= path.toUtf8().size() + 4;
-        if (fileBytes >= 0) {
-            scanned.append(path);
-        } else {
-            filesClipped = true;
-        }
         const auto root = ts_tree_root_node(tree.get());
-        if (ts_node_has_error(root)) {
-            syntaxErrors = true;
-            report(path, "Syntax errors in source", ScanFailure::File);
-        }
+        metadata.parsed(path, ts_node_has_error(root));
         const auto issue = search.collect(root, *source, path);
-        if (!issue.isEmpty()) {
-            if (!limits.contains("analysis")) {
-                limits.append("analysis");
-            }
-            // Definitions mark only the groups that depend on the extractor.
-            partial |= plan.value("operation") != "definitions";
-            diagnose(path, issue);
-        }
+        metadata.analysis(path, issue, !grouped);
     };
     const auto rootPath = plan.value("file").toString();
     if (!rootPath.isEmpty()) {
@@ -140,7 +101,7 @@ QJsonObject scan(
         collect(rootPath, read);
     }
     // A failed root parse must never promote the first scoped file to the root.
-    if (plan.contains("scope") && (rootPath.isEmpty() || parsed == 1) && !search.finished()) {
+    if (plan.contains("scope") && (rootPath.isEmpty() || metadata.treeBuilds == 1) && !search.finished()) {
         const int maximum = plan.value("maxFiles").toInt();
         int selected = rootPath.isEmpty() ? 0 : 1;
         const auto scope = searchScope(plan, grammar);
@@ -152,77 +113,20 @@ QJsonObject scan(
                     return true;
                 }
                 if (selected == maximum) {
-                    report(path, "Workspace file limit exceeded", ScanFailure::FileLimit);
+                    metadata.report(path, "Workspace file limit exceeded", ScanFailure::FileLimit);
                     return false;
                 }
                 ++selected;
                 collect(path, std::move(file).read([&] { return stop.requested(); }));
                 return !stop.requested() && !search.finished();
             },
-            report,
+            metadata.reporter(),
             { maximum, [&] { return stop.requested(); }, &globs, true });
         if (!error.isEmpty()) {
             return failure("failed", error);
         }
     }
-    if (filesClipped || clipped) {
-        limits.append("metadata");
-    }
-    QJsonObject data { { "scope",
-                         QJsonObject { { "files", scanned },
-                                       { "filesTruncated", filesClipped },
-                                       { "filesRead", filesRead },
-                                       { "treeBuilds", parsed } } },
-                       { "diagnostics", diagnostics },
-                       { "limitsReached", limits },
-                       { "incomplete", partial },
-                       { "hasSyntaxErrors", syntaxErrors },
-                       { "truncated", clipped || filesClipped },
-                       { "empty", parsed == 0 } };
-    return data;
-}
-
-QJsonObject definitions(
-    const QJsonObject& plan,
-    const Workspace& workspace,
-    const LanguageDefinition& grammar,
-    const PreparedGlobs& globs,
-    const SearchStop& stop)
-{
-    Definitions::Search search(plan, grammar, stop);
-    auto data = scan(plan, workspace, &grammar, globs, stop, search);
-    if (data.contains("status")) {
-        return data;
-    }
-    auto limits = data.value("limitsReached").toArray();
-    const bool partial = data.value("incomplete").toBool();
-    bool clipped = data.value("truncated").toBool();
-    QJsonArray items;
-    bool empty = true;
-    bool incomplete = partial;
-    for (const auto key : search.limits()) {
-        limits.append(key);
-    }
-    for (const auto& item : search.results()) {
-        auto status = SearchResult::statusFor(partial || item.partial, item.clipped, item.names.isEmpty());
-        QJsonObject entry { { "kind", item.kind }, { "matches", item.names } };
-        if (!item.error.isEmpty()) {
-            status = "failed";
-            entry.insert("error", item.error);
-        }
-        entry.insert("status", status);
-        entry.insert("absenceSupported", status == "empty");
-        items.append(entry);
-        incomplete |= item.partial || !item.error.isEmpty();
-        clipped |= item.clipped;
-        empty &= item.names.isEmpty();
-    }
-    data.insert("items", items);
-    data.insert("limitsReached", limits);
-    data.insert("incomplete", incomplete);
-    data.insert("truncated", clipped);
-    data.insert("empty", empty);
-    return data;
+    return search.finish(metadata);
 }
 
 QStringList matchingLanguages(const QJsonObject& item)
@@ -616,13 +520,7 @@ QJsonObject
         return FileGroup::execute(plan, workspace, stop);
     }
     const auto* grammar = LanguageRegistry::getLanguage(plan.value("language").toString());
-    const auto collect = [&](auto&& search) {
-        auto data = scan(plan, workspace, grammar, globs, stop, search);
-        if (!data.contains("status")) {
-            search.finish(data);
-        }
-        return data;
-    };
+    const auto collect = [&](auto&& search) { return scan(plan, workspace, grammar, globs, stop, search); };
     switch (spec.operation) {
     case Op::Dependencies:
     case Op::RepositoryMap:
@@ -632,7 +530,7 @@ QJsonObject
     case Op::References:
         return collect(References(plan, stop));
     case Op::Definitions:
-        return definitions(plan, workspace, *grammar, globs, stop);
+        return collect(Definitions::Search(plan, *grammar, stop));
     case Op::Callers:
     case Op::Callees:
     case Op::Tests: {

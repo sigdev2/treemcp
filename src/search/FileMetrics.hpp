@@ -8,6 +8,7 @@
 #include <tree_sitter/api.h>
 
 namespace treemcp {
+class ScanMetadata;
 
 class FileMetrics {
 public:
@@ -18,7 +19,7 @@ public:
     {
         return false;
     }
-    void finish(QJsonObject& data) const;
+    QJsonObject finish(ScanMetadata& metadata) const;
 
 private:
     struct Counts {

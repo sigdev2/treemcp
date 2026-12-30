@@ -4,6 +4,7 @@
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
 #include "ModulePaths.hpp"
+#include "ScanMetadata.hpp"
 #include "SingleFile.hpp"
 
 #include <QHash>
@@ -159,8 +160,7 @@ QJsonObject Repository::inventory()
     for (const auto& file : std::as_const(index.files)) {
         total.add(file);
         languages[file.language].add(file);
-        auto directory = ModulePaths::directory(file.path);
-        directories[directory.isEmpty() ? QStringLiteral(".") : directory.chopped(1)].add(file);
+        directories[ModulePaths::directoryKey(file.path)].add(file);
     }
     QJsonArray groups;
     for (auto it = languages.cbegin(); it != languages.cend(); ++it) {
@@ -236,7 +236,7 @@ QJsonObject Repository::inventory()
     return summary;
 }
 
-QJsonObject Repository::dependencies(QJsonObject& data)
+QJsonObject Repository::dependencies(ScanMetadata& metadata, bool& empty)
 {
     if (index.files.isEmpty()) {
         return {};
@@ -246,15 +246,7 @@ QJsonObject Repository::dependencies(QJsonObject& data)
     const auto destination = plan.value("destination").toString();
     const auto target = index.targets.value("file:" + destination, -1);
     if (!destination.isEmpty() && target < 0) {
-        data.insert("incomplete", true);
-        auto diagnostics = data.value("diagnostics").toArray();
-        if (diagnostics.size() < 16) {
-            diagnostics.append(
-                QJsonObject { { "path", destination }, { "message", "Destination outside scanned modules" } });
-            data.insert("diagnostics", diagnostics);
-        } else {
-            limit("metadata");
-        }
+        metadata.report(destination, QStringLiteral("Destination outside scanned modules"));
     }
 
     struct Node {
@@ -325,28 +317,22 @@ QJsonObject Repository::dependencies(QJsonObject& data)
         }
         result.insert("pathFound", found);
         result.insert("edgePath", path);
-        data.insert("empty", !found && imports.isEmpty());
+        empty = !found && imports.isEmpty();
     } else {
-        data.insert("empty", imports.isEmpty());
+        empty = imports.isEmpty();
     }
     return result;
 }
 
-void Repository::finish(QJsonObject& data)
+QJsonObject Repository::finish(ScanMetadata& metadata)
 {
     index.resolve();
-    const auto result = mapping ? QJsonObject { { "inventory", inventory() } } : dependencies(data);
-    if (!limits.isEmpty()) {
-        auto reached = data.value("limitsReached").toArray();
-        for (const auto& key : std::as_const(limits)) {
-            if (!reached.contains(key)) {
-                reached.append(key);
-            }
-        }
-        data.insert("truncated", true);
-        data.insert("limitsReached", reached);
+    bool empty = index.files.isEmpty();
+    const auto result = mapping ? QJsonObject { { "inventory", inventory() } } : dependencies(metadata, empty);
+    for (const auto& key : std::as_const(limits)) {
+        metadata.clip(key);
     }
-    data.insert("evidence", result);
+    return metadata.finish({ { "evidence", result }, { "empty", empty } });
 }
 
 } // namespace treemcp

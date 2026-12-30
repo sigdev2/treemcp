@@ -121,7 +121,7 @@ private:
     void python(TSNode node)
     {
         const auto origin = field(node, "module_name");
-        const auto name = text(origin);
+        const auto name = pythonName(text(origin));
         const auto base = pythonModule(file.path, name);
         if (!base) {
             add(origin, "from", {});
@@ -146,7 +146,7 @@ private:
         children(node, [&](TSNode child, std::string_view key) {
             if (key == "name") {
                 const auto part = typeOf(child) == "aliased_import" ? field(child, "name") : child;
-                const auto path = text(part).replace('.', '/');
+                const auto path = pythonPath(pythonName(text(part)));
                 add(part, from ? "from" : "import", "python:" + prefix + path, !from, parent);
             }
             return !index.full && !index.stop.requested();
@@ -309,7 +309,7 @@ QString Index::collect(TSNode root, QByteArrayView source, const QString& path, 
         files.last().domain = name == "lib.rs" || name == "main.rs" || name == "mod.rs" ? directory(path) : key + "/";
         provide("rust:" + (key.endsWith("/mod") ? key.chopped(4) : key));
     } else if (language == "go") {
-        provide("go:" + directory(path).chopped(1));
+        provide("go:" + directoryKey(path));
     }
     return Collector(*this, source).run(root);
 }

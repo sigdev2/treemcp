@@ -70,16 +70,12 @@ public:
             caller(data.functions.at(call.caller)),
             file(data.files.at(caller.file)),
             language(data.language),
-            spelling(call.lookupName())
+            spelling(call.lookupName(language)),
+            head(spelling.section(index.separator, 0, 0)),
+            dotted(spelling.contains('.')),
+            classCall(dotted || (language == "ruby" && caller.singleton)),
+            absolute(language == "php" && call.spelling.startsWith('\\'))
     {
-        if (language == "php") {
-            absolute = spelling.startsWith('\\');
-            spelling = ModulePaths::phpName(spelling).replace("::", ".");
-        }
-
-        head = spelling.section(index.separator, 0, 0);
-        dotted = spelling.contains('.');
-        classCall = dotted || (language == "ruby" && caller.singleton);
     }
 
     void run()
@@ -104,11 +100,11 @@ private:
     const Function& caller;
     const File& file;
     const QString& language;
-    QString spelling;
-    QString head;
-    bool dotted;
-    bool classCall;
-    bool absolute = false;
+    const QString spelling;
+    const QString head;
+    const bool dotted;
+    const bool classCall;
+    const bool absolute;
 
     void lookup(const QString& domain, const QString& name)
     {

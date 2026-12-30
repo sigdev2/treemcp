@@ -26,11 +26,11 @@ void Collector::bind(Bindings& scope, const QString& name, const Target& target,
 void Collector::pythonImport(TSNode node, Bindings& bindings, bool conditional)
 {
     const bool from = typeOf(node) == "import_from_statement";
-    const auto path = pythonModule(file.path, text(field(node, "module_name")));
+    const auto path = pythonModule(file.path, pythonName(text(field(node, "module_name"))));
     children(node, [&](TSNode child, std::string_view key) {
         if (key == "name") {
             const bool aliased = typeOf(child) == "aliased_import";
-            const auto name = text(aliased ? field(child, "name") : child);
+            const auto name = pythonName(text(aliased ? field(child, "name") : child));
             const auto local = aliased ? text(field(child, "alias")) : name;
             const auto head = local.section('.', 0, 0);
             if (bindings.pythonClasses.remove(head) && conditional) {
@@ -44,7 +44,7 @@ void Collector::pythonImport(TSNode node, Bindings& bindings, bool conditional)
             } else if (from) {
                 bind(bindings, local, { *path, name, false, conditional });
             } else {
-                bind(bindings, local, { QString(name).replace('.', '/'), {}, false, conditional });
+                bind(bindings, local, { pythonPath(name), {}, false, conditional });
             }
         }
         return !index.full && !index.stop.requested();

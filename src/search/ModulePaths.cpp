@@ -4,6 +4,8 @@
 
 #include <QDir>
 
+#include <utility>
+
 namespace treemcp::ModulePaths {
 
 bool scriptLanguage(const QString& language)
@@ -28,6 +30,12 @@ bool explicitScriptExtension(const QString& path)
 QString directory(const QString& path)
 {
     return path.left(path.lastIndexOf('/') + 1);
+}
+
+QString directoryKey(const QString& path)
+{
+    const auto slash = path.lastIndexOf('/');
+    return slash < 0 ? QStringLiteral(".") : path.left(slash);
 }
 
 QString stem(QString path)
@@ -55,27 +63,37 @@ QString phpName(QString path)
     return path.replace('\\', '.');
 }
 
+QString pythonName(QString spelling)
+{
+    // Only dotted_name and relative_import nodes reach here. Keep leading
+    // dots and identifier bytes, dropping layout and explicit line joins.
+    return spelling.removeIf([](QChar c) { return c.isSpace() || c == '\\'; });
+}
+
+QString pythonPath(QString dottedName)
+{
+    return dottedName.replace('.', '/');
+}
+
 std::optional<QString> pythonModule(const QString& file, QString path)
 {
-    if (path.startsWith('.')) {
-        auto base = directory(file);
-        path.remove(0, 1);
-        while (path.startsWith('.')) {
-            if (base.isEmpty()) {
-                return std::nullopt;
-            }
-            base.chop(1);
-            base = directory(base);
-            path.remove(0, 1);
-        }
-        path = base + path.replace('.', '/');
-        if (path.endsWith('/')) {
-            path.chop(1);
-        }
-    } else {
-        path.replace('.', '/');
+    if (!path.startsWith('.')) {
+        return pythonPath(std::move(path));
     }
-    return path;
+    auto base = directory(file);
+    qsizetype dots = 1;
+    while (dots < path.size() && path.at(dots) == '.') {
+        if (base.isEmpty()) {
+            return std::nullopt;
+        }
+        base.chop(1);
+        base = directory(base);
+        ++dots;
+    }
+    if (dots == path.size()) {
+        return base.isEmpty() ? base : base.chopped(1);
+    }
+    return base + pythonPath(path.sliced(dots));
 }
 
 QString relative(const QString& file, const QString& path)

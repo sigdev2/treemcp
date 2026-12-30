@@ -247,6 +247,17 @@ def check_inspection(root, call, flags, fixtures):
     assert full["limitsReached"] == ["outputBytes"] and 0 < len(full["evidence"]["references"]) < 200
     write(root, refs["file"], "("*300 + "token" + ")"*300)
     assert call(refs, "partial")["limitsReached"] == ["analysis"]
+    # Stopping at the match limit must retain a depth error in an earlier subtree.
+    write(root, refs["file"], "("*300 + "token" + ")"*300 + "\ntoken\ntoken\n")
+    deep = call(dict(refs, maxMatches=1), "partial")
+    assert deep["limitsReached"] == ["analysis", "maxMatches"]
+    assert deep["diagnostics"][0]["message"] == "Reference depth limit reached"
+    # A full hit list still needs diagnostics from the complete declaration walk.
+    write(root, refs["file"], "def first():\n    token()\n    token()\n\ndef other(): pass\ndef " + "a"*1025 + "(): pass\n")
+    truncated = call(dict(refs, maxMatches=1), "partial")
+    assert truncated["clipped"] and truncated["limitsReached"] == ["analysis", "maxMatches"]
+    assert "1024" in truncated["diagnostics"][0]["message"]
+    assert truncated["evidence"]["references"][0]["enclosing"] == "first"
     write(root, refs["file"], 'f"token {token}"\n')
     interpolated, = call(refs)["evidence"]["references"]
     assert interpolated["range"] == span('f"token {token}"\n', "token", 1)

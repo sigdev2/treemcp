@@ -3,6 +3,7 @@
 #include "FileSkeleton.hpp"
 #include "GrammarRules.hpp"
 #include "Matches.hpp"
+#include "ScanMetadata.hpp"
 #include "SingleFile.hpp"
 #include "Syntax.hpp"
 
@@ -195,7 +196,7 @@ QString FileMetrics::collect(TSNode root, const QByteArray& source, const QStrin
     return incomplete && issue.isEmpty() ? QStringLiteral("Metrics depth limit reached") : issue;
 }
 
-void FileMetrics::finish(QJsonObject& data) const
+QJsonObject FileMetrics::finish(ScanMetadata& metadata) const
 {
     QJsonObject evidence { { "totals", totals.json() } };
     if (perFile) {
@@ -204,16 +205,13 @@ void FileMetrics::finish(QJsonObject& data) const
     if (maxEntries) {
         evidence.insert("functions", functions);
     }
-    auto limits = data.value("limitsReached").toArray();
     if (filesFull) {
-        limits.append("fileBytes");
+        metadata.clip("fileBytes");
     }
     if (functionsFull) {
-        limits.append(functions.size() == maxEntries ? "maxEntries" : "functionBytes");
+        metadata.clip(functions.size() == maxEntries ? "maxEntries" : "functionBytes");
     }
-    data.insert("limitsReached", limits);
-    data.insert("truncated", data.value("truncated").toBool() || filesFull || functionsFull);
-    data.insert("evidence", evidence);
+    return metadata.finish({ { "evidence", evidence } });
 }
 
 } // namespace treemcp

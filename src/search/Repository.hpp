@@ -5,8 +5,10 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QStringList>
 
 namespace treemcp {
+class ScanMetadata;
 struct LanguageDefinition;
 
 const LanguageDefinition* moduleGrammar(const QString& path, const LanguageDefinition* restriction = nullptr);
@@ -19,7 +21,7 @@ public:
     {
         return index.full;
     }
-    void finish(QJsonObject& data);
+    QJsonObject finish(ScanMetadata& metadata);
 
 private:
     const QJsonObject plan;
@@ -27,14 +29,14 @@ private:
     const bool mapping;
     const int maxEntries;
     qsizetype remaining = 160 * 1024;
-    QJsonArray limits;
+    QStringList limits;
     QJsonArray entries;
     int entryCount = 0;
 
     void limit(const QString& key);
     bool append(QJsonArray& list, const QJsonObject& item, int maximum, const QString& key);
     QJsonObject inventory();
-    QJsonObject dependencies(QJsonObject& data);
+    QJsonObject dependencies(ScanMetadata& metadata, bool& empty);
 };
 
 } // namespace treemcp

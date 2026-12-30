@@ -4,6 +4,7 @@
 #include "GraphIndex.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
+#include "ScanMetadata.hpp"
 #include "SearchProfile.hpp"
 #include "Workspace.hpp"
 
@@ -113,12 +114,7 @@ public:
     {
     }
 
-    QString reachedLimit() const
-    {
-        return limit;
-    }
-
-    QJsonObject expand(const QList<Change>& roots)
+    QJsonObject expand(const QList<Change>& roots, ScanMetadata& metadata)
     {
         const bool incoming = args.value("operation") != "callees";
         const int depth = args.value("depth").toInt();
@@ -207,7 +203,9 @@ public:
             result.insert("impact", routes);
             result.insert("affectedFiles", affectedFiles);
         }
-        result.insert("truncated", full || candidatesClipped);
+        if (full || candidatesClipped) {
+            metadata.clip(limit);
+        }
         return result;
     }
 
@@ -355,7 +353,7 @@ private:
         QHash<const qsizetype*, bool>& groups) const
     {
         if (site.candidates.isEmpty()) {
-            return names.contains(site.lookupName().section("::", -1).section('.', -1).section("->", -1));
+            return names.contains(site.lookupName(index.language).section("::", -1).section('.', -1).section("->", -1));
         }
         // Exact module names and stems can share a first candidate. Cache
         // by the shared, immutable candidate list for this expansion instead.
@@ -413,27 +411,9 @@ SingleFile::Result callGraph(
     QList<Change> roots(changes.size());
     QSet<QString> visited;
     const auto stopped = [&] { return stop.requested() || index.full; };
-    int filesRead = 0;
-    int treeBuilds = 0;
-    bool syntaxErrors = false;
-    bool clipped = false;
-    bool filesClipped = false;
+    ScanMetadata metadata;
     qsizetype rootId = -1;
     QJsonObject selection;
-    QJsonArray limits;
-    QJsonArray scanned;
-    QJsonArray diagnostics;
-    qsizetype scopeBytes = 32 * 1024;
-    qsizetype diagnosticBytes = 16 * 1024;
-    const auto report = [&](const QString& file, const QString& message, ScanFailure) {
-        index.incomplete = true;
-        if (diagnostics.size() < 16) {
-            const QJsonObject item { { "path", file }, { "message", message } };
-            clipped |= !SingleFile::appendEntry(diagnostics, item, diagnosticBytes);
-        } else {
-            clipped = true;
-        }
-    };
     const auto collect = [&](const QString& file, const SourceRead& read, bool defining) -> QString {
         if (const auto* error = std::get_if<QString>(&read)) {
             return *error;
@@ -442,25 +422,17 @@ SingleFile::Result callGraph(
         if (!bytes) {
             return {};
         }
-        ++filesRead;
+        ++metadata.filesRead;
         const auto [tree, parseError] = parseTree(*bytes, grammar.language, stop);
         if (!tree) {
             return parseError;
         }
-        ++treeBuilds;
         const auto root = ts_tree_root_node(tree.get());
-        if (ts_node_has_error(root)) {
-            syntaxErrors = true;
-            report(file, QStringLiteral("Syntax errors in source"), ScanFailure::File);
-        }
+        const bool syntaxErrors = ts_node_has_error(root);
+        metadata.parsed(file, syntaxErrors);
         const auto begin = index.functions.size();
         const auto issue = index.collect(file, *bytes, root);
-        if (!issue.isEmpty()) {
-            report(file, issue, ScanFailure::File);
-            if (!limits.contains("analysis")) {
-                limits.append("analysis");
-            }
-        }
+        metadata.analysis(file, issue);
         if (file == path) {
             DeclarationSelector selector(arguments);
             for (qsizetype id = 0; id < index.functions.size(); ++id) {
@@ -469,10 +441,10 @@ SingleFile::Result callGraph(
                     selector.consider(id, fn.name, fn.localName(), fn.range);
                 }
             }
-            if (!index.full && !index.incomplete) {
+            if (!index.full && !metadata.incomplete) {
                 DeclarationSelector::resolve({ &selector, 1 }, root, *bytes, arguments, stop);
             }
-            selection = selector.result(index.full, index.incomplete, rootId);
+            selection = selector.result(index.full, metadata.incomplete, rootId);
             if (selection.isEmpty()) {
                 roots.append({ "mapped", rootId });
             }
@@ -485,22 +457,16 @@ SingleFile::Result callGraph(
                 begin,
                 root,
                 *bytes,
-                index.full || ts_node_has_error(root) || !issue.isEmpty());
-        }
-        scopeBytes -= file.toUtf8().size() + 3;
-        if (scopeBytes >= 0) {
-            scanned.append(file);
-        } else {
-            filesClipped = true;
+                index.full || syntaxErrors || !issue.isEmpty());
         }
         return {};
     };
     const auto reserveFile = [&](const QString& file) {
         if (visited.size() >= arguments.value("maxFiles").toInt()) {
-            if (!limits.contains("maxFiles")) {
-                limits.append("maxFiles");
-                report(file, QStringLiteral("File budget reached before reading this file"), ScanFailure::Scope);
-            }
+            metadata.report(
+                file,
+                QStringLiteral("File budget reached before reading this file"),
+                ScanFailure::FileLimit);
             return false;
         }
         visited.insert(file);
@@ -525,7 +491,7 @@ SingleFile::Result callGraph(
             }
             const auto error = collect(file, readWorkspaceFile(workspace, file, stopped), true);
             if (!error.isEmpty()) {
-                report(file, error, ScanFailure::File);
+                metadata.report(file, error);
                 for (qsizetype j = i; j < changes.size(); ++j) {
                     if (changes.at(j).toObject().value("file") == file) {
                         roots[j].status = "stale";
@@ -534,28 +500,11 @@ SingleFile::Result callGraph(
             }
         }
         for (const auto& change : std::as_const(roots)) {
-            index.incomplete |= change.id < 0;
+            metadata.incomplete |= change.id < 0;
         }
     }
-    const auto scanSummary = [&] {
-        return QJsonObject { { "files", scanned },
-                             { "filesTruncated", filesClipped },
-                             { "filesRead", filesRead },
-                             { "treeBuilds", treeBuilds } };
-    };
     if (!selection.isEmpty()) {
-        selection.insert("scanned", scanSummary());
-        if (!limits.isEmpty()) {
-            for (const auto key : selection.value("limitsReached").toArray()) {
-                limits.append(key);
-            }
-            selection.insert("limitsReached", limits);
-        }
-        selection.insert("hasSyntaxErrors", syntaxErrors);
-        if (!diagnostics.isEmpty()) {
-            selection.insert("diagnostics", diagnostics);
-        }
-        return selection;
+        return metadata.finishSelection(std::move(selection));
     }
     if (!scope.paths.isEmpty() && !stopped() &&
         std::any_of(roots.cbegin(), roots.cend(), [](const Change& change) { return change.id >= 0; }))
@@ -572,11 +521,11 @@ SingleFile::Result callGraph(
                 }
                 const auto problem = collect(file, std::move(entry).read(stopped), false);
                 if (!problem.isEmpty()) {
-                    report(file, problem, ScanFailure::File);
+                    metadata.report(file, problem);
                 }
                 return !stopped();
             },
-            report,
+            metadata.reporter(),
             { 10000, stopped, &globs, true });
         if (!scanError.isEmpty()) {
             return scanError;
@@ -586,24 +535,12 @@ SingleFile::Result callGraph(
     SearchProfile::bufferBytes("graphIndexBytes", Graph::Index::BUDGET - index.remaining);
 #endif
     index.resolve();
-    GraphResult graph(index);
-    auto output = graph.expand(roots);
-    output.insert("scope", scanSummary());
     if (index.full) {
-        limits.append("index");
+        metadata.incomplete = true;
+        metadata.clip("index");
     }
-    if (filesClipped || clipped) {
-        limits.append("metadata");
-    }
-    if (output.value("truncated").toBool()) {
-        limits.append(graph.reachedLimit());
-    }
-    output.insert("limitsReached", limits);
-    output.insert("diagnostics", diagnostics);
-    output.insert("hasSyntaxErrors", syntaxErrors);
-    output.insert("incomplete", index.incomplete || index.full);
-    output.insert("truncated", output.value("truncated").toBool() || index.full || filesClipped || clipped);
-    return output;
+    auto output = GraphResult(index).expand(roots, metadata);
+    return metadata.finish(std::move(output));
 }
 
 } // namespace treemcp

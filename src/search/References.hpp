@@ -8,6 +8,7 @@
 #include <tree_sitter/api.h>
 
 namespace treemcp {
+class ScanMetadata;
 
 class References {
 public:
@@ -17,7 +18,7 @@ public:
     {
         return !limit.isEmpty();
     }
-    void finish(QJsonObject& data) const;
+    QJsonObject finish(ScanMetadata& metadata) const;
 
 private:
     const QJsonObject plan;

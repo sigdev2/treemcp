@@ -3,6 +3,8 @@
 #include "DefinitionQueries.hpp"
 #include "FileSkeleton.hpp"
 #include "Matches.hpp"
+#include "ScanMetadata.hpp"
+#include "SearchResult.hpp"
 #include "SingleFile.hpp"
 
 #include <algorithm>
@@ -196,4 +198,29 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
     }
     return issue;
 }
+
+QJsonObject Search::finish(ScanMetadata& metadata) const
+{
+    const bool partial = metadata.incomplete;
+    QJsonArray groups;
+    bool empty = true;
+    for (const auto& key : reached) {
+        metadata.clip(key);
+    }
+    for (const auto& item : items) {
+        auto status = SearchResult::statusFor(partial || item.partial, item.clipped, item.names.isEmpty());
+        QJsonObject entry { { "kind", item.kind }, { "matches", item.names } };
+        if (!item.error.isEmpty()) {
+            status = "failed";
+            entry.insert("error", item.error);
+        }
+        entry.insert("status", status);
+        entry.insert("absenceSupported", status == "empty");
+        groups.append(entry);
+        metadata.incomplete |= item.partial || !item.error.isEmpty();
+        empty &= item.names.isEmpty();
+    }
+    return metadata.finish({ { "items", groups }, { "empty", empty } });
+}
+
 } // namespace treemcp::Definitions

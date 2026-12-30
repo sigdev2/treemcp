@@ -69,10 +69,8 @@ struct Site {
     int parentheses = 0;
     QList<qsizetype> candidates {};
 
-    QString lookupName() const
-    {
-        return parentheses ? spelling.sliced(parentheses, spelling.size() - 2 * parentheses) : spelling;
-    }
+    // Both resolution and incoming leads use this key. Keep spelling for the reply.
+    QString lookupName(const QString& language) const;
 };
 
 struct Index {
@@ -97,7 +95,6 @@ struct Index {
     static constexpr qsizetype BUDGET = 8 * 1024 * 1024;
     qsizetype remaining = BUDGET;
     bool full = false;
-    bool incomplete = false;
 };
 
 } // namespace treemcp::Graph

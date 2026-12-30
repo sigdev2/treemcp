@@ -130,6 +130,25 @@ def check_languages(root, call):
     write(root, "pkg/__init__.py", "value = 1\n")
     origin, = call(args)["evidence"]["imports"]
     assert origin["destination"] == "pkg/__init__.py" and origin["spelling"] == "pkg"
+
+    # Canonical lookup keys must not change the spelling or byte range on the wire.
+    source = ("from pkg . a import foo as f\nimport pkg . \\\n    b as other\n"
+              "from . . pkg . a import foo\n")
+    write(root, args["file"], source)
+    sites = call(args)["evidence"]["imports"]
+    assert [s.get("destination") for s in sites] == ["pkg/a.py", "pkg/b.py", "pkg/a.py"]
+    for site, spelling in zip(sites, ["pkg . a", "pkg . \\\n    b", ". . pkg . a"]):
+        assert site["spelling"] == spelling and site["range"] == span(source, spelling)
+
+    # The directory of a root file has no trailing slash to strip.
+    write(root, "main.go", 'package main\nimport _ "lib"\nfunc main() {}\n')
+    write(root, "lib/lib.go", "package lib\n")
+    scope = ["main.go", "lib/lib.go"]
+    inventory = call(dict(operation="repository_map", scope=scope))["evidence"]["inventory"]
+    assert [row["path"] for row in inventory["directories"]] == [".", "lib"]
+    link, = call(dict(operation="dependencies", file="main.go", scope=scope))["evidence"]["imports"]
+    assert link["destination"] == "lib/lib.go"
+
     targets = {
         "py": ("from . import lib as m\nimport pkg.lib as other\n", "pkg/lib.py", "def f(): pass"),
         "c": ('#include "lib.h"\n', "pkg/lib.h", "int f(void);"),

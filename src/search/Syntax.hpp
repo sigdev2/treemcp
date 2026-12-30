@@ -42,20 +42,36 @@ inline TSNode field(TSNode node, std::string_view key)
     return ts_node_child_by_field_name(node, key.data(), static_cast<uint32_t>(key.size()));
 }
 
-// Preorder with a bounded cursor stack, including anonymous missing tokens.
-// The visitor can prune a subtree (comments or a nested callable).
-template<class Visitor>
-bool walk(TSNode root, const SearchStop& stop, const Visitor& visit)
+inline constexpr int MAX_WALK_DEPTH = 256;
+enum class WalkStep {
+    Descend,
+    Skip,
+    Stop
+};
+
+inline std::string_view currentField(const TSTreeCursor& cursor)
 {
-    constexpr int MAX_DEPTH = 256;
+    const char* key = ts_tree_cursor_current_field_name(&cursor);
+    return key ? key : "";
+}
+
+// Preorder including anonymous missing tokens. An intentional stop preserves
+// any earlier depth overflow. Only look up the field when a visitor needs it.
+template<class Visitor>
+bool walkCursor(TSNode root, const SearchStop& stop, const Visitor& visit)
+{
     auto cursor = ts_tree_cursor_new(root);
     const auto guard = qScopeGuard([&cursor] { ts_tree_cursor_delete(&cursor); });
     int depth = 0;
     bool complete = true;
     while (!stop.requested()) {
         const auto node = ts_tree_cursor_current_node(&cursor);
-        if (visit(node, depth) && ts_node_child_count(node) > 0) {
-            if (depth == MAX_DEPTH) {
+        const auto step = visit(node, depth, cursor);
+        if (step == WalkStep::Stop) {
+            return complete;
+        }
+        if (step == WalkStep::Descend && ts_node_child_count(node) > 0) {
+            if (depth == MAX_WALK_DEPTH) {
                 complete = false;
             } else if (ts_tree_cursor_goto_first_child(&cursor)) {
                 ++depth;
@@ -73,6 +89,14 @@ bool walk(TSNode root, const SearchStop& stop, const Visitor& visit)
     return false;
 }
 
+template<class Visitor>
+bool walk(TSNode root, const SearchStop& stop, const Visitor& visit)
+{
+    return walkCursor(root, stop, [&](TSNode node, int depth, const TSTreeCursor&) {
+        return visit(node, depth) ? WalkStep::Descend : WalkStep::Skip;
+    });
+}
+
 // A cursor keeps walks over wide modules and parameter lists linear.
 template<class Visitor>
 void children(TSNode node, const Visitor& visit)
@@ -84,8 +108,7 @@ void children(TSNode node, const Visitor& visit)
     const auto guard = qScopeGuard([&cursor] { ts_tree_cursor_delete(&cursor); });
     if (ts_tree_cursor_goto_first_child(&cursor)) {
         do {
-            const char* key = ts_tree_cursor_current_field_name(&cursor);
-            if (!visit(ts_tree_cursor_current_node(&cursor), std::string_view(key ? key : ""))) {
+            if (!visit(ts_tree_cursor_current_node(&cursor), currentField(cursor))) {
                 break;
             }
         } while (ts_tree_cursor_goto_next_sibling(&cursor));
