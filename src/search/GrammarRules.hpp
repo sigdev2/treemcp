@@ -7,6 +7,10 @@
 
 #include <string_view>
 
+namespace treemcp {
+struct SearchStop;
+}
+
 namespace treemcp::GrammarRules {
 
 // A missing kind means a transparent wrapper. A missing body on a
@@ -19,8 +23,14 @@ struct Header {
     TSNode receiver {};
 };
 
+struct JavaName {
+    TSNode node {};
+    QString key;
+};
+
 bool handles(const QString& language);
 bool closure(std::string_view type);
+JavaName javaName(TSNode declaration, QByteArrayView source, qsizetype limit, const SearchStop& stop);
 TSNode equationName(TSNode node);
 TSNode importName(const QString& language, TSNode node, QByteArrayView source);
 Header header(const QString& language, TSNode node, QByteArrayView source);

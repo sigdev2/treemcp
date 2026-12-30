@@ -226,24 +226,33 @@ private:
         } else if (language == "go" && type == "import_spec") {
             const auto part = field(node, "path");
             add(part, "import", "go:" + unquote(text(part)), true, -1, false, text(field(node, "name")) == "_");
+        } else if (language == "java" && (type == "package_declaration" || type == "import_declaration")) {
+            const auto [part, key] = GrammarRules::javaName(node, source, MAX_SPELLING, index.stop);
+            if (key.isEmpty()) {
+                issue = QStringLiteral("Cannot identify Java name within module limits");
+            } else if (type == "package_declaration") {
+                file.domain = key;
+                index.provide("java:" + key);
+            } else {
+                add(part, "import", "java:" + key, true);
+            }
         } else if (language == "haskell" && type == "header") {
             index.provide("haskell:" + text(field(node, "module")));
         } else if (language == "haskell" && type == "import") {
             const auto part = field(node, "module");
             add(part, "import", "haskell:" + text(part), true);
         } else if (
-            type == "package_declaration" || type == "package_header" || type == "namespace_definition" ||
-            type == "namespace_declaration" || type == "file_scoped_namespace_declaration")
+            type == "package_header" || type == "namespace_definition" || type == "namespace_declaration" ||
+            type == "file_scoped_namespace_declaration")
         {
-            if (language == "kotlin" || language == "java" || language == "csharp" || language == "php") {
-                file.domain = text(firstNamed(node)).replace('\\', '.');
+            if (language == "kotlin" || language == "csharp" || language == "php") {
+                file.domain = text(language == "php" ? field(node, "name") : firstNamed(node)).replace('\\', '.');
                 if (!file.domain.isEmpty()) {
                     index.provide(language + ":" + file.domain);
                 }
             }
         } else if (
-            (language == "java" && type == "import_declaration") || (language == "kotlin" && type == "import") ||
-            (language == "csharp" && type == "using_directive") ||
+            (language == "kotlin" && type == "import") || (language == "csharp" && type == "using_directive") ||
             (language == "php" && type == "namespace_use_clause"))
         {
             namedImport(node);
@@ -302,7 +311,7 @@ QString Index::collect(TSNode root, QByteArrayView source, const QString& path, 
     if (scriptLanguage(language)) {
         provide("script:" + stem(path));
     } else if (language == "python") {
-        provide("python:" + module(path));
+        provide("python:" + pythonModuleKey(path));
     } else if (language == "rust") {
         const auto key = stem(path);
         const auto name = path.section('/', -1);

@@ -12,7 +12,7 @@ QString directory(const QString& path);
 // A project-relative directory key without a trailing slash. Root files use ".".
 QString directoryKey(const QString& path);
 QString stem(QString path);
-QString module(const QString& file);
+QString pythonModuleKey(const QString& file);
 QString phpName(QString path);
 QString pythonName(QString spelling);
 QString pythonPath(QString dottedName);

@@ -542,7 +542,7 @@ def declaration_scopes(root, call):
         assert not result["edges"] and result["unresolved"], result
 
     write(root, "X.java", "package /* docs */ a. /* part */ b; class X { static void run(){ Y.leaf(); } }")
-    for package, connected in (("a.b", True), ("/* docs */ c.b", False)):
+    for package, connected in (("a.b", True), ("/* docs */ c.b", False), ("a./*" + "x" * 1024 + "*/b", True)):
         write(root, "Y.java", "package " + package + "; public class Y { public static void leaf(){} }")
         result = graph("X.java", scope=["X.java", "Y.java"])
         assert bool(result["edges"]) == connected and bool(result["unresolved"]) != connected, result
@@ -645,6 +645,123 @@ def php_absolute_calls(root, call):
     edges(incoming, ["Acme.Pkg.build"], [])
     assert incoming["unresolvedDispatch"] and incoming["evidence"]["unresolved"] == outgoing[:1]
     assert outgoing[0]["spelling"] == r"\Other\build"
+
+
+def php_namespaces(root, call):
+    file = "php-names/client.php"
+    lib = "php-names/library.php"
+    args = dict(file=file, target="run", scope="php-names")
+    write(root, lib, r"<?php namespace Lib; function work() {} class Box { static function go() {} }")
+    source = (r"<?php namespace Client\Nested; function run(){ Lib\work(); \Lib\work(); Lib\Box::go(); } "
+              r"namespace Client; function work() {}")
+    write(root, file, source)
+    graph = call(args)
+    edges(graph, ["Client.Nested.run", "Lib.work"], [(0, 1, r"\Lib\work", span(source, r"\Lib\work()"))])
+    assert [s["spelling"] for s in graph["evidence"]["unresolved"]] == [r"Lib\work", r"Lib\Box::go"]
+    incoming = call(dict(args, file=lib, target="Lib.work", operation="callers"))
+    edges(incoming, ["Lib.work", "Client.Nested.run"], [(1, 0, r"\Lib\work", span(source, r"\Lib\work()"))])
+
+    write(root, lib, r"<?php namespace Vendors; class Logger { static function write(){} } "
+          r"function Logger(){} function logEvent(){}")
+    source = (r"<?php namespace App; use Vendors\Logger as Log; function Log(){} "
+              r"function run(){ Log(); Log::write(); }")
+    write(root, file, source)
+    edges(call(args), ["App.run", "App.Log", "Vendors.Logger.write"],
+          [(0, 1, "Log", span(source, "Log()", 1)), (0, 2, "Log::write", span(source, "Log::write()"))])
+    incoming = call(dict(args, target="App.Log", operation="callers"))
+    edges(incoming, ["App.Log", "App.run"], [(1, 0, "Log", span(source, "Log()", 1))])
+
+    # Function and class aliases can share a spelling, including in grouped imports.
+    for imports in [r"use Vendors\{Logger as Log, function logEvent as Log};",
+                    r"use Vendors\Logger as Log; use function Vendors\{logEvent as Log};",
+                    r"use function Vendors\Logger, Vendors\logEvent as Log; use Vendors\Logger as Log;"]:
+        source = "<?php namespace App { " + imports + " function run(){ Log(); Log::write(); } }"
+        write(root, file, source)
+        edges(call(args), ["App.run", "Vendors.logEvent", "Vendors.Logger.write"],
+              [(0, 1, "Log", span(source, "Log()")), (0, 2, "Log::write", span(source, "Log::write()"))])
+
+    write(root, lib, r"<?php function work(){}")
+    source = (r"<?php namespace Client\Nested; class C { static function run(){ work(); namespace\work(); } } "
+              r"namespace Client; function work(){}")
+    write(root, file, source)
+    graph = call(args)
+    edges(graph, ["Client.Nested.C.run", "work"], [(0, 1, "work", span(source, "work()"))])
+    assert graph["evidence"]["unresolved"][0]["spelling"] == r"namespace\work"
+
+    body = r"function f (){} function run(){ f(); \f(); namespace\f(); }"
+    for source in ["<?php " + body, "<?php namespace A { function f (){} } namespace { " + body + " }"]:
+        write(root, file, source)
+        graph = call(dict(args, scope=file))
+        edges(graph, ["run", "f"], [(0, 1, spelling, span(source, spelling + "()"))
+                                   for spelling in ["f", r"\f", r"namespace\f"]])
+
+    # A class method and a namespaced function can share the same dotted display name.
+    write(root, lib, r"<?php namespace Lib; class C { static function f(){} }")
+    write(root, "php-names/function.php", r"<?php namespace Lib\C; function f(){}")
+    write(root, file, r"<?php namespace App; use Lib as L; function run(){ L\C::f(); L\C\f(); }")
+    result = call(args)["evidence"]
+    assert [(e["spelling"], result["nodes"][e["callee"]]["path"]) for e in result["edges"]] == [
+        (r"L\C::f", lib), (r"L\C\f", "php-names/function.php")]
+
+
+def python_rebinding(root, call):
+    file = "rebind.py"
+    args = dict(file=file, target="run", scope=[file, "other.py", "pkg/sub.py", "pkg/alt.py"])
+    write(root, "pkg/sub.py", "def work(): pass\n")
+    write(root, "pkg/alt.py", "def other(): pass\n")
+    write(root, "other.py", "class pkg:\n    class sub:\n        @staticmethod\n        def work(): pass\n")
+    source = "import pkg.sub\nfrom other import pkg\ndef run(): pkg.sub.work()\n"
+    write(root, file, source)
+    site = span(source, "pkg.sub.work()")
+    edges(call(args), ["run", "pkg.sub.work"], [(0, 1, "pkg.sub.work", site)])
+    incoming = dict(args, operation="callers", file="other.py", target="pkg.sub.work")
+    edges(call(incoming), ["pkg.sub.work", "run"], [(1, 0, "pkg.sub.work", site)])
+    call(dict(incoming, file="pkg/sub.py", target="work"), "empty")
+
+    for prefix in ["import pkg.sub\nimport pkg.alt", "from other import pkg\nimport pkg.alt\nimport pkg.sub"]:
+        write(root, file, prefix + "\ndef run(): pkg.sub.work(); pkg.alt.other()\n")
+        result = call(args)["evidence"]
+        assert [n["path"] for n in result["nodes"]] == [file, "pkg/sub.py", "pkg/alt.py"]
+    for replacement in ["if flag:\n    from other import pkg", "if flag:\n    def pkg(): pass",
+                        "def pkg(): pass"]:
+        write(root, file, "import pkg.sub\n" + replacement + "\ndef run(): pkg.sub.work()\n")
+        graph = call(args)["evidence"]
+        assert not graph["edges"] and graph["unresolved"], graph
+    write(root, file, "import pkg.sub\ndef run():\n    def pkg(): pass\n    pkg.sub.work()\n")
+    assert call(args)["evidence"]["unresolved"]
+
+    # A later unconditional import settles an earlier conflict in either direction.
+    for last, target in [("import pkg.sub", "pkg/sub.py"), ("from other import pkg", "other.py")]:
+        prefix = "import pkg.sub\nif flag:\n    from other import pkg\n"
+        write(root, file, prefix + last + "\ndef run(): pkg.sub.work()\n")
+        result = call(args)["evidence"]
+        assert [n["path"] for n in result["nodes"]] == [file, target], result
+
+    # Loading the submodule replaces a package attribute of the same name.
+    write(root, "pkg/__init__.py", "def sub(): pass\n")
+    write(root, file, "import pkg.sub\ndef run(): pkg.sub()\n")
+    graph = call(dict(args, scope=args["scope"] + ["pkg/__init__.py"]))["evidence"]
+    assert not graph["edges"] and graph["unresolved"], graph
+
+
+def module_keys(root, call):
+    for ext, source, provider, name, spelling in [
+        ("rs", "mod __init__; fn run(){ __init__::other(); }", "pub fn other(){}", "__init__", "__init__::other"),
+        ("zig", 'const lib = @import("lib.zig"); pub fn run() void { lib.leaf(); }',
+         "pub fn leaf() void {}", "lib", "lib.leaf"),
+    ]:
+        file = "keys/main." + ext
+        destination = "keys/" + name + "." + ext
+        write(root, file, source)
+        write(root, destination, provider)
+        if ext == "zig":
+            write(root, "keys/lib/__init__.zig", provider)
+        args = dict(file=file, scope="keys")
+        site, = call(dict(args, operation="dependencies"))["evidence"]["imports"]
+        assert site["destination"] == destination
+        graph = call(dict(args, target="run"))["evidence"]
+        edge, = graph["edges"]
+        assert edge["spelling"] == spelling and graph["nodes"][edge["callee"]]["path"] == destination
 
 
 def python_import_boundary(root, call):
@@ -902,7 +1019,10 @@ def check(program, root, request, sizes):
     declaration_scopes(root, call)
     binding_cases(root, call)
     php_absolute_calls(root, call)
+    php_namespaces(root, call)
     python_import_boundary(root, call)
+    python_rebinding(root, call)
+    module_keys(root, call)
     initializer_visibility(root, call)
     conversion_operator(root, call)
     import_bindings(root, call)

@@ -172,6 +172,19 @@ def check_languages(root, call):
         assert all(i.get("destination") == target for i in data["imports"]), data
         assert len(data["modules"]) == 2 and data["imports"][0]["sideEffect"] == (ext == "go")
 
+    # Import and package keys ignore layout, but evidence retains the exact source spelling.
+    for package, imported in [("a . b", "a.b.A"), ("a. /* part */ b", "a.b.A"),
+                              ("a.b", "a . b . A"), ("a.b", "a.b. /* note */ A")]:
+        write(root, "java/A.java", f"package {package}; public class A {{}}")
+        source = f"import {imported}; class Main {{}}"
+        write(root, "java/Main.java", source)
+        args = dict(operation="dependencies", file="java/Main.java", scope="java")
+        site, = call(args)["evidence"]["imports"]
+        assert site.get("destination") == "java/A.java", site
+        assert site["spelling"] == imported and site["range"] == span(source, imported)
+        reverse = call(dict(args, file="java/A.java", direction="reverse"))
+        assert reverse["evidence"]["imports"] == [site]
+
     write(root, "pkg/app.cs", "using L = /* alias */ P.Lib;")
     link, = call(dict(operation="dependencies", file="pkg/app.cs", scope="pkg/lib.cs"))["evidence"]["imports"]
     assert link["spelling"] == "P.Lib" and link["destination"] == "pkg/lib.cs"

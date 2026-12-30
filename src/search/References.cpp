@@ -7,11 +7,17 @@
 #include "Syntax.hpp"
 
 #include <algorithm>
+#include <span>
 #include <vector>
 
 namespace treemcp {
 namespace {
 using namespace Syntax;
+
+struct Ancestor {
+    TSNode node;
+    bool imported;
+};
 
 struct Occurrence {
     TSRange range;
@@ -37,7 +43,7 @@ bool importNode(std::string_view type)
         type == "namespace_use_declaration" || type == "using_directive" || type == "preproc_include";
 }
 
-bool binding(TSNode parent, TSNode node, std::string_view key)
+bool binding(TSNode parent, TSNode outer, TSNode node, std::string_view key)
 {
     const auto type = typeOf(parent);
     if ((type == "arrow_function" && key == "parameter") ||
@@ -46,12 +52,11 @@ bool binding(TSNode parent, TSNode node, std::string_view key)
         return true;
     }
     if (type == "list_splat_pattern" || type == "dictionary_splat_pattern" || type == "rest_pattern") {
-        const auto owner = typeOf(ts_node_parent(parent));
+        const auto owner = typeOf(outer);
         return owner == "parameters" || owner == "lambda_parameters" || owner == "typed_parameter" ||
             owner == "formal_parameters" || owner == "required_parameter";
     }
     if (type == "type" || type == "expression_list") {
-        const auto outer = ts_node_parent(parent);
         if ((typeOf(outer) == "type_alias_statement" || typeOf(outer) == "short_var_declaration") &&
             ts_node_eq(parent, field(outer, "left")))
         {
@@ -89,14 +94,18 @@ bool invocation(std::string_view type)
 
 // Follow only the selected member through a call target. Object names and
 // arguments in the same expression are independent spelling matches.
-QString role(TSNode node, bool imported)
+QString role(TSNode node, std::span<const Ancestor> ancestors, std::string_view key)
 {
-    if (imported) {
+    if (ancestors.back().imported) {
         return QStringLiteral("import");
     }
+    const auto outer = ancestors.size() < 2 ? TSNode {} : ancestors[ancestors.size() - 2].node;
+    if (binding(ancestors.back().node, outer, node, key)) {
+        return QStringLiteral("definition");
+    }
     bool member = false;
-    for (int depth = 0; depth < 256; ++depth) {
-        const auto parent = ts_node_parent(node);
+    for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it) {
+        const auto parent = it->node;
         const auto type = typeOf(parent);
         if (invocation(type)) {
             auto target = field(parent, "function");
@@ -146,10 +155,6 @@ References::References(const QJsonObject& options, const SearchStop& observer) :
 QString References::collect(TSNode root, const QByteArray& source, const QString& path)
 {
     std::vector<Occurrence> hits;
-    struct Ancestor {
-        TSNode node;
-        bool imported;
-    };
     Ancestor ancestors[MAX_WALK_DEPTH + 1];
     const bool complete = walkCursor(root, stop, [&](TSNode node, int depth, const TSTreeCursor& cursor) {
         const auto kind = typeOf(node);
@@ -170,8 +175,8 @@ QString References::collect(TSNode root, const QByteArray& source, const QString
             limit = QStringLiteral("maxMatches");
             return WalkStep::Stop;
         }
-        const bool definition = !imported && binding(ancestors[depth - 1].node, node, currentField(cursor));
-        hits.push_back({ sourceRange(node), definition ? QStringLiteral("definition") : role(node, imported), {} });
+        const std::span<const Ancestor> parents(ancestors, static_cast<std::size_t>(depth));
+        hits.push_back({ sourceRange(node), role(node, parents, currentField(cursor)), {} });
         return WalkStep::Skip;
     });
     const auto issue = complete || stop.requested() ? QString() : QStringLiteral("Reference depth limit reached");

@@ -53,6 +53,7 @@ FileScope searchScope(const QJsonObject& plan, const LanguageDefinition* grammar
 // Keep the selected file prefix independent of worker completion order.
 template<class Collector>
 QJsonObject scan(
+    const SearchCatalog::Spec& spec,
     const QJsonObject& plan,
     const Workspace& workspace,
     const LanguageDefinition* grammar,
@@ -62,7 +63,7 @@ QJsonObject scan(
 {
     ScanMetadata metadata;
     // Definitions mark only the groups that depend on the extractor.
-    const bool grouped = plan.value("operation") == "definitions";
+    const bool grouped = spec.operation == SearchCatalog::Operation::Definitions;
     const auto collect = [&](const QString& path, const SourceRead& read) {
         if (const auto* error = std::get_if<QString>(&read)) {
             metadata.report(path, *error);
@@ -70,7 +71,7 @@ QJsonObject scan(
         }
         const auto* source = std::get_if<QByteArray>(&read);
         if (!source) {
-            if (plan.value("strategy") == "module_graph") {
+            if (spec.input == SearchCatalog::Input::Repository) {
                 metadata.report(path, "Skipped non-UTF-8 or binary source");
             }
             // Scoped searches skip binary entries. readWorkspaceFile rejects them for explicit files.
@@ -520,7 +521,7 @@ QJsonObject
         return FileGroup::execute(plan, workspace, stop);
     }
     const auto* grammar = LanguageRegistry::getLanguage(plan.value("language").toString());
-    const auto collect = [&](auto&& search) { return scan(plan, workspace, grammar, globs, stop, search); };
+    const auto collect = [&](auto&& search) { return scan(spec, plan, workspace, grammar, globs, stop, search); };
     switch (spec.operation) {
     case Op::Dependencies:
     case Op::RepositoryMap:

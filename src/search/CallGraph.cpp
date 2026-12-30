@@ -118,8 +118,35 @@ public:
     {
         const bool incoming = args.value("operation") != "callees";
         const int depth = args.value("depth").toInt();
+        auto frontier = addRoots(roots);
+        for (int hop = 0; hop < depth && !frontier.isEmpty() && !full && !index.stop.requested(); ++hop) {
+            frontier = expandLevel(frontier, incoming);
+        }
+        return finish(roots, metadata);
+    }
+
+private:
+    const Graph::Index& index;
+    const QJsonObject& args;
+    QHash<qsizetype, qsizetype> ids;
+    QSet<qsizetype> seenFiles;
+    QJsonArray affectedFiles;
+    QJsonArray routes;
+    QList<qsizetype> parentEdges;
+    QSet<qsizetype> reported;
+    QJsonArray changes;
+    QJsonArray nodes;
+    QJsonArray edges;
+    QJsonArray ambiguous;
+    QJsonArray unresolved;
+    bool full = false;
+    bool candidatesClipped = false;
+    QString limit = "graphOutput";
+    qsizetype remaining = SingleFile::ENTRY_BUDGET;
+
+    QSet<qsizetype> addRoots(const QList<Change>& roots)
+    {
         QSet<qsizetype> frontier;
-        QJsonArray changes;
         for (const auto& change : roots) {
             auto status = change.status;
             if (change.id >= 0 && !ids.contains(change.id)) {
@@ -137,58 +164,65 @@ public:
                 SingleFile::appendEntry(changes, item, remaining);
             }
         }
-        for (int hop = 0; hop < depth && !frontier.isEmpty() && !full; ++hop) {
-            QSet<QString> names;
-            for (auto id : std::as_const(frontier)) {
+        return frontier;
+    }
+
+    QSet<qsizetype> expandLevel(const QSet<qsizetype>& frontier, bool incoming)
+    {
+        QSet<QString> names;
+        if (incoming) {
+            for (auto id : frontier) {
                 names.insert(index.functions.at(id).localName().toString());
             }
-            QSet<qsizetype> next;
-            QHash<const qsizetype*, bool> groupMatches;
-            // Iterate in file and source order. A level never expands its own additions.
-            for (qsizetype i = 0; i < index.sites.size(); ++i) {
-                if (full || index.stop.requested()) {
-                    break;
-                }
-                const auto& site = index.sites.at(i);
-                if (!incoming && !frontier.contains(site.caller)) {
-                    continue;
-                }
-                if (!site.reason.isEmpty()) {
-                    if (!reported.contains(i) && (!incoming || relevant(site, frontier, names, groupMatches))) {
-                        report(site);
-                        reported.insert(i);
-                    }
-                    continue;
-                }
-                const auto target = site.candidates.first();
-                if (incoming && !frontier.contains(target)) {
-                    continue;
-                }
-                const auto other = incoming ? site.caller : target;
-                const bool fresh = !ids.contains(other);
-                if (!reserveSite()) {
-                    break;
-                }
-                // A new endpoint will receive the next node index. Commit
-                // the edge and its shortest-path evidence together.
-                QJsonObject edge { { "caller", ids.value(site.caller, nodes.size()) },
-                                   { "callee", ids.value(target, nodes.size()) },
-                                   { "spelling", site.spelling },
-                                   { "range", nodeRange(site.range) } };
-                if (!SingleFile::appendEntry(edges, edge, remaining)) {
-                    full = true;
-                    break;
-                }
-                if (fresh) {
-                    if (!addNode(other, edges.size() - 1)) {
-                        edges.removeLast();
-                        break;
-                    }
-                    next.insert(other);
-                }
-            }
-            frontier = std::move(next);
         }
+        QSet<qsizetype> next;
+        QHash<const qsizetype*, bool> groupMatches;
+        // Iterate in file and source order. A level never expands its own additions.
+        for (qsizetype i = 0; i < index.sites.size() && !full && !index.stop.requested(); ++i) {
+            const auto& site = index.sites.at(i);
+            if (!incoming && !frontier.contains(site.caller)) {
+                continue;
+            }
+            if (!site.reason.isEmpty()) {
+                if (!reported.contains(i) && (!incoming || relevant(site, frontier, names, groupMatches))) {
+                    report(site);
+                    reported.insert(i);
+                }
+                continue;
+            }
+            const auto target = site.candidates.first();
+            if (!incoming || frontier.contains(target)) {
+                addEdge(site, target, incoming ? site.caller : target, next);
+            }
+        }
+        return next;
+    }
+
+    void addEdge(const Graph::Site& site, qsizetype target, qsizetype other, QSet<qsizetype>& next)
+    {
+        if (!reserveSite()) {
+            return;
+        }
+        // Commit the edge and its new endpoint with the shortest-path evidence together.
+        const QJsonObject edge { { "caller", ids.value(site.caller, nodes.size()) },
+                                 { "callee", ids.value(target, nodes.size()) },
+                                 { "spelling", site.spelling },
+                                 { "range", nodeRange(site.range) } };
+        if (!SingleFile::appendEntry(edges, edge, remaining)) {
+            full = true;
+            return;
+        }
+        if (!ids.contains(other)) {
+            if (!addNode(other, edges.size() - 1)) {
+                edges.removeLast();
+                return;
+            }
+            next.insert(other);
+        }
+    }
+
+    QJsonObject finish(const QList<Change>& roots, ScanMetadata& metadata)
+    {
         QJsonObject result { { "nodes", nodes },
                              { "edges", edges },
                              { "ambiguous", ambiguous },
@@ -208,24 +242,6 @@ public:
         }
         return result;
     }
-
-private:
-    const Graph::Index& index;
-    const QJsonObject& args;
-    QHash<qsizetype, qsizetype> ids;
-    QSet<qsizetype> seenFiles;
-    QJsonArray affectedFiles;
-    QJsonArray routes;
-    QList<qsizetype> parentEdges;
-    QSet<qsizetype> reported;
-    QJsonArray nodes;
-    QJsonArray edges;
-    QJsonArray ambiguous;
-    QJsonArray unresolved;
-    bool full = false;
-    bool candidatesClipped = false;
-    QString limit = "graphOutput";
-    qsizetype remaining = SingleFile::ENTRY_BUDGET;
 
     QJsonObject location(qsizetype id) const
     {

@@ -71,7 +71,7 @@ bool adjacent(TSNode before, TSNode after, QByteArrayView source)
     return lines <= 1;
 }
 
-TSRange leading(TSNode node, const QString& language, QByteArrayView source, const SearchStop& stop)
+TSNode anchor(TSNode node)
 {
     for (;;) {
         const auto parent = ts_node_parent(node);
@@ -84,6 +84,11 @@ TSRange leading(TSNode node, const QString& language, QByteArrayView source, con
         }
         node = parent;
     }
+    return node;
+}
+
+TSRange leading(TSNode node, const QString& language, QByteArrayView source, const SearchStop& stop)
+{
     TSRange range {};
     while (!stop.requested()) {
         auto prev = ts_node_prev_named_sibling(node);
@@ -143,7 +148,7 @@ bool Documentation::include(
     QByteArrayView source,
     const SearchStop& stop,
     bool syntaxErrors,
-    bool supported) const
+    bool supported)
 {
     if (!enabled) {
         return true;
@@ -159,7 +164,12 @@ bool Documentation::include(
                 }
             }
         } else {
-            range = leading(node, language, source, stop);
+            const auto owner = anchor(node);
+            if (!ts_node_eq(owner, previousAnchor)) {
+                previousAnchor = owner;
+                previousRange = leading(owner, language, source, stop);
+            }
+            range = previousRange;
         }
     }
     const bool present = range.end_byte != 0;

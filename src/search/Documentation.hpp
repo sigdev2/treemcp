@@ -7,6 +7,7 @@
 namespace treemcp {
 struct SearchStop;
 
+// One instance per syntax tree. Sibling declarators can share a leading comment.
 class Documentation {
 public:
     explicit Documentation(const QJsonObject& options);
@@ -18,13 +19,15 @@ public:
         QByteArrayView source,
         const SearchStop& stop,
         bool syntaxErrors,
-        bool supported = true) const;
+        bool supported = true);
 
 private:
     const QString language;
     const bool enabled;
     const bool missing;
     const int limit;
+    TSNode previousAnchor {};
+    TSRange previousRange {};
 };
 } // namespace treemcp
 #endif // TREEMCP_DOCUMENTATION_HPP

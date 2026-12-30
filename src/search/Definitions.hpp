@@ -1,7 +1,6 @@
 #ifndef TREEMCP_DEFINITIONS_HPP
 #define TREEMCP_DEFINITIONS_HPP
 
-#include "Documentation.hpp"
 #include "Query.hpp"
 
 #include <QJsonArray>
@@ -51,7 +50,6 @@ private:
     const QByteArray literal;
     const QByteArray beginning;
     Cursor cursor { nullptr, ts_query_cursor_delete };
-    const Documentation documentation;
     const bool details;
     const bool explicitRanges;
     const int maxMatches;

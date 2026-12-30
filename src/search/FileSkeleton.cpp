@@ -190,7 +190,7 @@ private:
     const SearchStop& stop;
     const bool syntaxErrors;
     const bool explicitRanges;
-    const Documentation documentation;
+    Documentation documentation;
     const int maxEntries;
     QJsonArray entries;
     qsizetype remaining = SingleFile::ENTRY_BUDGET;

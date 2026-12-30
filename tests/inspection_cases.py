@@ -66,9 +66,21 @@ def check_roles(root, call):
         roles(ext, source, "token", ["value", "call", "member"], "C.run" if ext == "cs" else "run")
     roles("php", "<?php function run() { $obj->token(); $obj?->token(); $x = $obj->token; }",
           "token", ["call", "call", "member"])
+    roles("py", "def run(): " + "(" * 160 + "token" + ")" * 160 + "(); token(token)",
+          "token", ["call", "call", "value"])
 
 
 def check_doc_markers(root, call):
+    for ext in ("c", "cpp"):
+        file = "shared." + ext
+        text = "/// Shared\n/// Details"
+        write(root, file, text + "\nint a = 1, *b, c;\nint d, e;\n")
+        args = dict(operation="outline", file=file)
+        entries = call(dict(args, documentation=True))["evidence"]["entries"]
+        assert [e["documentation"].get("summary") for e in entries] == [text]*3 + [None]*2
+        missing = call(dict(args, missingDocs=True))["evidence"]["entries"]
+        assert missing == entries[3:]
+
     for ext, source, expected in [
         ("py", 'def run(): (r"raw")\ndef joined(): "a" "b"\n', ['r"raw"', None]),
         ("cpp", "//! Header\n//! More\nvoid run() {}\n/*! Note */\nvoid go() {}\n"

@@ -13,7 +13,7 @@ struct Symbols {
     using Key = std::pair<QString, QString>;
     using Candidates = QList<qsizetype>;
     QHash<Key, Candidates> global;
-    QHash<Key, Candidates> rubySingletons;
+    QHash<Key, Candidates> classMethods;
     QHash<Key, Candidates> local;
     QHash<Key, Candidates> byStem;
     QHash<QString, Candidates> kotlinPaths;
@@ -40,8 +40,8 @@ struct Symbols {
             if (fn.declaredIn >= 0) {
                 // Strip the enclosing lexical scope. A local class still owns its methods.
                 nested[{ fn.declaredIn, fn.name.mid(index.scopes.at(fn.declaredIn).namePrefix) }].append(i);
-            } else if (index.language == "ruby" && fn.singleton) {
-                rubySingletons[{ file.domain, fn.name }].append(i);
+            } else if (fn.singleton || (index.language == "php" && fn.instanceOnly)) {
+                classMethods[{ file.domain, fn.name }].append(i);
             } else if (fn.internal) {
                 local[{ file.path, fn.name }].append(i);
             } else {
@@ -73,16 +73,15 @@ public:
             spelling(call.lookupName(language)),
             head(spelling.section(index.separator, 0, 0)),
             dotted(spelling.contains('.')),
-            classCall(dotted || (language == "ruby" && caller.singleton)),
-            absolute(language == "php" && call.spelling.startsWith('\\'))
+            classCall(
+                language == "php" ? call.spelling.contains("::") : dotted || (language == "ruby" && caller.singleton))
     {
     }
 
     void run()
     {
-        if (absolute) {
-            // An absolute PHP call bypasses import aliases and enclosing namespaces.
-            lookup(file.domain, spelling);
+        if (language == "php") {
+            resolvePhp();
         } else {
             for (auto id = site.scope; id >= 0; id = index.scopes.at(id).parent) {
                 if (resolveScope(id)) {
@@ -104,12 +103,11 @@ private:
     const QString head;
     const bool dotted;
     const bool classCall;
-    const bool absolute;
 
     void lookup(const QString& domain, const QString& name)
     {
-        if (language == "ruby" && classCall) {
-            site.candidates = symbols.rubySingletons.value({ domain, name });
+        if ((language == "ruby" || language == "php") && classCall) {
+            site.candidates = symbols.classMethods.value({ domain, name });
             return;
         }
         if (index.native || (index.script && domain == file.domain)) {
@@ -124,6 +122,97 @@ private:
         }
     }
 
+    const PhpNamespace& phpNamespace() const
+    {
+        for (auto id = site.scope; id >= 0; id = index.scopes.at(id).parent) {
+            const auto names = index.phpNamespaces.constFind(id);
+            if (names != index.phpNamespaces.cend()) {
+                return *names;
+            }
+        }
+        static const PhpNamespace global;
+        return global;
+    }
+
+    void resolvePhp()
+    {
+        if (site.spelling.startsWith('\\')) {
+            lookup(file.domain, spelling);
+            return;
+        }
+        const auto& names = phpNamespace();
+        if (site.spelling.startsWith("namespace\\", Qt::CaseInsensitive)) {
+            lookup(file.domain, names.prefix + spelling.mid(head.size() + 1));
+            return;
+        }
+        const auto& aliases = dotted ? names.types : names.functions;
+        const auto alias = aliases.constFind(head);
+        if (alias != aliases.cend()) {
+            lookup(file.domain, *alias + spelling.mid(head.size()));
+            return;
+        }
+        lookup(file.domain, names.prefix + spelling);
+        // Only an unqualified function may fall back to the global namespace.
+        if (!dotted && !names.prefix.isEmpty() && site.candidates.isEmpty()) {
+            lookup(file.domain, spelling);
+        }
+    }
+
+    bool resolvePython(const Bindings& bindings, qsizetype id)
+    {
+        const bool top = id == file.scope;
+        const auto hasFunction = [&] {
+            return top ? symbols.global.contains({ file.domain, head }) : symbols.nested.contains({ id, head });
+        };
+        if (bindings.pythonClasses.contains(head)) {
+            if (!dotted) {
+                site.reason = "shadowed";
+            } else if (top) {
+                lookup(file.domain, spelling);
+            } else {
+                site.candidates = symbols.nested.value({ id, spelling });
+            }
+            return true;
+        }
+        const auto imported = bindings.imports.constFind(head);
+        if (imported == bindings.imports.cend()) {
+            if (top) {
+                lookup(file.domain, spelling);
+                return true;
+            }
+            site.candidates = symbols.nested.value({ id, spelling });
+            return !site.candidates.isEmpty() || (dotted && hasFunction());
+        }
+        if (imported->domain.isEmpty() || (imported->conditional && hasFunction())) {
+            site.reason = dotted ? "dynamic" : "shadowed";
+            return true;
+        }
+        // Search dotted paths only within the current binding of the root name.
+        const auto& modules = imported->pythonModules;
+        if (!modules.isEmpty()) {
+            if (modules.contains(spelling)) {
+                site.reason = "dynamic";
+                return true;
+            }
+            for (auto split = spelling.lastIndexOf('.'); split > head.size();
+                 split = spelling.lastIndexOf('.', split - 1))
+            {
+                const auto module = modules.constFind(spelling.left(split));
+                if (module != modules.cend()) {
+                    lookup(*module, spelling.mid(split + 1));
+                    return true;
+                }
+            }
+        }
+        const auto suffix = spelling.mid(head.size());
+        lookup(imported->domain, imported->name.isEmpty() ? suffix.mid(1) : imported->name + suffix);
+        // "from pkg import sub" may name a submodule instead of a class.
+        if (dotted && site.candidates.isEmpty() && !imported->name.isEmpty()) {
+            lookup(imported->domain + "/" + imported->name, suffix.mid(1));
+        }
+        return true;
+    }
+
     bool resolveScope(qsizetype id)
     {
         const auto& bindings = index.scopes.at(id);
@@ -131,17 +220,8 @@ private:
             site.reason = dotted ? "dynamic" : "shadowed";
             return true;
         }
-        // A Python class binds the entire prefix, including earlier dotted imports.
-        // Keep explicit class method paths available in the declaring scope.
-        if (language == "python" && bindings.pythonClasses.contains(head)) {
-            if (!dotted) {
-                site.reason = "shadowed";
-            } else if (id == file.scope) {
-                lookup(file.domain, spelling);
-            } else {
-                site.candidates = symbols.nested.value({ id, spelling });
-            }
-            return true;
+        if (language == "python") {
+            return resolvePython(bindings, id);
         }
         if (id != file.scope) {
             if (!bindings.imports.contains(head)) {
@@ -154,7 +234,7 @@ private:
                 return true;
             }
         }
-        if (!bindings.imports.isEmpty() && resolveImport(bindings, id)) {
+        if (!bindings.imports.isEmpty() && resolveImport(bindings)) {
             return true;
         }
         if (id != file.scope) {
@@ -164,11 +244,11 @@ private:
         return true;
     }
 
-    bool resolveImport(const Bindings& bindings, qsizetype id)
+    bool resolveImport(const Bindings& bindings)
     {
         auto imported = bindings.imports.constFind(head);
         auto prefixLength = head.size();
-        if (dotted && (language == "python" || language == "haskell")) {
+        if (dotted && language == "haskell") {
             auto prefix = spelling;
             for (int depth = 0; depth < MAX_DEPTH && prefix.contains('.'); ++depth) {
                 prefix.truncate(prefix.lastIndexOf('.'));
@@ -183,14 +263,6 @@ private:
         if (imported == bindings.imports.cend()) {
             return false;
         }
-        // A conditional rebinding can leave either the import or a
-        // same-scope definition active after the module has loaded.
-        if (imported->conditional &&
-            (id == file.scope ? symbols.global.contains({ file.domain, head }) : symbols.nested.contains({ id, head })))
-        {
-            site.reason = "shadowed";
-            return true;
-        }
         auto name = imported->name + spelling.mid(prefixLength);
         if (name.startsWith('.')) {
             name.remove(0, 1);
@@ -204,11 +276,6 @@ private:
             resolveScript(*imported, name, prefixLength);
         } else {
             lookup(imported->domain, name);
-            // "from pkg import sub" can name a submodule rather than a class.
-            if (language == "python" && site.candidates.isEmpty() && !imported->name.isEmpty() && dotted) {
-                const auto submodule = imported->domain + "/" + imported->name;
-                lookup(submodule, spelling.mid(prefixLength + 1));
-            }
         }
         return true;
     }
@@ -268,13 +335,6 @@ private:
             if (index.native && index.fields.contains(qualified)) {
                 site.reason = "shadowed";
                 break;
-            }
-            // PHP f() does not call a method. A qualified static call
-            // is handled above or by the enclosing namespace.
-            if (language == "php" && !dotted && prefix == caller.name.section('.', 0, -2) &&
-                (caller.instanceOnly || caller.singleton))
-            {
-                continue;
             }
             lookup(file.domain, qualified);
             if (!site.candidates.isEmpty()) {

@@ -169,6 +169,10 @@ Header phpOrCSharp(TSNode node)
     const auto type = typeOf(node);
     const auto name = field(node, "name");
     const auto body = field(node, "body");
+    // A braced global PHP namespace adds no component to qualified names.
+    if (type == "namespace_definition" && ts_node_is_null(name)) {
+        return {};
+    }
     if (type == "namespace_definition" || type == "namespace_declaration" ||
         type == "file_scoped_namespace_declaration")
     {
@@ -214,6 +218,41 @@ bool closure(std::string_view type)
     return type == "lambda_literal" || type == "anonymous_function" || type == "anonymous_method_expression" ||
         type == "lambda_expression" || type == "lambda" || type == "lambda_case" || type == "lambda_cases" ||
         type == "arrow_function" || type == "anonymous_class";
+}
+
+JavaName javaName(TSNode declaration, QByteArrayView source, qsizetype limit, const SearchStop& stop)
+{
+    // Package annotations and comments can precede the name.
+    TSNode name {};
+    children(declaration, [&](TSNode child, std::string_view) {
+        if (typeOf(child) == "identifier" || typeOf(child) == "scoped_identifier") {
+            name = child;
+            return false;
+        }
+        return !stop.requested();
+    });
+    if (ts_node_is_null(name)) {
+        return {};
+    }
+    // Keep the original node for evidence. Only the identifiers and dots count toward the lookup key.
+    QByteArray key;
+    const bool complete = walkCursor(name, stop, [&](TSNode node, int, const TSTreeCursor&) {
+        const auto type = typeOf(node);
+        if (type == "scoped_identifier") {
+            return WalkStep::Descend;
+        }
+        if (isComment(type)) {
+            return WalkStep::Skip;
+        }
+        const auto token = bytes(node, source);
+        if ((type != "identifier" && type != ".") || token.isEmpty() || key.size() + token.size() > limit) {
+            key.clear();
+            return WalkStep::Stop;
+        }
+        key.append(token);
+        return WalkStep::Skip;
+    });
+    return { name, complete ? QString::fromUtf8(key) : QString() };
 }
 
 TSNode equationName(TSNode node)

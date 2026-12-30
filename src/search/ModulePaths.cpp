@@ -46,7 +46,7 @@ QString stem(QString path)
     return path;
 }
 
-QString module(const QString& file)
+QString pythonModuleKey(const QString& file)
 {
     auto path = stem(file);
     if (path.endsWith("/__init__")) {

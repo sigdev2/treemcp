@@ -152,8 +152,14 @@ Actual container overhead, resolution tables and the current parse can add
 to this estimate. [Measurements](release-evidence.md#stage-86-runtime-limits)
 
 After collection, `GraphResolver` builds lookup tables and resolves each
-site from the innermost scope outwards. The declaration supplies the local
-name boundary, since a C++ conversion type can itself contain `::`.
+site from the innermost scope outwards. A Python import owns the dotted
+module paths bound to its root name. Replacing that binding discards the
+paths together. Each PHP namespace block keeps separate alias tables for
+functions and for classes or namespaces. PHP lookup uses the block's
+namespace prefix even inside class methods.
+
+The declaration supplies the local name boundary, since a C++ conversion
+type can itself contain `::`.
 Exclude anonymous function bodies from the enclosing function's calls and complexity. Group candidates by lexical scope, file,
 module or package. Keep exact script paths and extensionless module stems
 in separate lookup tables. Resolve once, then scan sites in stable order
@@ -221,14 +227,19 @@ select the declaration visitor, which compares the full lexical path
 before rendering signatures. Filtered parents still qualify their children.
 
 `Documentation` examines a declaration's preceding syntax or the first
-Python statement only on request. The missing filter runs before the
-entry budget. An omitted parent has no output index. Syntax errors
+Python statement only on request. Within one tree it remembers the last
+declaration and its leading comment range, including an empty range.
+Sibling declarators share that lookup but keep their own name ranges.
+The missing filter runs before the entry budget. An omitted parent
+has no output index. Syntax errors
 suppress missing claims across the file. Documentation and declaration
 source share the UTF-8 and CRLF prefix calculation.
 
 [References](../user/tools.md#find-identifier-occurrences) use the
 same selection and scan loop. A single tree cursor tracks ancestor nodes
 and import context, looking up field names only for matching identifiers.
+Role classification reads the same ancestor stack to identify a call
+target or binding.
 The syntax walk keeps at most 200 matches.
 The declaration visitor annotates those positions on the same tree,
 using source order to restrict each interval search. It continues beyond
@@ -283,9 +294,13 @@ during scope traversal. Each tree feeds `ModuleImports` and, for maps or
 declaration-based resolution, the existing declaration visitor.
 `ModulePaths` supplies Python module names and script path rules to both
 the call index and the module index. Python lookup keys omit spacing and
-explicit line continuations while retaining relative import dots. Import
-evidence preserves the source spelling and byte range. Go providers and
-directory counts use `.` for the project root. Keep only bounded provider keys,
+explicit line continuations while retaining relative import dots. Only
+Python treats `__init__` as the enclosing package. Rust calls use the
+file stem and Zig imports use the exact relative path with its extension.
+`GrammarRules::javaName` collects the identifiers and dots of a Java
+package or import for lookup. Import evidence preserves the source
+spelling and byte range. Go providers and directory counts use `.`
+for the project root. Keep only bounded provider keys,
 spelling ranges, counts and ranked evidence. Resolve after the scan,
 then build the adjacency list for the requested direction or count
 distinct importing files. `RustModules` links file-backed modules before

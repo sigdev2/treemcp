@@ -232,7 +232,7 @@ Check depth, coverage and clipping before drawing conclusions.
 | C, C++ | Quoted includes relative to the including file. Angle brackets indicate system headers. Macro includes stay unresolved. |
 | Ruby, Zig | Literal `require_relative` (optional `.rb`) and relative `@import` of `.zig` files. Other literal requires and package imports stay external. |
 | Go, Haskell | A Go path selects a project-relative directory, with multiple files ambiguous. Haskell uses declared module names before any alias. |
-| Java, Kotlin, C#, PHP | Package or namespace names and qualified declarations. Aliases retain the imported target spelling. PHP resolves a leading backslash from the global namespace and applies a grouped prefix to each clause. Multiple providers remain ambiguous. |
+| Java, Kotlin, C#, PHP | Package or namespace names and qualified declarations. Java lookup ignores whitespace and comments between name components while preserving the original import spelling and range. Aliases retain the imported target spelling. PHP resolves a leading backslash from the global namespace and applies a grouped prefix to each clause. Multiple providers remain ambiguous. |
 | Rust | File-backed `mod` and simple local `use` paths. Both `sub.rs` and `sub/mod.rs` look under `sub/` for children. `self::` starts in the current module, each `super::` climbs one declared parent and `crate::` starts at the inferred crate root. Include the declaring `mod` chain through `lib.rs` or `main.rs` in scope. A standalone file declaring sibling modules can also serve as a root. A missing parent leaves the corresponding path unresolved. |
 | Swift | Import paths are external module names. A file name alone cannot identify a Swift build target. |
 
@@ -1128,8 +1128,11 @@ comprehension targets and `with` and `except` aliases. Local class methods
 keep their class qualification.
 A Rust `let` or local Go `:=` or `var` declaration takes effect after its
 initializer. In `let f = f();` the call can resolve to the outer function.
-In Python, a later function definition can replace a same-scope import.
-Conditional rebinding between the two leaves the target unresolved.
+In Python, `import pkg.a` and `import pkg.b` share the name `pkg`.
+A later `from other import pkg` or `def pkg` in the same scope replaces
+that binding and its imported paths. If two imports conflict because
+one is conditional, the call stays unresolved. A subsequent
+unconditional import can settle the name.
 In TypeScript and TSX, `import type` creates no callable bindings. In
 `import {type View, render} from './ui'`, only `render` can resolve through
 that import. An unresolved call may still appear while editing the file.
@@ -1151,7 +1154,7 @@ default arguments and anonymous callback bodies are outside the graph.
 | Ruby | Direct calls in method bodies, including ordinary blocks, and constant-qualified singleton calls. Receiver variables and reflective sends stay dynamic. A bare identifier without call syntax is ambiguous with a local variable and is skipped. Loading order and mixins are unknown. |
 | Kotlin | Direct calls in the same package, explicit import aliases and object or companion paths. Nullable receiver dispatch and overload selection need type information. |
 | Swift | Direct names and dotted paths across selected files. Overloads stay ambiguous regardless of labels. No module loading, protocol dispatch or inferred receiver types. |
-| PHP | Direct functions and named static calls including grouped namespace aliases. A leading backslash starts at the global namespace and bypasses aliases. Variable calls and instance dispatch stay unresolved. No autoloading or trait expansion. |
+| PHP | Direct functions and named static calls. Function aliases are separate from class and namespace aliases, including in grouped imports. A leading backslash selects the global namespace. `namespace\` selects the current namespace. Both bypass aliases. Only an unqualified function without an import can fall back to the global namespace. Variable calls and instance dispatch stay unresolved. No autoloading or trait expansion. |
 | Haskell | Named applications, infix operators, lexical `let` and `where` bindings and qualified module imports. A chain of curried applications contributes one site. No type-class selection, evaluation or implicit Prelude lookup. |
 | Zig | Direct calls, container members and literal relative `.zig` imports. Built-ins and test bodies create no direct edges. Function values can shadow names. No evaluation of `comptime`. |
 | C# | Direct calls, using aliases, local functions and dotted type paths across partial declarations. No overload selection by type, inheritance search or virtual dispatch. |

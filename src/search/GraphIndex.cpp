@@ -42,10 +42,16 @@ QString Index::collect(const QString& path, const QByteArray& source, TSNode roo
     if (!charge(2 * path.size())) {
         return {};
     }
-    const auto domain = native || language == "java"               ? QString()
-        : useHeaders && language != "zig" && language != "haskell" ? QStringLiteral(".")
-        : script                                                   ? path
-                                                                   : module(path);
+    QString domain;
+    if (language == "python") {
+        domain = pythonModuleKey(path);
+    } else if (script || language == "zig") {
+        domain = path;
+    } else if (language == "rust" || language == "haskell" || language == "go") {
+        domain = stem(path);
+    } else if (useHeaders) {
+        domain = QStringLiteral(".");
+    }
     files.append({ path, domain, script ? stem(path) : QString(), scopes.size() });
     scopes.emplaceBack();
     return Collector(*this, source).run(root);

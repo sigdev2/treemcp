@@ -13,10 +13,12 @@ namespace treemcp::Graph {
 inline constexpr int MAX_DEPTH = 96;
 
 struct Target {
-    QString domain;
+    QString domain; // An empty domain binds the name without a known destination.
     QString name;
     bool inferExtension = false;
     bool conditional = false;
+    // Unaliased Python imports share a root binding. Replacing it drops all its module paths.
+    QHash<QString, QString> pythonModules {};
 };
 
 struct Bindings {
@@ -27,6 +29,12 @@ struct Bindings {
     QHash<QString, uint32_t> shadowed; // First byte where each binding hides an outer name.
     QSet<QString> pythonClasses;
     QHash<QString, Target> imports;
+};
+
+struct PhpNamespace {
+    QString prefix;
+    QHash<QString, QString> types;
+    QHash<QString, QString> functions;
 };
 
 struct File {
@@ -88,6 +96,7 @@ struct Index {
     const bool includeTests;
     const QString separator;
     QList<Bindings> scopes;
+    QHash<qsizetype, PhpNamespace> phpNamespaces;
     QList<File> files;
     QList<Function> functions;
     QList<Site> sites;

@@ -1,6 +1,7 @@
 #include "Definitions.hpp"
 
 #include "DefinitionQueries.hpp"
+#include "Documentation.hpp"
 #include "FileSkeleton.hpp"
 #include "Matches.hpp"
 #include "ScanMetadata.hpp"
@@ -52,7 +53,6 @@ Search::Search(const QJsonObject& plan, const LanguageDefinition& grammar, const
         prefix(plan.value("prefix").toString()),
         literal(filter.toUtf8()),
         beginning(prefix.toUtf8()),
-        documentation(plan),
         details(plan.value("details").toBool()),
         explicitRanges(plan.value("explicitRanges").toBool()),
         maxMatches(plan.value("maxMatches").toInt())
@@ -98,6 +98,7 @@ QString Search::collect(TSNode root, const QByteArray& source, const QString& pa
 {
     QString issue;
     const bool syntaxErrors = ts_node_has_error(root);
+    Documentation documentation(options);
     const auto active = [](const Item& item) { return item.error.isEmpty() && !item.full; };
     const auto declaration = [&](const Item& item) { return active(item) && !item.query; };
     if (std::any_of(items.begin(), items.end(), declaration)) {

@@ -70,13 +70,15 @@ private:
     void bindPythonFunction(Bindings& outer, const QString& name, bool conditional);
     void bind(Bindings& scope, const QString& name, const Target& target = Target {}, uint32_t start = 0);
     void pythonImport(TSNode node, Bindings& bindings, bool conditional);
+    void bindPythonImport(Bindings& bindings, const QString& local, const Target& target, const QString& module);
     void scriptExports(TSNode node);
     void scriptImport(TSNode node, Bindings& bindings);
     qsizetype varScope(qsizetype scope, qsizetype owner) const;
     void pythonPattern(TSNode node, Bindings& bindings, int depth = 0);
     uint32_t visibleAfterInitializer(TSNode declaration, qsizetype scope) const;
     void names(TSNode node, Bindings& bindings, uint32_t visibleFrom = 0, int depth = 0);
-    void importBinding(TSNode node, Bindings& bindings, const QString& group = QString {});
+    void importBinding(TSNode node, Bindings& bindings);
+    void phpImports(TSNode node, qsizetype scope);
     void namesInPattern(TSNode node, qsizetype scope, int depth);
 };
 

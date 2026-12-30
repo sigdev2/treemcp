@@ -288,7 +288,7 @@ QString Collector::callee(TSNode node, int depth)
     }
     if (type == "identifier" || type == "simple_identifier" || type == "variable" || type == "operator" ||
         type == "name" || type == "constant" || type == "self" || type == "relative_scope" || type == "qualified" ||
-        type == "qualified_name")
+        type == "qualified_name" || type == "relative_name")
     {
         return text(node);
     }
@@ -420,12 +420,8 @@ void Collector::inspect(TSNode node, qsizetype owner, qsizetype scope, int depth
             return;
         }
         scope = childScope(scope);
-    } else if (type == "namespace_use_declaration" && !ts_node_is_null(field(node, "body"))) {
-        const auto prefix = text(firstNamed(node, "namespace_name")) + ".";
-        children(field(node, "body"), [&](TSNode clause, std::string_view) {
-            importBinding(clause, index.scopes[scope], prefix);
-            return !index.full && !index.stop.requested();
-        });
+    } else if (type == "namespace_use_declaration") {
+        phpImports(node, scope);
         return;
     } else if (
         owner >= 0 &&
@@ -459,10 +455,12 @@ void Collector::inspect(TSNode node, qsizetype owner, qsizetype scope, int depth
             // An unbraced PHP namespace applies to the following siblings
             // through the next namespace declaration.
             if (typeOf(child) == "namespace_definition") {
-                if (!index.charge(0)) {
+                const auto name = phpName(text(field(child, "name")));
+                if (!index.charge(name.size())) {
                     return false;
                 }
                 activeScope = childScope(scope);
+                index.phpNamespaces[activeScope].prefix = name.isEmpty() ? QString() : name + ".";
             }
             inspect(child, owner, activeScope, depth + 1, type == "apply" && key == "function");
         }
