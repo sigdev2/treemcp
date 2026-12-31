@@ -25,11 +25,14 @@ Update the [language rules](languages.md) and both client examples.
 
 ## Reproduce individual checks
 
-`docs.examples` checks TreeMCP versions against CMake, validates local Markdown
-links and heading anchors, then runs the user guide and CLI reference
-examples on a temporary project. It parses
-the command arguments without executing shell scripts. Run it separately
-with `python -B scripts/check_docs.py <binary>`. After staging, run
+`docs.examples` checks TreeMCP versions against CMake, validates release links,
+local paths and heading anchors, then runs the user guide and CLI reference
+examples on a temporary project. It parses command arguments without executing
+shell scripts. Run it separately with `python -B scripts/check_docs.py <binary>`.
+`installer.inputs` checks the platform's command in the guide against the
+installer digest and runs it with a local download fixture. `installer.local-release`
+uses disposable signing keys to exercise updates, backups, repair and downgrade
+rejection. After staging, run
 `python -B scripts/check-package.py <install-prefix>` to check links in the
 installed tree. It checks the list and contents of the packaged user files,
 compares all eight descriptors to the installed schemas,

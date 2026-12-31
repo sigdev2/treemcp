@@ -11,6 +11,8 @@
 /scripts/install-qt.py text eol=lf
 /packaging/toolchain.sha256 text eol=lf
 /third_party/** -text
+# The checksum-pinned upstream license ends with an empty line.
+/third_party/tree-sitter-ruby/LICENSE whitespace=-blank-at-eof
 /third_party/SHA256SUMS text eol=lf
 /third_party/dependencies.lock.json text eol=lf
 /tests/fuzz/regressions/** -text

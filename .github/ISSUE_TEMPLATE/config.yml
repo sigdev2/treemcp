@@ -3,6 +3,3 @@ contact_links:
   - name: Report a security vulnerability privately
     url: https://github.com/sigdev2/treemcp/security/advisories/new
     about: Please keep security reports out of public issues.
-  - name: User guide
-    url: https://github.com/sigdev2/treemcp/blob/main/docs/user/README.md
-    about: Installation, first search and client setup.

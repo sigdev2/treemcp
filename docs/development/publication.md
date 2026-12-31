@@ -20,6 +20,12 @@ channel independent of the download host, such as the operator's signed
 software catalog. Keep revocation notices there as well. Verify from
 another account before directing users to the release.
 
+Until the signed release is public, the tag-filtered release list can be
+empty. Confirm that the source-build instructions work during this interval.
+After publication, run each command from the installation guide in a fresh
+account, then repeat it on a managed installation. Check the active path,
+`treemcp --version` and the OpenCode skill update menu.
+
 Review the staged diff for credentials, machine paths and generated files.
 Preserve upstream copyright and license notices. Build binary archives from
 CMake install rules. For a source archive use `git archive` on the reviewed
@@ -133,6 +139,7 @@ python -m http.server 8000 --bind 127.0.0.1 --directory build/pages
 ```
 
 The output directory contains only the rendered page and its assets.
-Guide links open the same commit on GitHub in CI builds. Local previews use
-the release tag from CMake. Keep page content in [README.md](../../README.md)
+GitHub and guide links use the workflow commit in CI and `HEAD` in a local
+checkout. They require a commit available on GitHub. Source archives without
+Git metadata use the release tag from CMake. Keep page content in [README.md](../../README.md)
 and presentation in [site](../../site).

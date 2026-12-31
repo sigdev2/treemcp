@@ -347,6 +347,9 @@ cp -- "$RELEASE/${url##*/}" "${!#}"
     signature.write_bytes(original)
     check_skill_upgrade(install, home, project)
     assert stable.samefile(data / next_package / "bin" / stable.name)
+    env.update(RELEASE=str(root.parent / "release"), RELEASE_TAG="v1.2.3", INSTALLER=str(installer))
+    assert b"Downloaded" not in install(False, repair=True, error=b"newer TreeMCP")
+    assert stable.samefile(data / next_package / "bin" / stable.name)
 
 
 def check_openssl_prompt(root, installer):
@@ -502,6 +505,22 @@ def check_skill_upgrade(install, home, project):
     assert (local / guide).read_bytes() == b"updated guide"
     assert len(list(user.parent.parent.glob(".structural-search.backup.*"))) == 1
     assert len(list(local.parent.parent.glob(".structural-search.backup.*"))) == 2
+
+    # The original managed skill used a separate version stamp. Preserve
+    # unrecognized copies, including a different header with a valid stamp.
+    legacy = (b"---\nname: structural-search\ndescription: Find declarations, calls and other syntax patterns "
+              b"with TreeMCP when searching source files by their code structure.\n---\n\nLocal notes\n")
+    header.write_bytes(legacy)
+    assert b"Keeping unrecognized" in install()
+    stamp = other / ".treemcp-version"
+    stamp.write_bytes(b"1.0.0\n")
+    header.write_bytes(legacy.replace(b"Find declarations", b"Custom"))
+    assert b"Keeping unrecognized" in install()
+    header.write_bytes(legacy)
+    assert b"Update 1.0.0 -> 1.2.4" in install(answers=b"1\n")
+    assert header.read_bytes() == skill_body("1.2.4") and not stamp.exists()
+    saved, = shared.parent.glob(".structural-search.backup.*")
+    assert (saved / "SKILL.md").read_bytes() == legacy
 
 
 if __name__ == "__main__":

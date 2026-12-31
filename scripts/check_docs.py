@@ -1,6 +1,7 @@
 """Check local documentation links and run guide examples without invoking a shell."""
 
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -11,31 +12,45 @@ import tempfile
 from urllib.parse import unquote, urlsplit
 
 
+REPOSITORY = "https://github.com/sigdev2/treemcp"
+
+
 def project_version(root):
     cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
     return re.search(r"project\(treemcp VERSION ([0-9.]+) ", cmake)[1]
 
 
-def check_versions(page, text, version):
-    # Limit version checks to TreeMCP, its assets and the release commands.
-    pattern = r"(?:\btreemcp[ -]v?|treemcp/releases/(?:tag|download)/v|refs/tags/v|--branch v|-Tag v)(\d+\.\d+\.\d+)\b"
+def check_versions(page, text, version, *, packaged=False):
+    # Third-party dependencies can have unrelated tags in their URLs.
+    pattern = r"(?:\btreemcp[ -]v?|(?<![\w/.-])v|refs/tags/v)(\d+\.\d+\.\d+)\b"
     for found in re.findall(pattern, text, re.I):
         if found != version:
             raise ValueError(f"{page}: expected TreeMCP {version}, found {found}")
+    urls = r"""https?://(?:github\.com|raw\.githubusercontent\.com)/sigdev2/treemcp/[^\s)'"`<>]+"""
+    for url in re.findall(urls, text, re.I):
+        if url.startswith((f"{REPOSITORY}/issues", f"{REPOSITORY}/security/")):
+            continue
+        if packaged and url.startswith(f"{REPOSITORY}/blob/v{version}/"):
+            continue
+        releases = f"{REPOSITORY}/releases"
+        if (url in (f"{releases}?q=tag%3Av{version}", f"{releases}/tag/v{version}")
+                or url.startswith(f"{releases}/download/v{version}/")):
+            continue
+        raise ValueError(f"{page}: use a relative link or the matching TreeMCP release for {url}")
 
 
-def check_links(root):
+def check_links(root, *, package_version=None):
     root = root.resolve()
-    version = project_version(root) if (root / "CMakeLists.txt").is_file() else None
-    repository = "https://github.com/sigdev2/treemcp/blob/"
+    version = package_version or project_version(root)
+    for template in (root / ".github/ISSUE_TEMPLATE").glob("*.yml"):
+        check_versions(template.relative_to(root), template.read_text(encoding="utf-8"), version)
     pages = [*root.glob("*.md"), *(root / ".github").rglob("*.md"),
              *(root / "docs").rglob("*.md"), *(root / "integrations").rglob("*.md")]
     links = []
     anchors = {}
     for page in pages:
         text = page.read_text(encoding="utf-8")
-        if version:
-            check_versions(page.relative_to(root), text, version)
+        check_versions(page.relative_to(root), text, version, packaged=package_version is not None)
         body = re.sub(r"^```.*?^```[ \t]*$", "", text, flags=re.M | re.S)
         anchors[page.resolve()] = {
             re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
@@ -43,11 +58,13 @@ def check_links(root):
         }
         for link in re.findall(r"\]\(([^)\s]+)\)", body) + re.findall(r'<img\s+[^>]*src="([^"]+)"', body):
             url = urlsplit(link)
-            if version and link.startswith(repository):
-                raise ValueError(f"{page.relative_to(root)}: use a relative link for {link}")
             if not url.scheme and not url.netloc:
                 target = page.parent / unquote(url.path) if url.path else page
-                links.append((page, link, target.resolve(), unquote(url.fragment)))
+                resolved = target.resolve()
+                # A case-insensitive Windows checkout can mask a broken GitHub path.
+                if resolved.as_posix() != Path(os.path.abspath(target)).as_posix():
+                    raise ValueError(f"{page.relative_to(root)}: check path spelling for {link}")
+                links.append((page, link, resolved, unquote(url.fragment)))
     errors = [f"{page.relative_to(root)} -> {link}" for page, link, target, anchor in links
               if not target.is_relative_to(root) or not target.exists()
               or (anchor and target.suffix == ".md" and anchor not in anchors.get(target, set()))]

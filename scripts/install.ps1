@@ -37,7 +37,9 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr window, uint
     } finally {
         $key.Dispose()
     }
-    if ($env:Path.Split(';') -notcontains $Bin) { $env:Path = "$Bin;$env:Path" }
+    if ($env:Path.Split(';')[0] -ne $Bin) {
+        $env:Path = (@($Bin) + @($env:Path.Split(';') -ne $Bin)) -join ';'
+    }
 }
 
 function Get-TreeMcpJunction([string]$Path, [string]$Root, [string]$ExpectedPackage) {
@@ -121,11 +123,20 @@ function Get-TreeMcpSkillVersion([string]$Directory) {
             if ($line -cne '---') { return }
         } elseif ($line -ceq '---') {
             if ($name -and $description -and $value) { return $value }
+            # The original installer wrote a separate stamp. Require the exact
+            # shipped header as well, so a stray stamp cannot identify a skill.
+            if ($count -eq 4 -and $name -and $description -and $legacy) {
+                $stamp = Get-Item -Force -LiteralPath (Join-Path $Directory '.treemcp-version') -ErrorAction SilentlyContinue
+                if ($stamp -and !$stamp.PSIsContainer -and $stamp.Length -eq 6 -and
+                    !($stamp.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+                    [IO.File]::ReadAllText($stamp.FullName) -ceq "1.0.0`n") { return '1.0.0' }
+            }
             return
         } elseif (!$name -and $line -ceq 'name: structural-search') {
             $name = $true
         } elseif (!$description -and $line -clike 'description: *TreeMCP*') {
             $description = $true
+            $legacy = $count -eq 3 -and $line -ceq 'description: Find declarations, calls and other syntax patterns with TreeMCP when searching source files by their code structure.'
         } elseif ($line -clike 'version:*') {
             if ($value -or $line -cnotmatch '^version:\s+(["'']?)([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})\1\s*$') { return }
             $value = $Matches[2]
@@ -352,6 +363,12 @@ function Install-TreeMcp {
             }
         }
 
+        if ($active) {
+            $current = (Split-Path -Leaf (Split-Path -Parent $active)).Split('-')[1]
+            if ([version]$current -gt [version]$version) {
+                throw "A newer TreeMCP $current is active. Use its installer or a later release."
+            }
+        }
         [void][IO.Directory]::CreateDirectory($stage)
         $digest = Confirm-TreeMcpRelease $stage $tag $assets
         $archive = Join-Path $stage "$package.zip"

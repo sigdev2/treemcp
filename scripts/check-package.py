@@ -112,13 +112,44 @@ def file_digest(path):
     return digest.hexdigest()
 
 
+def check_application(application, filename, version, windows):
+    package = f"treemcp-{version}-" + ("win64" if windows else "Linux")
+    expected = package + (".zip" if windows else ".tar.gz")
+    if (filename != expected or application["type"] != "application" or application["name"] != expected
+            or application["bom-ref"] != package or application["version"] != version):
+        raise ValueError(f"Expected the application record for {expected}")
+
+
+def check_native_dependencies(graph, runtime, files, vendor, windows):
+    # Compare edges with the independent import inventory inside the archive.
+    # ELF import names are case sensitive. Windows DLL names are not.
+    normalize = str.casefold if windows else str
+    native = {p for p in files if p.startswith(("bin/", "lib/"))}
+    by_name = {normalize(posixpath.basename(p)): p for p in native}
+    program = "bin/treemcp.exe" if windows else "bin/treemcp"
+    if (len(by_name) != len(native) or not native.issuperset(runtime)
+            or runtime.get(program, {}).get("component") != "treemcp"):
+        raise ValueError("Invalid native file inventory")
+    for path, record in runtime.items():
+        imports = {normalize(name) for name in record["imports"]}
+        if imports - by_name.keys() != {normalize(name) for name in record["host"]}:
+            raise ValueError(f"Inconsistent host imports for {path}")
+        expected = {by_name[name] for name in imports & by_name.keys()}
+        expected.update(f"{path}#{entry['name']}" for entry in record.get("embedded", []))
+        if path == program:
+            expected.update(vendor)
+        if set(graph[path]) != expected:
+            raise ValueError(f"Inconsistent dependencies for {path}")
+
+
 def check_inventory(root, archive):
     bom = json.loads(archive.with_name(archive.name + ".cdx.json").read_bytes())
     if (bom["bomFormat"], bom["specVersion"]) != ("CycloneDX", "1.5"):
         raise ValueError("Unexpected inventory format")
     application = bom["metadata"]["component"]
-    if application["name"] != archive.name or application["hashes"] != [
-            {"alg": "SHA-256", "content": file_digest(archive)}]:
+    windows = sys.platform == "win32"
+    check_application(application, archive.name, project_version(CHECKOUT), windows)
+    if application["hashes"] != [{"alg": "SHA-256", "content": file_digest(archive)}]:
         raise ValueError("Archive digest does not match inventory")
     components = {c["bom-ref"]: c for c in bom["components"]}
     if len(components) != len(bom["components"]):
@@ -133,7 +164,24 @@ def check_inventory(root, archive):
     for path, digest in actual.items():
         if components[path]["hashes"] != [{"alg": "SHA-256", "content": digest}]:
             raise ValueError(f"Incorrect SHA-256 for {path}")
-    windows = archive.name.endswith(".zip")
+    vendor = json.loads((CHECKOUT / "third_party/dependencies.lock.json").read_bytes())["dependencies"]
+    check_native_dependencies(graph, runtime, files, {dep["name"] for dep in vendor}, windows)
+    for dep in vendor:
+        component = components[dep["name"]]
+        if (component["type"], component["name"], component["version"]) != ("library", dep["name"], dep["version"]):
+            raise ValueError(f"Incorrect vendored component {dep['name']}")
+    for path, record in runtime.items():
+        if actual[path] != record["sha256"]:
+            raise ValueError(f"Incorrect native file digest for {path}")
+    for path in files - runtime.keys():
+        if not path.startswith(("bin/", "lib/")):
+            continue
+        link = root / path
+        target = link.readlink().as_posix() if link.is_symlink() else ""
+        to = posixpath.join(posixpath.dirname(path), target)
+        if (not target or to not in runtime or graph.get(path) != [to]
+                or components[path].get("properties") != [{"name": "treemcp:link-target", "value": target}]):
+            raise ValueError(f"Inconsistent library link for {path}")
     qt = "bin/Qt6Core.dll" if windows else "lib/libQt6Core.so.6.12.1"
     lock = json.loads((CHECKOUT / "packaging/toolchain.json").read_bytes())
     for part in (("windows", "mingw") if windows else ("linux", "icu")):
@@ -176,7 +224,7 @@ def check(root, image):
     windows = sys.platform == "win32"
     doc = Path("share/doc/treemcp")
     check_contents(root / doc, windows)
-    check_links(root / doc)
+    check_links(root / doc, package_version=project_version(CHECKOUT))
     integration = root / doc / "integrations/opencode-v2"
     skill = integration / ".opencode/skills/structural-search"
     config = json.loads((integration / "opencode.json").read_bytes())["mcp"]["servers"]["treemcp"]

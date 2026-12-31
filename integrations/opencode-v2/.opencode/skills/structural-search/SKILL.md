@@ -79,7 +79,8 @@ One file ⇒ `file` without scope. Multiple kinds ⇒ one definitions with a `ki
 `{"projectRoot":"<root>","operation":"definitions","file":"lib/api.py","kinds":["function","import"]}`
 `"<exe>" --workspace-root "<root>" search definitions --file lib/api.py --kind function --kind import`
 
-`function` includes methods. Use `method` for methods alone. `import` returns literal paths or names. Preserve quotes and Python local aliases. Never infer aliasing or ownership from names.
+`function` includes methods. Use `method` for methods alone. Preserve quotes in import paths.
+For a complete Python import inventory, return a two-column table of **local spelling** and **row**, then stop. A spelling can already be a local alias. The result cannot tell you whether it is one. Omit original import statements, module names and alias claims unless explicitly shown in the evidence.
 
 Filter by owner + name or prefix, or qualifiedName alone. Add details for signatures, missingDocs for undocumented declarations or documentation for summaries.
 

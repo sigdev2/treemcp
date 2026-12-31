@@ -27,7 +27,7 @@ publish_opencode_skill() (
 # Read only TreeMCP's small, flat YAML header. Never execute skill contents
 # or mistake a version in a Markdown example for the release.
 skill_version() {
-    local file=$1 line name=no description=no value='' count=0
+    local file=$1 line name=no description=no value='' count=0 legacy=no stamp
     local LC_ALL=C body=''
     local pattern="^version:[[:blank:]]+([\"']?)([0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9})\\1[[:blank:]]*$"
     [[ -f $file && ! -L $file ]] || return 1
@@ -41,6 +41,14 @@ skill_version() {
         if (( count == 1 )); then
             [[ $line == --- ]] || return 1
         elif [[ $line == --- ]]; then
+            # Older managed installs have a stamp instead of a header version.
+            # Require the exact shipped header as well as the original stamp.
+            if [[ $count == 4 && $name == yes && $legacy == yes ]]; then
+                stamp="${file%/*}/.treemcp-version"
+                [[ -f $stamp && ! -L $stamp && $(wc -c < "$stamp") == 6 ]] || return 1
+                diff -q -- "$stamp" <(printf '1.0.0\n') >/dev/null || return 1
+                value=1.0.0
+            fi
             [[ $name == yes && $description == yes && -n $value ]] || return 1
             printf '%s\n' "$value"
             return 0
@@ -48,6 +56,9 @@ skill_version() {
             name=yes
         elif [[ $line == 'description: '*TreeMCP* && $description == no ]]; then
             description=yes
+            if [[ $count == 3 && $line == 'description: Find declarations, calls and other syntax patterns with TreeMCP when searching source files by their code structure.' ]]; then
+                legacy=yes
+            fi
         elif [[ $line == version:* ]]; then
             [[ -z $value && $line =~ $pattern ]] || return 1
             value=${BASH_REMATCH[2]}
@@ -331,6 +342,12 @@ install_treemcp() {
             ! ${previous##*/} =~ ^treemcp-[0-9]+\.[0-9]+\.[0-9]+-Linux$ || -L $previous ||
             ( ! -f $previous/.archive-sha256 && $previous != "$root/treemcp-${tag#v}-Linux" ) ]]; then
             echo "Existing $bin/treemcp belongs to another installation." >&2
+            return 1
+        fi
+        local current=${previous##*/treemcp-}
+        current=${current%-Linux}
+        if ! printf '%s\n' "$current" "${tag#v}" | sort -VC; then
+            echo "A newer TreeMCP $current is active. Use its installer or a later release." >&2
             return 1
         fi
     elif [[ -e "$bin/treemcp" ]]; then

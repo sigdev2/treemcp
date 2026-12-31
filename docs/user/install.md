@@ -1,52 +1,43 @@
-# Install TreeMCP 2.0.0
-
-[Build from source](#build-from-source) on Windows x64 or Linux x86-64,
-including WSL. When **v2.0.0** appears on the [Releases page](https://github.com/sigdev2/treemcp/releases),
-you can also [use an installer](#use-an-installer) or
-[install the archive manually](#manual-installation).
-
-## Build from source
-
-Install the [build prerequisites](../development/build.md). Before the
-release, build from the checkout containing this guide. Once the tag is
-available, you can get the exact release source with
-
-```sh
-git clone --branch v2.0.0 --single-branch https://github.com/sigdev2/treemcp.git
-cd treemcp
-```
-
-Run the build and install commands for your platform from the repository root.
-
-| System | Build and test | Install into a new directory |
-| --- | --- | --- |
-| Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 windows-release` | `cmake --install build/windows-release --prefix install/windows-release --strip` |
-| Linux / WSL | `bash scripts/build-linux.sh linux-release` | `cmake --install build/linux-release --prefix install/linux-release --strip` |
-
-Add the installed `bin` directory to `PATH` and [check the installation](#check-the-installation).
-For OpenCode, use the [manual setup](opencode.md).
+# Install or update TreeMCP 2.0.0
 
 ## Use an installer
 
-Both installers verify the signature and archive hash.
-Use a trusted copy of this guide. Confirm the version, installer hash and
-any key revocations with your distributor independently of the download.
-Run the commands for your OS in an empty directory only you can write to.
-Stop on any error or mismatch.
+Check [the v2.0.0 release](https://github.com/sigdev2/treemcp/releases?q=tag%3Av2.0.0)
+first. If it is empty or lacks `SHA256SUMS.sig`, [build from source](#build-from-source).
+For an existing installation, [check the current path](#paths-and-updates) before updating.
+
+Copy the whole command for your shell. It downloads the installer for this
+version into a temporary file, verifies its SHA-256 before running it and
+removes the file on exit. The installer checks the manifest signature and
+archive hash, then runs a self-check before switching the active command.
+Use a trusted copy of this guide and confirm the version, installer hash
+and key status independently of the download host.
+
+Run from your project root to see [OpenCode skill options](#optional-opencode-skill).
+Press Enter to skip the skill. After installation, [check the version](#check-the-installation)
+and restart clients.
 
 ### Windows x64
 
+In Windows PowerShell 5.1, run
+
 ```powershell
-$ErrorActionPreference = 'Stop'
-$asset = 'treemcp-2.0.0-install.ps1'
-$expected = '8c7b55e315c5639a5c018ae390bba4988a4ca521d73ad386b23236f3db02a8c5'
-Invoke-WebRequest -UseBasicParsing "https://github.com/sigdev2/treemcp/releases/download/v2.0.0/$asset" -OutFile $asset
-if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $expected) { throw 'Installer mismatch' }
-Rename-Item -LiteralPath $asset -NewName install.ps1
+& {
+    $ErrorActionPreference = 'Stop'
+    $expected = 'f36b37bdc8652a46c44c82e254ca57f9912f7963f97e11b73ea6182f62452b90'
+    $file = [IO.Path]::GetTempFileName()
+    try {
+        Invoke-WebRequest -UseBasicParsing 'https://github.com/sigdev2/treemcp/releases/download/v2.0.0/treemcp-2.0.0-install.ps1' -OutFile $file
+        $bytes = [IO.File]::ReadAllBytes($file)
+        if ((Get-FileHash -InputStream ([IO.MemoryStream]::new($bytes)) -Algorithm SHA256).Hash -ne $expected) { throw 'Installer mismatch' }
+        & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($bytes)))
+    } finally {
+        Remove-Item -LiteralPath $file -Force
+    }
+}
 ```
 
-Review the script, then run `.\install.ps1` in Windows PowerShell 5.1.
-If your execution policy blocks it, use [manual installation](#manual-installation).
+If your policy restricts scripts, use [manual installation](#manual-installation).
 
 ### Linux x86-64 and WSL
 
@@ -55,16 +46,24 @@ Use Bash, glibc 2.35+, curl, GNU tar, gzip, coreutils, diffutils, grep,
 approval to install it using the system package manager.
 
 ```bash
-asset=treemcp-2.0.0-install.sh
-expected=d4322b60b84bea52ec3c9fafd6a2c0bb7d3549a7df03e15a50708a9db91750c2
-curl -q -fsSL --proto '=https' --proto-redir '=https' "https://github.com/sigdev2/treemcp/releases/download/v2.0.0/$asset" -o "$asset" &&
-  printf '%s  %s\n' "$expected" "$asset" | sha256sum --check --strict - &&
-  mv -- "$asset" install.sh
+(
+  file=$(mktemp) || exit 1
+  trap 'rm -f -- "$file"' EXIT
+  expected=14e7b316a9aa409fc91d6961b0705fc2e3f14c0d3e1a282abab464a60f6eaa9e
+  curl -q -fsSL --proto '=https' --proto-redir '=https' \
+    'https://github.com/sigdev2/treemcp/releases/download/v2.0.0/treemcp-2.0.0-install.sh' -o "$file" &&
+    printf '%s  %s\n' "$expected" "$file" | sha256sum --check --strict - &&
+    bash "$file"
+) && { [[ $PATH == "$HOME/.local/bin:"* ]] || export PATH="$HOME/.local/bin:$PATH"; }
 ```
 
-Review the script, then run `bash ./install.sh && export PATH="$HOME/.local/bin:$PATH"`.
-
 ### Installer options
+
+To review the code or use options, download `treemcp-2.0.0-install.ps1` or
+`treemcp-2.0.0-install.sh` from the same release into a private directory.
+Compare `Get-FileHash` or `sha256sum` with the corresponding `expected`
+value above. Stop on any mismatch. Save the verified file as `install.ps1`
+or `install.sh` and run it from that directory.
 
 | Task | Windows PowerShell | Bash |
 | --- | --- | --- |
@@ -98,6 +97,12 @@ The installer saves a backup and prints its location. It leaves newer or
 unrecognized copies alone. For manual updates copy the entire skill folder,
 including `references`.
 
+The installer also recognizes the original TreeMCP skill header with its
+`.treemcp-version` file. If an older manual copy has no version, move the
+entire folder outside `skills` to preserve your edits, then run the command
+again and choose that location. [Update the server entry](opencode.md#install-in-a-project)
+if your client still passes `.` as the workspace root.
+
 ## Paths and updates
 
 Use the stable executable path in your MCP client. Expand it to an absolute path.
@@ -107,11 +112,21 @@ Use the stable executable path in your MCP client. Expand it to an absolute path
 | Windows x64 | `%LOCALAPPDATA%\Programs\TreeMCP\bin\treemcp.exe` | `%LOCALAPPDATA%\Programs\TreeMCP\treemcp-<version>-win64` |
 | Linux x86-64 and WSL | `~/.local/bin/treemcp` | `~/.local/share/treemcp/treemcp-<version>-Linux` by default |
 
-Open a new terminal after installation. If needed, add `~/.local/bin` to
-your shell's `PATH`. Linux honors an absolute `XDG_DATA_HOME` for release
-directories. For updates verify the new version's installer, run it and
-restart clients. Repeating the same installer checks the same version.
-Wait for all clients to restart before removing unused release directories.
+Run `Get-Command treemcp.exe -All` in PowerShell or `type -a treemcp` in
+Bash to check which copy runs. If a manual installation occupies the stable
+path, back it up and move it aside first. Remove stale directories from
+`PATH` and point your client at the stable path. The installer leaves
+unrelated commands alone.
+
+The Windows installer adds its directory to your user `PATH`. On Linux
+the command adds `$HOME/.local/bin` to the current shell and the installer
+updates Bash startup files if that directory was missing. An absolute
+`XDG_DATA_HOME` overrides the Linux data directory.
+
+Use the [command for the desired release](#use-an-installer) to update.
+Repeating this command checks the same version. The installer refuses to
+replace a newer active release. Check the version in a new terminal and
+restart clients before removing unused release directories.
 
 ## Repair an installation
 
@@ -125,7 +140,7 @@ cannot detect revoked keys.
 ## Manual installation
 
 Download the archive for your platform, `SHA256SUMS` and `SHA256SUMS.sig`
-from the **v2.0.0** entry on the [Releases page](https://github.com/sigdev2/treemcp/releases).
+from [the v2.0.0 release](https://github.com/sigdev2/treemcp/releases?q=tag%3Av2.0.0).
 [Verify the archive](#verify-downloaded-packages). If PowerShell scripts are blocked,
 use [Bash or WSL to verify the signature and all six hashes](../development/publication.md#check-all-release-assets)
 or compare `Get-FileHash` with the independently authenticated SHA-256
@@ -146,3 +161,24 @@ This check works offline and leaves the installation unchanged.
 
 For a full check of both platforms and the workflow signature see
 [release verification](../development/publication.md#check-all-release-assets).
+
+## Build from source
+
+Install the [build prerequisites](../development/build.md). Before the
+release, build from the checkout containing this guide. Once the tag is
+available, you can get the exact release source with
+
+```sh
+git clone --branch v2.0.0 --single-branch https://github.com/sigdev2/treemcp.git
+cd treemcp
+```
+
+Run the build and install commands for your platform from the repository root.
+
+| System | Build and test | Install into a new directory |
+| --- | --- | --- |
+| Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 windows-release` | `cmake --install build/windows-release --prefix install/windows-release --strip` |
+| Linux / WSL | `bash scripts/build-linux.sh linux-release` | `cmake --install build/linux-release --prefix install/linux-release --strip` |
+
+Add the installed `bin` directory to `PATH` and [check the installation](#check-the-installation).
+For OpenCode, use the [manual setup](opencode.md).

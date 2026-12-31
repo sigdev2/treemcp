@@ -33,7 +33,7 @@ of files. Repeat `--scope` to combine locations. Use `.` for the project.
 From a subdirectory put `--workspace-root <project-directory>` before
 `search`. For example, `--scope src` still means the project's `src`.
 
-- Use `--language` for a directory without a starting file. File searches usually infer it from the extension.
+- For `definitions`, `references` and `metrics` with `--scope` and no `--file`, specify `--language`. Repository maps and dependencies can span languages. A file usually supplies its language through the extension.
 - Narrow scans with `--include` and `--exclude`. Most built-in searches scan up to 256 files by default. Raise `--max-files` to at most 2,048 or split the scope.
 - Add `--dry-run` to preview options without reading the project. Omit it to run the search.
 
@@ -171,6 +171,10 @@ treemcp search definitions --file src/worker.py --kind method --qualified-name W
 | `--max-matches` | Limit matches per kind, default 100 and maximum 200. |
 
 Check `treemcp call languages` for [available kinds](../development/languages.md#definition-kinds).
+Python import results show the local alias when present. For example,
+`from pkg import run as start` returns `start`. The spelling alone cannot
+tell you whether the source used `as`.
+
 Owner and qualified-name filters exclude imports, variables and Python
 type aliases. If the server limits searches to one kind, request each
 kind separately. Use [outline](#outline-a-file) for prototypes.
@@ -212,7 +216,7 @@ treemcp search definitions --file src/worker.py --kind method --missing-docs
 `--documentation` shows attached documentation with a short excerpt.
 `--max-doc-bytes` controls excerpt length (1–2,048 bytes, default 256).
 `--missing-docs` lists only missing documentation. Use it without an
-excerpt limit. A blank line can separate a comment from the declaration.
+excerpt limit. A blank line breaks the link between a leading comment and its declaration.
 Check [language conventions](../development/languages.md#documentation) and treat syntax errors
 or `incomplete` results as uncertain.
 
@@ -369,6 +373,10 @@ parent is a function definition. Choose a character boundary.
 ## Grammar selection
 
 Use `treemcp call languages` for the installed list and supported operations.
+If your client validates responses, refresh its [languages schema](../../schemas/languages.json).
+Each language now includes `operations`, `templateVersion` and `definitionKinds`
+alongside `id` and `extensions`.
+
 Extensions are case-sensitive. For `.h` specify `c` or `cpp`. For a PHP
 snippet include the opening `<?php` tag.
 

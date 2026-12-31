@@ -9,6 +9,11 @@
 
 Both files ship under `share/doc/treemcp/integrations/opencode-v2` in the archive.
 
+**Upgrading an existing project?** If the server command ends in
+`"--workspace-root", "."`, replace the dot with `"{env:TREEMCP_PROJECT_ROOT}"`.
+Keep your other servers and permissions. Set both variables below, restart
+OpenCode and [update any existing skill](install.md#updating-the-skill).
+
 **PowerShell**
 
 ```powershell

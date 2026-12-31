@@ -1,6 +1,7 @@
 """Exercise the pre-extraction and pre-execution checks without network access."""
 
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -81,8 +82,18 @@ def kit(directory):
                 assert not destination.exists()
 
 
+@contextmanager
+def must_reject(label):
+    try:
+        yield
+    except ValueError:
+        return
+    raise AssertionError(f"Accepted {label}")
+
+
 def check_dependencies():
-    validate = runpy.run_path(str(ROOT / "scripts/check-package.py"))["dependency_graph"]
+    checks = runpy.run_path(str(ROOT / "scripts/check-package.py"))
+    validate = checks["dependency_graph"]
     app = dict(ref="app", dependsOn=["program", "lib"])
     program = dict(ref="program", dependsOn=["lib"])
     lib = dict(ref="lib", dependsOn=[])
@@ -93,12 +104,49 @@ def check_dependencies():
                     entries + [dict(ref="unknown", dependsOn=[])],
                     [app, dict(program, dependsOn=["missing"]), lib],
                     [app, dict(program, dependsOn=["lib", "lib"]), lib]):
-        try:
+        with must_reject(f"inconsistent dependency graph {invalid}"):
             validate(invalid, "app", components, components)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"Accepted inconsistent dependency graph {invalid}")
+
+    for windows in (False, True):
+        name = "treemcp-1.2.3-" + ("win64" if windows else "Linux")
+        filename = name + (".zip" if windows else ".tar.gz")
+        info = {"type": "application", "bom-ref": name, "name": filename, "version": "1.2.3"}
+        checks["check_application"](info, filename, "1.2.3", windows)
+        for field in info:
+            with must_reject(f"incorrect {field} in application metadata"):
+                checks["check_application"]({**info, field: "stale"}, filename, "1.2.3", windows)
+        with must_reject("the wrong platform"):
+            checks["check_application"](info, filename, "1.2.3", not windows)
+
+        program = "bin/treemcp.exe" if windows else "bin/treemcp"
+        library = "bin/Lib.dll" if windows else "lib/Lib.so"
+        runtime = {program: dict(component="treemcp", imports=["lib.dll" if windows else "Lib.so", "system"],
+                                 host=["system"]), library: dict(component="lib", imports=[], host=[])}
+        graph = {program: [library, "vendor"], library: []}
+        args = (runtime, set(runtime), {"vendor"}, windows)
+        checks["check_native_dependencies"](graph, *args)
+        for deps in ([], [library], ["vendor"], [program, library, "vendor"]):
+            with must_reject(f"wrong program dependencies {deps}"):
+                checks["check_native_dependencies"]({**graph, program: deps}, *args)
+        if not windows:
+            runtime[program]["imports"][0] = "lib.so"
+            with must_reject("incorrect ELF import case"):
+                checks["check_native_dependencies"](graph, *args)
+
+
+def check_document_versions():
+    from check_docs import REPOSITORY, check_versions
+
+    version = "1.2.3"
+    for text in ("**v1.0.0**", "`v1.0.0`", "refs/tags/v1.0.0", f"{REPOSITORY}/releases",
+                 f"{REPOSITORY}/releases/latest", f"{REPOSITORY}/releases?q=tag%3Av1.0.0",
+                 f"{REPOSITORY}/tree/main", f"{REPOSITORY}/blob/dev/README.md",
+                 "https://raw.githubusercontent.com/sigdev2/treemcp/v1.0.0/scripts/install.sh"):
+        with must_reject(text):
+            check_versions("example", text, version)
+    check_versions("example", f"{REPOSITORY}/releases?q=tag%3Av{version}", version)
+    check_versions("example", "https://github.com/owner/other/releases/tag/v1.0.0", version)
+    check_versions("example", f"{REPOSITORY}/blob/v{version}/SECURITY.md", version, packaged=True)
 
 
 def installer(directory):
@@ -106,37 +154,49 @@ def installer(directory):
     windows = os.name == "nt"
     name = "install.ps1" if windows else "install.sh"
     source = ROOT / "scripts" / name
-    destination = directory / name
+    scratch = directory / "temporary downloads"
+    scratch.mkdir()
+    marker = directory / "executed"
     version = re.search(r"project\(treemcp VERSION ([0-9.]+) ", (ROOT / "CMakeLists.txt").read_text())[1]
     asset = f"treemcp-{version}-{name}"
     url = f"https://github.com/sigdev2/treemcp/releases/download/v{version}/{asset}"
+    language = "powershell" if windows else "bash"
+    snippet, = re.findall(rf"^```{language}\n(.*?)\n```", guide, re.M | re.S)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    assert snippet.count(digest) == 1 and snippet.count(url) == 1
+    # Exercise the exact download and execution path with a harmless installer.
+    # The signed package tests separately exercise the real installer logic.
+    payload = (b"Set-Content -LiteralPath executed -Value OK\nif ($env:FAIL_RUN) { throw 'failed' }\n"
+               if windows else b'echo OK > executed\n[[ -z $FAIL_RUN ]]\n')
+    snippet = snippet.replace(digest, hashlib.sha256(payload).hexdigest())
     if windows:
-        snippet = re.search(r"^```powershell\n(.*?)\n```", guide, re.M | re.S)[1]
         powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         mock = """
 function Invoke-WebRequest([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing) {
     if ($Uri -cne $env:EXPECTED_URL) { throw 'Unexpected URL' }
     Copy-Item -LiteralPath fixture -Destination $OutFile
+    if ($env:FAIL_DOWNLOAD) { throw 'download failed' }
 }
 """
         encoded = base64.b64encode((mock + snippet).encode("utf-16le")).decode("ascii")
         command = [powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
     else:
-        snippet = re.search(r"^```bash\n(.*?)\n```", guide, re.M | re.S)[1]
-        command = ["bash", "-eu", "-c", """
+        command = ["bash", "-c", """
 curl() {
     [[ $* == *" $EXPECTED_URL -o "* ]] || exit 2
-    cp fixture "${!#}"
+    cp fixture "${!#}" && [[ -z $FAIL_DOWNLOAD ]]
 }
 """ + snippet]
-    for modified in (True, False):
-        (directory / "fixture").write_bytes(source.read_bytes() + (b"!" if modified else b""))
+    for case in ("modified", "download", "failed", "ok"):
+        (directory / "fixture").write_bytes(payload + (b"# changed" if case == "modified" else b""))
+        env = dict(os.environ, EXPECTED_URL=url, TMPDIR=str(scratch), TEMP=str(scratch), TMP=str(scratch),
+                   FAIL_DOWNLOAD="1" if case == "download" else "", FAIL_RUN="1" if case == "failed" else "")
         run = subprocess.run(command, cwd=directory, capture_output=True, timeout=15,
-                             env=dict(os.environ, EXPECTED_URL=url))
-        if modified:
-            assert run.returncode and not destination.exists(), run
-        else:
-            assert run.returncode == 0 and destination.read_bytes() == source.read_bytes(), run
+                             env=env)
+        assert (run.returncode == 0) == (case == "ok"), run
+        assert marker.exists() == (case in ("failed", "ok")), run
+        assert not list(scratch.iterdir()), run
+        marker.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
@@ -145,6 +205,7 @@ if __name__ == "__main__":
     if sys.platform == "linux" and shutil.which("dpkg"):
         ubuntu_runtime()
     check_dependencies()
+    check_document_versions()
     with tempfile.TemporaryDirectory() as tmp:
         kit(Path(tmp))
         installer(Path(tmp))
