@@ -1,4 +1,4 @@
-# TreeMCP documentation
+# TreeMCP 2.0.0 documentation
 
 | I want to… | Start here |
 | --- | --- |

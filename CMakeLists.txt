@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(treemcp VERSION 1.1.0 LANGUAGES C CXX)
+project(treemcp VERSION 2.0.0 LANGUAGES C CXX)
 
 if(PROJECT_SOURCE_DIR STREQUAL PROJECT_BINARY_DIR)
     message(FATAL_ERROR "Use a separate build directory, for example cmake --preset linux-debug.")
@@ -120,10 +120,27 @@ endif()
 include(cmake/Deployment.cmake)
 # Keep the offline user guide and its linked resources. Never copy whole
 # checkout directories, which may also contain local settings or test data.
-install(FILES README.md LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES assets/TreeMCP-logo.png DESTINATION "${CMAKE_INSTALL_DOCDIR}/assets")
-install(FILES docs/user/README.md docs/user/install.md docs/user/opencode.md docs/user/tools.md
-    DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs/user")
+# Keep local links in Git. In the offline guide, pin unbundled pages to this release.
+function(install_guide page)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/${page}")
+    file(READ "${PROJECT_SOURCE_DIR}/${page}" guide)
+    get_filename_component(directory "${page}" DIRECTORY)
+    set(repository "https://github.com/sigdev2/treemcp/blob/v${PROJECT_VERSION}")
+    foreach(target docs/development CONTRIBUTING.md SECURITY.md)
+        file(RELATIVE_PATH link "${PROJECT_SOURCE_DIR}/${directory}" "${PROJECT_SOURCE_DIR}/${target}")
+        string(REPLACE "](${link}" "](${repository}/${target}" guide "${guide}")
+    endforeach()
+    set(output "${PROJECT_BINARY_DIR}/generated/guide/${page}")
+    # Supply the final LF in the template so CMake writes it once on both platforms.
+    string(REGEX REPLACE "\n$" "" guide "${guide}")
+    file(CONFIGURE OUTPUT "${output}" CONTENT "@guide@\n" @ONLY NEWLINE_STYLE LF)
+    install(FILES "${output}" DESTINATION "${CMAKE_INSTALL_DOCDIR}/${directory}")
+endfunction()
+foreach(page README.md docs/user/README.md docs/user/install.md docs/user/opencode.md docs/user/tools.md)
+    install_guide("${page}")
+endforeach()
 install(FILES ${tool_descriptors} DESTINATION "${CMAKE_INSTALL_DOCDIR}/schemas")
 set(opencode integrations/opencode-v2)
 set(skill "${opencode}/.opencode/skills/structural-search")

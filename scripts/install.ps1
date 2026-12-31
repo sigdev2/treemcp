@@ -315,7 +315,7 @@ function Confirm-TreeMcpRelease([string]$Directory, [string]$Tag, [string]$Asset
 }
 
 function Install-TreeMcp {
-    $tag = 'v1.1.0'
+    $tag = 'v2.0.0'
     if ($VerifyOnly) {
         if ($Repair -or $SkipSkill) { throw 'Use -VerifyOnly on its own.' }
         $directory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath

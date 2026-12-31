@@ -1,6 +1,6 @@
 ---
 name: structural-search
-version: "1.1.0"
+version: "2.0.0"
 description: TreeMCP via MCP or CLI for code maps, imports, definitions, docs, signatures, implementations, references, calls, tests, impact, metrics and Tree-sitter queries. Batch independent lookups.
 ---
 

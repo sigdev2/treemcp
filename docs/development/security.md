@@ -123,7 +123,7 @@ verifies the selected archive digest before extraction. This requires a
 trusted installer. Verify the version and script digest through an
 independent authenticated source before running it. A replaced script can
 replace its public key too. Follow the [rotation procedure](publication.md)
-for revoked keys. Old installers do not receive revocation updates.
+for revoked keys. Installers do not fetch revocation updates.
 [Dependency audit](dependencies.md#reference-package-audit)
 and [verification procedure](../user/install.md#verify-downloaded-packages).
 

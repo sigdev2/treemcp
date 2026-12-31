@@ -115,7 +115,7 @@ starting at zero. Only resolved imports can extend a path.
 Keep both ends of an import in scope. A starting file counts even outside
 the filters. A local import can stay unresolved when its provider is
 missing or ambiguous. External packages, build settings and dynamic
-loads can fall outside the [rules for your language](https://github.com/sigdev2/treemcp/blob/dev/docs/development/languages.md#module-resolution).
+loads can fall outside the [rules for your language](../development/languages.md#module-resolution).
 
 ## Outline a file
 
@@ -170,7 +170,7 @@ treemcp search definitions --file src/worker.py --kind method --qualified-name W
 | `--details` | Include signatures and declaration locations where available. |
 | `--max-matches` | Limit matches per kind, default 100 and maximum 200. |
 
-Check `treemcp call languages` for [available kinds](https://github.com/sigdev2/treemcp/blob/dev/docs/development/languages.md#definition-kinds).
+Check `treemcp call languages` for [available kinds](../development/languages.md#definition-kinds).
 Owner and qualified-name filters exclude imports, variables and Python
 type aliases. If the server limits searches to one kind, request each
 kind separately. Use [outline](#outline-a-file) for prototypes.
@@ -213,7 +213,7 @@ treemcp search definitions --file src/worker.py --kind method --missing-docs
 `--max-doc-bytes` controls excerpt length (1–2,048 bytes, default 256).
 `--missing-docs` lists only missing documentation. Use it without an
 excerpt limit. A blank line can separate a comment from the declaration.
-Check [language conventions](https://github.com/sigdev2/treemcp/blob/dev/docs/development/languages.md#documentation) and treat syntax errors
+Check [language conventions](../development/languages.md#documentation) and treat syntax errors
 or `incomplete` results as uncertain.
 
 ## Read a declaration
@@ -276,7 +276,7 @@ steps from `main`.
 
 ### Resolution rules
 
-Only a unique match under the [language rules](https://github.com/sigdev2/treemcp/blob/dev/docs/development/languages.md#call-resolution)
+Only a unique match under the [language rules](../development/languages.md#call-resolution)
 extends a path. Check `ambiguous` and `unresolved` separately. Dynamic
 calls, aliases or code outside your scope can hide real callers. Choosing
 an overload as the root cannot resolve an ambiguous call site.
@@ -303,7 +303,7 @@ treemcp search tests --file checks/api.py --scope checks --target refresh --dept
 Keep helpers and tests in scope. Set `--depth 1` for direct tests.
 `evidence.tests` shows direct and indirect calls. Follow `edgePath`
 from test to target. `hints` contains weaker name or file matches.
-TreeMCP recognizes [common test conventions](https://github.com/sigdev2/treemcp/blob/dev/docs/development/languages.md#test-detection).
+TreeMCP recognizes [common test conventions](../development/languages.md#test-detection).
 It cannot tell which tests a runner will actually execute.
 
 ## Review change impact
@@ -342,7 +342,7 @@ Read `evidence.totals` for lines, declarations and functions. A line
 with both code and comments counts as code. Use `--totals-only` for a
 scope or `--details` to inspect individual functions.
 
-- Each function starts at one complexity point. Decisions such as loops and conditions add points. `--breakdown` shows [what counted](https://github.com/sigdev2/treemcp/blob/dev/docs/development/languages.md#complexity). Nested functions have their own scores.
+- Each function starts at one complexity point. Decisions such as loops and conditions add points. `--breakdown` shows [what counted](../development/languages.md#complexity). Nested functions have their own scores.
 - Combine `--min-lines`, `--min-complexity` and `--min-nesting` to keep functions meeting all thresholds. Filtering or clipping the details leaves totals unchanged.
 - A partial result may omit files or include estimates from damaged syntax.
 

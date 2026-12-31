@@ -1,5 +1,6 @@
 """Render the repository README as a portable static GitHub Pages site."""
 
+import os
 from pathlib import Path
 import re
 from shutil import copyfile
@@ -7,7 +8,7 @@ from urllib.parse import urlsplit
 
 from markdown_it import MarkdownIt
 
-from check_docs import check_links
+from check_docs import check_links, project_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +17,7 @@ OUTPUT = ROOT / "build/pages"
 
 
 def render():
+    revision = os.environ.get("GITHUB_SHA") or f"v{project_version(ROOT)}"
     markdown = MarkdownIt("commonmark").enable("table")
     tokens = markdown.parse((ROOT / "README.md").read_text(encoding="utf-8"))
     for index, token in enumerate(tokens):
@@ -28,7 +30,7 @@ def render():
             href = child.attrGet("href")
             url = urlsplit(href)
             if url.path and not url.scheme and not url.netloc:
-                child.attrSet("href", f"{REPOSITORY}/blob/main/{href}")
+                child.attrSet("href", f"{REPOSITORY}/blob/{revision}/{href}")
     body = markdown.renderer.render(tokens, markdown.options, {})
     template = (ROOT / "site/index.html").read_text(encoding="utf-8")
     page = template.replace("<!-- README -->", body)

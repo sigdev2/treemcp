@@ -1,8 +1,8 @@
 # Security Policy
 
-## Supported Versions
+## Support
 
-Security fixes are provided for the latest stable release. Older releases are not maintained separately. Users are encouraged to upgrade to the latest available version.
+Security fixes are provided for the latest stable release only.
 
 Reports concerning unreleased code on the `main` branch are also welcome.
 
@@ -35,7 +35,7 @@ Security reports are particularly welcome for:
 
 TreeMCP is not an OS-level sandbox. Workspace restrictions and ignore rules do not replace filesystem permissions or process isolation. Run it with least privilege and expose only the files required for analysis. Source data returned to an MCP client may be processed or transmitted according to that client's configuration.
 
-For technical details and known limitations, see the [security documentation](https://github.com/sigdev2/treemcp/blob/main/docs/development/security.md).
+For technical details and known limitations, see the [security documentation](docs/development/security.md).
 
 ## Coordinated Disclosure
 

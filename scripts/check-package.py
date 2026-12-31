@@ -5,13 +5,14 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import sys
 from threading import Timer
 from urllib.parse import quote
 
-from check_docs import check_links
+from check_docs import check_links, project_version
 from ubuntu_runtime import check_libstdcxx
 
 
@@ -34,8 +35,14 @@ def check_contents(doc, windows):
     }
     if not windows:
         expected.add("config/linux-isolated.py")
+    repository = f"https://github.com/sigdev2/treemcp/blob/v{project_version(CHECKOUT)}"
     for name in expected:
-        if (doc / name).read_bytes() != (CHECKOUT / name).read_bytes():
+        content = (CHECKOUT / name).read_bytes()
+        if name == "README.md" or name.startswith("docs/user/"):
+            for target in ("docs/development", "CONTRIBUTING.md", "SECURITY.md"):
+                relative = posixpath.relpath(target, posixpath.dirname(name) or ".")
+                content = content.replace(f"]({relative}".encode(), f"]({repository}/{target}".encode())
+        if (doc / name).read_bytes() != content:
             raise ValueError(f"Unexpected package contents: {name}")
 
     vendor = CHECKOUT / "third_party"
@@ -322,6 +329,7 @@ def check(root, image):
                 "check_workspace", "release_workspace"}
     names = [tool["name"] for tool in catalog["result"]["tools"]]
     if (init["id"] != 1 or init["result"]["protocolVersion"] != "2025-11-25" or
+            init["result"]["serverInfo"]["version"] != version or
             catalog["id"] != 2 or set(names) != expected or len(names) != len(expected)):
         raise ValueError("Unexpected packaged MCP catalog or handshake")
     for name in expected:

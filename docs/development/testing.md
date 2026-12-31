@@ -25,8 +25,9 @@ Update the [language rules](languages.md) and both client examples.
 
 ## Reproduce individual checks
 
-`docs.examples` checks local Markdown links and heading anchors, then runs
-the user guide and CLI reference examples on a temporary project. It parses
+`docs.examples` checks TreeMCP versions against CMake, validates local Markdown
+links and heading anchors, then runs the user guide and CLI reference
+examples on a temporary project. It parses
 the command arguments without executing shell scripts. Run it separately
 with `python -B scripts/check_docs.py <binary>`. After staging, run
 `python -B scripts/check-package.py <install-prefix>` to check links in the
@@ -100,8 +101,9 @@ socket and fork denials.
 - **TSan:** use `linux-tsan` with Qt Core 6.12.1 built under Clang 15 TSan so Qt synchronization is visible. Supply the instrumented build in `CMAKE_PREFIX_PATH` and the ordinary kit in `QT_HOST_PATH`. Use the CI fork-based Qt process launcher and run `setarch "$(uname -m)" -R ctest --preset linux-tsan` for the LLVM shadow mapping.
 - **Fuzzing** uses the `linux-fuzz` preset with Clang 15. Run `python3 -B scripts/fuzz-smoke.py build/linux-fuzz build/fuzz-smoke` locally. CI exercises RPC, workspace and query targets for 15 seconds per change or 900 seconds on the weekly schedule. The runner keeps logs, inputs and failures in its temporary directory. Retain local diagnostics privately during investigation. Add reviewed synthetic regression cases under `tests/fuzz/regressions/<rpc|workspace|query>/` for replay.
   The query corpus uses examples from `search.queries` for all sixteen grammars.
-  Each new seed contains the language ID, query and UTF-8 source separated
-  by NUL bytes. The harness also reads the original one-byte grammar selector.
+  Each named seed contains the language ID, query and UTF-8 source separated
+  by NUL bytes. Without a recognized language ID, the first byte selects
+  Python for even values and C++ for odd values.
 
 ## Soak
 

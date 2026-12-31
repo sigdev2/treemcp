@@ -62,7 +62,6 @@ footer { padding: 1.3rem 0 2.4rem; margin-top: 2.5rem; border-top: 1px solid var
   h1 + p + p { margin: 1rem auto 2rem; font-size: 0; }
   h1 + p + p a { font-size: .93rem; margin: .3rem .45rem; }
   h1 + p + p a:first-child { display: block; margin: .6rem auto; max-width: 21rem; font-size: 1rem; }
-  #quick-start ~ table:first-of-type th, #quick-start ~ table:first-of-type td { width: 50%; }
   ul { grid-template-columns: 1fr; }
   pre { padding: 1rem; }
   th, td { padding: .65rem .4rem; font-size: .94rem; }

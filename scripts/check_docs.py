@@ -11,26 +11,41 @@ import tempfile
 from urllib.parse import unquote, urlsplit
 
 
+def project_version(root):
+    cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+    return re.search(r"project\(treemcp VERSION ([0-9.]+) ", cmake)[1]
+
+
+def check_versions(page, text, version):
+    # Limit version checks to TreeMCP, its assets and the release commands.
+    pattern = r"(?:\btreemcp[ -]v?|treemcp/releases/(?:tag|download)/v|refs/tags/v|--branch v|-Tag v)(\d+\.\d+\.\d+)\b"
+    for found in re.findall(pattern, text, re.I):
+        if found != version:
+            raise ValueError(f"{page}: expected TreeMCP {version}, found {found}")
+
+
 def check_links(root):
     root = root.resolve()
+    version = project_version(root) if (root / "CMakeLists.txt").is_file() else None
     repository = "https://github.com/sigdev2/treemcp/blob/"
     pages = [*root.glob("*.md"), *(root / ".github").rglob("*.md"),
              *(root / "docs").rglob("*.md"), *(root / "integrations").rglob("*.md")]
     links = []
     anchors = {}
     for page in pages:
-        body = re.sub(r"^```.*?^```[ \t]*$", "", page.read_text(encoding="utf-8"), flags=re.M | re.S)
+        text = page.read_text(encoding="utf-8")
+        if version:
+            check_versions(page.relative_to(root), text, version)
+        body = re.sub(r"^```.*?^```[ \t]*$", "", text, flags=re.M | re.S)
         anchors[page.resolve()] = {
             re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
             for title in re.findall(r"^#+ (.+)$", body, re.M)
         }
         for link in re.findall(r"\]\(([^)\s]+)\)", body) + re.findall(r'<img\s+[^>]*src="([^"]+)"', body):
             url = urlsplit(link)
-            if link.startswith((repository + "main/", repository + "dev/")) and (root / "docs/development").is_dir():
-                # Validate online links against this checkout, even before publication.
-                target = root / unquote(url.path.split("/", 5)[-1])
-                links.append((page, link, target.resolve(), unquote(url.fragment)))
-            elif not url.scheme and not url.netloc:
+            if version and link.startswith(repository):
+                raise ValueError(f"{page.relative_to(root)}: use a relative link for {link}")
+            if not url.scheme and not url.netloc:
                 target = page.parent / unquote(url.path) if url.path else page
                 links.append((page, link, target.resolve(), unquote(url.fragment)))
     errors = [f"{page.relative_to(root)} -> {link}" for page, link, target, anchor in links

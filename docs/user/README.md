@@ -2,8 +2,7 @@
 
 [Install or update](install.md) · [OpenCode setup](opencode.md) · [Command reference](tools.md)
 
-Run `treemcp --version`. These examples use **1.1.0**. If you downloaded 1.0.0,
-see the [1.0.0 guide](https://github.com/sigdev2/treemcp/blob/v1.0.0/README.md).
+Run `treemcp --version` and check that it prints `treemcp 2.0.0`.
 
 ## First search from the terminal
 

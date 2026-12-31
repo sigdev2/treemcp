@@ -267,7 +267,7 @@ check_release() {
 }
 
 install_treemcp() {
-    local repair=no skip_skill=no verify_only=no tool option tag='v1.1.0'
+    local repair=no skip_skill=no verify_only=no tool option tag='v2.0.0'
     local digest package version
     for option in "$@"; do
         case $option in
