@@ -1,3 +1,4 @@
+#include "tree_sitter/alloc.h"
 #include "tree_sitter/parser.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -280,7 +281,7 @@ struct ScannerState {
 };
 
 void *tree_sitter_swift_external_scanner_create() {
-    void *payload = calloc(1, sizeof(struct ScannerState));
+    void *payload = ts_calloc(1, sizeof(struct ScannerState));
     if (!payload) {
         fprintf(stderr, "tree-sitter-swift: out of memory allocating scanner state\n");
         exit(1);
@@ -289,7 +290,7 @@ void *tree_sitter_swift_external_scanner_create() {
 }
 
 void tree_sitter_swift_external_scanner_destroy(void *payload) {
-    free(payload);
+    ts_free(payload);
 }
 
 void tree_sitter_swift_external_scanner_reset(void *payload) {

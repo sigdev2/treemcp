@@ -6,7 +6,7 @@ configuring** to include the Python-driven CTest suites. Compilation itself
 works offline with the vendored parsers.
 The local installer test uses Windows PowerShell 5.1 with .NET Framework
 4.7.2+ on Windows and `openssl` and `script` (util-linux) on Linux or WSL.
-It generates a disposable key and runs without GitHub access.
+It generates two disposable keys and runs without GitHub access.
 
 | Environment | Configure the shell | Build and run CTest |
 | --- | --- | --- |
@@ -27,6 +27,48 @@ Set `CMAKE_BUILD_PARALLEL_LEVEL` for build parallelism. Set `CC` and `CXX`
 before configuring a fresh tree. Use a new build directory when switching Qt
 kits or compilers. Private `CMakeUserPresets.json` entries can inherit public
 presets and define matching configure, build and test presets.
+
+## Reproduce a reference build
+
+Use the [reference matrix](dependencies.md#reference-package-audit), CMake
+3.25+ and a trusted Python 3.10+ interpreter. Start with a reviewed checkout
+and an empty build tree. Run the following in Bash on Ubuntu.
+
+```sh
+sha256sum --check --strict packaging/toolchain.sha256 || exit 1
+python3 -B scripts/install-qt.py build/reference
+export CMAKE_PREFIX_PATH="$PWD/build/reference/qt"
+export PATH="$CMAKE_PREFIX_PATH/bin:$PATH"
+export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+cmake --preset linux-release -DTREEMCP_RELEASE_AUDIT=ON
+cmake --build --preset linux-release
+ctest --preset linux-release
+```
+
+Use PowerShell on Windows.
+
+```powershell
+foreach ($pin in Get-Content -LiteralPath packaging/toolchain.sha256 -ErrorAction Stop) {
+    $expected, $file = $pin -split '  ', 2
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) { throw "Mismatch for $file" }
+}
+python -B scripts/install-qt.py build/reference
+if ($LASTEXITCODE) { throw 'Kit verification failed' }
+$env:CMAKE_PREFIX_PATH = "$PWD\build\reference\qt"
+$env:PATH = "$PWD\build\reference\mingw\bin;$env:CMAKE_PREFIX_PATH\bin;$env:PATH"
+$env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
+cmake --preset windows-release -DTREEMCP_RELEASE_AUDIT=ON
+cmake --build --preset windows-release
+ctest --preset windows-release
+```
+
+Stop on any failure. The destination must be new. For offline installation
+append `--archives <directory>` to the Python command and supply the exact
+[locked archive names](../../packaging/toolchain.json). Add `--source` on
+Linux for the instrumented Qt build. Keep the same Qt installation path,
+tool versions, distro package revisions and source timestamp on repeat runs.
+Set the timestamp before the first build so Qt embeds it in the resource data.
+See [reproduction results](hardening.md#repeat-builds).
 
 ## Stage and package
 

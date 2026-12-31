@@ -25,7 +25,7 @@ def skill_body(version):
 
 
 def sign_fixtures(root):
-    """Exercise the platform verifier with a disposable key and a test-only installer copy."""
+    """Exercise the platform verifier with two disposable keys and test-only installers."""
     marker = re.compile(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.S)
     scripts = [(SCRIPTS / ("install." + suffix)).read_text(encoding="utf-8") for suffix in ("ps1", "sh")]
     win, linux = (marker.findall(script) for script in scripts)
@@ -33,6 +33,10 @@ def sign_fixtures(root):
     cmake = (SCRIPTS.parent / "CMakeLists.txt").read_text()
     tag = "'v" + re.search(r"project\(treemcp VERSION ([0-9.]+) ", cmake)[1] + "'"
     assert all(script.count(tag) == 1 for script in scripts)
+    guide = (SCRIPTS.parent / "docs/user/install.md").read_text(encoding="utf-8")
+    for suffix in ("ps1", "sh"):
+        digest = hashlib.sha256((SCRIPTS / ("install." + suffix)).read_bytes()).hexdigest()
+        assert digest in guide and f"treemcp-{tag[2:-1]}-install.{suffix}" in guide
     releases = (("release", "v1.2.3"), ("upgrade", "v1.2.4"))
     if WINDOWS:
         powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -46,14 +50,22 @@ def sign_fixtures(root):
                        cwd=root, check=True)
         return root / "release/install.ps1"
 
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", "1",
-                    "-subj", "/CN=Installer fixture", "-keyout", "fixture.key", "-out", "fixture.crt"],
-                   cwd=root, check=True, stderr=subprocess.PIPE)
-    source = marker.sub((root / "fixture.crt").read_text().strip(), scripts[1])
     for directory, version in releases:
-        subprocess.run(["openssl", "dgst", "-sha256", "-sign", "../fixture.key", "-out",
-                        "SHA256SUMS.sig", "SHA256SUMS"], cwd=root / directory, check=True)
-        (root / directory / "install.sh").write_bytes(source.replace(tag, f"'{version}'").encode("utf-8"))
+        folder = root / directory
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", "1",
+                        "-subj", "/CN=Installer fixture", "-keyout", "fixture.key", "-out", "fixture.crt"],
+                       cwd=folder, check=True, stderr=subprocess.PIPE)
+        with (folder / "SHA256SUMS").open("ab") as sums:
+            for script, name in zip(scripts, ("install.ps1", "install.sh")):
+                source = marker.sub((folder / "fixture.crt").read_text().strip(), script)
+                data = source.replace(tag, f"'{version}'").encode("utf-8")
+                asset = f"treemcp-{version[1:]}-{name}"
+                (folder / name).write_bytes(data)
+                (folder / asset).write_bytes(data)
+                sums.write(f"{hashlib.sha256(data).hexdigest()}  {asset}\n".encode("ascii"))
+        for key, signature in [("fixture.key", "SHA256SUMS.sig"), ("../release/fixture.key", "revoked.sig")]:
+            subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out", signature, "SHA256SUMS"],
+                           cwd=folder, check=True)
     return root / "release/install.sh"
 
 
@@ -217,8 +229,16 @@ cp -- "$RELEASE/${url##*/}" "${!#}"
         assert b"Downloaded treemcp-" not in output and not stable.exists()
         signature.write_bytes(original)
         env.update(RELEASE_TAG="v1.2.4", INSTALLER=str(root.parent / "upgrade" / installer.name))
+        assert b"Downloaded treemcp-" not in install(False, error=b"signature verification failed")
+        env["INSTALLER"] = str(installer)
+        env["RELEASE_TAG"] = "v1.2.3"
+        env["RELEASE"] = str(root.parent / "upgrade")
+        upgraded = Path(env["RELEASE"])
+        current = (upgraded / "SHA256SUMS.sig").read_bytes()
+        (upgraded / "SHA256SUMS.sig").write_bytes((upgraded / "revoked.sig").read_bytes())
         assert b"Downloaded treemcp-" not in install(False, error=b"does not match the release tag")
-        env.update(RELEASE_TAG="v1.2.3", INSTALLER=str(installer))
+        (upgraded / "SHA256SUMS.sig").write_bytes(current)
+        env["RELEASE"] = str(release)
         original = archive.read_bytes()
         archive.write_bytes(original + b"modified")
         install(False, error=b"SHA-256 verification", verify=True)
@@ -320,7 +340,8 @@ cp -- "$RELEASE/${url##*/}" "${!#}"
     env.update(RELEASE_TAG="v1.2.4", INSTALLER=str(root.parent / "upgrade" / installer.name))
     signature = Path(env["RELEASE"]) / "SHA256SUMS.sig"
     original = signature.read_bytes()
-    signature.write_bytes((root.parent / "release/SHA256SUMS.sig").read_bytes())
+    # The revoked key signs the correct new manifest. The rotated pin must reject it.
+    signature.write_bytes(signature.with_name("revoked.sig").read_bytes())
     assert b"Downloaded treemcp-" not in install(False, error=b"signature verification failed")
     assert stable.samefile(program) and not (data / next_package).exists()
     signature.write_bytes(original)

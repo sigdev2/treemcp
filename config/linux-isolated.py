@@ -16,6 +16,8 @@ def prepare(package, project, bundle):
         (root / directory).mkdir(parents=True)
     shutil.copy(package / "bin/treemcp", root / "bin")
     shutil.copytree(package / "lib", root / "lib", symlinks=True, dirs_exist_ok=True)
+    # Include glibc's C.UTF-8 locale so Qt can initialize without a fallback.
+    shutil.copytree("/usr/lib/locale/C.utf8", root / "usr/lib/locale/C.utf8")
     # Only the host loader and glibc family supplement the package.
     shutil.copy("/lib64/ld-linux-x86-64.so.2", root / "lib64")
     for lib in ("libc.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1", "libm.so.6"):

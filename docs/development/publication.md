@@ -7,6 +7,14 @@
 3. Once a stage is complete, fast-forward `main` to the stage commits and push. Continue integration on `dev`.
 4. Set the version in `CMakeLists.txt`, both installer scripts, the [skill header](../../integrations/opencode-v2/.opencode/skills/structural-search/SKILL.md) and the user guides together. Verify the version and reviewed commit on `origin/main` before creating the release tag.
 
+After changing either script, calculate its SHA-256 over the exact LF
+bytes and update the versioned asset names, URLs and pins in the
+[installer guide](../user/install.md). Authenticate the version, script
+digests, reviewed commit and current certificate fingerprint through a
+channel independent of the download host, such as the operator's signed
+software catalog. Keep revocation notices there as well. Verify from
+another account before directing users to the release.
+
 Review the staged diff for credentials, machine paths and generated files.
 Preserve upstream copyright and license notices. Build binary archives from
 CMake install rules. For a source archive use `git archive` on the reviewed
@@ -17,11 +25,11 @@ include ignored files.
 
 | When | Action | Expected evidence |
 | --- | --- | --- |
-| Candidate on `main` | Manually dispatch CI on the reviewed commit. Verify the six files from the `signed-packages` artifact using `refs/heads/main` and the exact workflow commit. | Windows and Linux Release tests, audited archives and inventories, clean-container smoke checks, signed checksum manifest. [Acceptance](testing.md) |
+| Candidate on `main` | Manually dispatch CI on the reviewed commit. Verify the eight files from the `signed-packages` artifact using `refs/heads/main` and the exact workflow commit. | Windows and Linux Release tests, audited archives and inventories, clean-container smoke checks, signed checksum manifest. [Acceptance](testing.md) |
 | Before tagging | Build the same commit locally in Release and run the [performance check](search-performance.md#check-a-release-candidate) separately on Windows and Linux under WSL2. Stop if either check is missing, invalid or fails. | Two passing local reports for the reviewed revision. Keep the reports and thresholds on the calibration machine. |
-| Prepare the draft | Create the annotated `v1.1.0` tag on the reviewed commit and push the tag. Keep published tags at their original commits. | CI checks membership in `main` and the CMake version, rebuilds and creates a draft with both archives, both CycloneDX SBOMs, `SHA256SUMS` and its Sigstore bundle. |
-| Sign locally | Download all six assets from the draft and follow the [signing procedure](#sign-the-draft). | The matching draft also contains `SHA256SUMS.sig`. |
-| Publish | Download all seven assets into a clean directory. Check both signatures, the workflow, **tag ref and commit**, filenames and four digests. Publish manually only after all checks pass. Repeat the checks on the published downloads. | [Verification commands](../user/install.md#verify-downloaded-packages) · [Release record](release-evidence.md). Record published hashes separately from candidate hashes. |
+| Prepare the draft | Create the annotated `v1.1.0` tag on the reviewed commit and push the tag. Keep published tags at their original commits. | CI checks membership in `main` and the CMake version, rebuilds and creates a draft with both archives, both CycloneDX SBOMs, both versioned installers, `SHA256SUMS` and its Sigstore bundle. |
+| Sign locally | Download all eight assets from the draft and follow the [signing procedure](#sign-the-draft). | The matching draft also contains `SHA256SUMS.sig`. |
+| Publish | Download all nine assets into a clean directory. Check both signatures, the workflow, **tag ref and commit**, filenames and six digests. Publish manually only after all checks pass. Repeat the checks on the published downloads. | [Verification commands](../user/install.md#verify-downloaded-packages) · [Release record](release-evidence.md). Record published hashes separately from candidate hashes. |
 
 Only the attestation job needs OIDC and attestation write access. Only draft
 creation needs repository contents write access. Keep the project signing key
@@ -35,14 +43,15 @@ do not need GitHub CLI. Use a private staging directory and preserve the
 exact bytes of `SHA256SUMS`, including line endings.
 
 ```powershell
-$assets = Read-Host 'Full path to the six draft assets'
+$assets = Read-Host 'Full path to the eight draft assets'
 $commit = Read-Host 'Independently reviewed 40-character commit ID'
 .\scripts\sign-release.ps1 -Directory $assets -Tag v1.1.0 -Commit $commit -WhatIf
 ```
 
 The script checks the GitHub-hosted `sigdev2/treemcp/.github/workflows/ci.yml`
-attestation for the tag and commit, verifies the four digests and checks
-both installers against the local certificate. Review the results and the
+attestation for the tag and commit, verifies the six digests and checks
+both installer assets byte for byte against the checkout. It compares
+their public pins with the local certificate. Review the results and the
 certificate thumbprint before confirming the second command.
 
 ```powershell
@@ -88,3 +97,16 @@ If compromise is possible, stop signing immediately, announce the revoked
 fingerprint and affected releases, and ask users to stop using the affected
 installers. Audit the releases and signing machine before rotating the key
 on a trusted system. The embedded pins have no online revocation check.
+
+## Rehearse recovery and key rotation
+
+Run `ctest -R installer --output-on-failure` from a configured build.
+The Windows fixture exports each disposable certificate to password-protected
+PFX bytes, disposes the original signing objects, rejects a wrong password,
+then restores an ephemeral key and signs using the normal signing script.
+No production certificate store or release assets are used. GitHub verification
+is simulated. The Linux fixture uses OpenSSL. Each platform upgrades a local
+1.2.3 fixture to 1.2.4 with a new key. A correctly formed new manifest signed
+by the retired key must fail before archive download, leaving the working
+installation intact. This models revocation by distributing a new trusted
+pin. It cannot invalidate installer copies already held by users.

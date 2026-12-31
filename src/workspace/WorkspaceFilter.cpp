@@ -14,7 +14,15 @@ QString componentPattern(const QString& part)
     // Let Qt translate character classes and Unicode wildcards. Its star
     // pattern excludes path separators, which cannot occur in a component.
     constexpr auto unanchored = Regex::UnanchoredWildcardConversion;
-    static const auto star = Regex::wildcardToRegularExpression(QStringLiteral("*"), unanchored);
+    static const auto star = [] {
+        auto translated = Regex::wildcardToRegularExpression(QStringLiteral("*"), Regex::UnanchoredWildcardConversion);
+        // Newer Qt wraps the entire glob in a dot-all group. Split on the
+        // star inside that group and keep the original outer group intact.
+        if (translated.startsWith("(?s:") && translated.endsWith(')')) {
+            translated = translated.sliced(4, translated.size() - 5);
+        }
+        return translated;
+    }();
     const auto segments = Regex::wildcardToRegularExpression(part, unanchored).split(star);
     auto pattern = segments.first();
     // Between two stars the earliest match leaves the largest possible

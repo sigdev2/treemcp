@@ -587,27 +587,29 @@ controls passed after clarifying the directory for line counts.
 Keep the [runtime security model](security.md) and
 [package audit](dependencies.md#reference-package-audit) in scope on both
 platforms. Review security fixes independently of performance improvements.
+See the [stage 16 verification report](hardening.md) for the local results,
+reproduction conditions, advisory review and remaining limitations.
 
-- [ ] Move both reference kits to a supported Qt release. Check the actual
+- [x] Move both reference kits to a supported Qt release. Check the actual
   PCRE2 revision and security backports in each binary, refresh the Linux
   ICU libraries and review zlib and the compiler runtimes. Update CI,
   package checks, notices and the supported platform matrix together.
-- [ ] Pin the Qt downloader, its transitive dependencies and downloaded
+- [x] Pin the Qt downloader, its transitive dependencies and downloaded
   toolchain archives to independently reviewed hashes. Reproduce the
   package from a clean runner and reject modified inputs before use.
-- [ ] Represent embedded libraries such as PCRE2 and bundled zlib explicitly
+- [x] Represent embedded libraries such as PCRE2 and bundled zlib explicitly
   in CycloneDX. Record versions, package identifiers, provider links and
   patches. Compare upstream security notices with the APIs exposed by the
   shipped binaries. Check the vendored sources against their upstream commits
   and allow only documented local changes.
-- [ ] Account for external scanner allocations in the parse budget. Check
+- [x] Account for external scanner allocations in the parse budget. Check
   allocator hooks and direct allocations across all sixteen grammars,
   including cancellation, allocation failure and concurrent parses.
   Document remaining exclusions and qualify process limits independently.
-- [ ] Protect the installer download itself with a separately authenticated
+- [x] Protect the installer download itself with a separately authenticated
   version and digest. Exercise signing key backup, recovery and rotation,
   including revocation of a compromised key and upgrades from older releases.
-- [ ] Recheck process traces for MCP and CLI after each dependency change.
+- [x] Recheck process traces for MCP and CLI after each dependency change.
   Cover all grammars, filename filters, child processes, network access,
   persistent writes and executable memory. Document the effect of network
   filesystems and client-side data handling. Measure filter performance

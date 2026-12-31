@@ -387,11 +387,16 @@ Each file job occupies one of W worker slots, including an inline loan to
 a coordinator. Keep one source and one current grammar tree per slot.
 A growth probe uses one extra byte in the source buffer. Reject a changed
 length before growing the source array. Tree-sitter allocator hooks count
-cumulative requests during each parse, including the full new size on
-reallocation. At 192 MiB, stop at the next parser checkpoint and discard
-even a tree returned before the next checkpoint. Reset the per-thread
-counter on every exit. This cooperative allowance excludes Qt objects,
-allocator overhead and allocations outside the parser hooks. On glibc,
+cumulative requests during each parse, including scanner state, dynamic
+scanner buffers and the full new size on reallocation. Freeing memory does
+not refund the allowance. All grammar libraries use the runtime hooks. At 192 MiB, stop at the next parser checkpoint and discard
+even a tree returned before the next checkpoint. Discard a completed tree
+if cancellation or the deadline intervened. Reset the per-thread counter
+on every exit. The allowance excludes stack and static storage, previously
+retained capacity, Qt objects, allocator overhead and allocations outside
+the active parse. A checkpoint can follow an overshoot. An overflowing
+calloc request or actual allocation failure aborts the process under the
+Tree-sitter allocator contract. See [failure tests](hardening.md#scanner-and-process-limits). On glibc,
 after a budget refusal destroys the tree and parser, call `malloc_trim(0)`
 to return unused pages in worker arenas. This can add latency to rejected
 parses. The allocator determines how much memory it can release. Use OS

@@ -100,27 +100,20 @@ See the [acceptance evidence](release-evidence.md).
 Protocol JSON enters through yyjson. Qt reads tool descriptors from embedded
 resources. Tree-sitter processes workspace source and structural queries.
 Filename filters use Qt's wildcard-to-regular-expression conversion and
-therefore exercise Qt's regex implementation. Qt Core 6.4.1 also contains
-XML APIs covered by upstream advisories. The application has no XML input
-path. This assessment applies to the current tool catalog and must be
-revisited when adding input formats. [Qt XML advisory](https://www.qt.io/blog/cve-2026-16762)
+therefore exercise Qt's 16-bit PCRE2 matcher. The server forces
+`QT_ENABLE_REGEXP_JIT=0` before Qt initialization. Globs accept at most
+512 UTF-16 code units and reject backslashes. Structural predicates compare
+captures and literals. See the [current exposure review](hardening.md#advisory-review)
+before changing the wildcard grammar, accepting raw regexes or enabling JIT.
 
-On 2026-12-19 an OSV commit lookup returned no entries for the seventeen
-revisions in the vendored lock. Coverage varies by project and excludes
-local changes. A separate lookup for Qt's embedded PCRE2 10.40 returned
-four advisories. The reference executables are x64 and use Qt's 16-bit match
-API. They omit the pcre2test tool (CVE-2022-41409) and the 32-bit build path
-in CVE-2026-89158. Qt allocates fresh match data and leaves subject copying
-disabled (CVE-2026-89161). The executable sets `QT_ENABLE_REGEXP_JIT=0`
-before Qt initialization, overriding inherited values for the lifetime of
-the process. This keeps glob matching off the JIT path (CVE-2026-103111).
-TreeMCP accepts globs of up to 512 UTF-16 code units, rejects backslashes,
-and converts each path component with Qt's wildcard converter. This grammar
-cannot express the recursive captures required by the reported JIT issue.
-Structural query predicates compare captures and literals. Reassess this
-finding before accepting raw regular expressions or changing that conversion.
-[Qt 6.4.1 matcher](https://github.com/qt/qtbase/blob/v6.4.1/src/corelib/text/qregularexpression.cpp)
-and [PCRE2 JIT advisory](https://github.com/PCRE2Project/pcre2/security/advisories/GHSA-r9hj-j2rw-4q3m).
+The traces cover local sources. A UNC path, mapped drive, network mount or
+cloud-backed directory can cause the OS or a sync agent to send credentials,
+retrieve data or persist a cache outside the traced process. Descendant
+mounts can have the same effect. Use a local snapshot and restrict mounts
+and host network access when offline operation matters. The client sees
+paths, matches, source excerpts and diagnostics on stdout. Review its logs,
+conversation storage, plugins, model provider and retention settings before
+sending sensitive material. CLI redirection can persist the same data.
 
 The package audit checks native imports and matches shipped libraries and
 notices to their providers. The maintainer checks the GitHub attestation
@@ -128,7 +121,10 @@ against the expected repository, workflow, tag and commit before signing
 the manifest locally. Each versioned installer pins the release public key
 and tag, checks the detached signature over the exact manifest bytes and
 verifies the selected archive digest before extraction. This requires a
-trusted installer. Replacing the script could also replace its public key.
+trusted installer. Verify the version and script digest through an
+independent authenticated source before running it. A replaced script can
+replace its public key too. Follow the [rotation procedure](publication.md)
+for revoked keys. Old installers do not receive revocation updates.
 [Dependency audit](dependencies.md#reference-package-audit)
 and [verification procedure](../user/install.md#verify-downloaded-packages).
 
@@ -204,8 +200,10 @@ then verify a successful search. Avoid applying blanket denies to a live
 checkout. Keep secrets outside the account's readable scope.
 
 The Windows test exercises actual ACL denials for source and working
-directory writes. It establishes no network, child-process or process-memory
-confinement. Windows has no qualified isolated profile.
+directory writes. A [separate Job Object test](hardening.md#scanner-and-process-limits)
+sets a 1 GiB job commit limit and allows one active process before sending
+work. Normal launches do not inherit this test job. Neither check confines
+network access. Windows has no qualified isolated profile.
 [Local verification](release-evidence.md#stage-86-runtime-limits)
 
 ## Source-file size policy

@@ -1,4 +1,4 @@
-87f563269f382f4b0ffd19535e7a9cac98607d9cea79ba4bbe421bfad34749e2  dependencies.lock.json
+6b505ee2a409d5997ad4af9442a6b19c6145ba12cbef829cd445c3679dd38e13  dependencies.lock.json
 0929027be2ff54627be560f3bafc1af59e81ac6d5a8d5864455601a0dbee50ff  tree-sitter/lib/src/point.h
 0e8d1a21e0d60981e762989108231df6610d95591892f631c6c78a9ef831a2ab  tree-sitter/lib/src/error_costs.h
 10be747ea4c733ca181dc43d55d155ac8e5b8caa247079621cca0ce633347bfb  tree-sitter/lib/src/reusable_node.h
@@ -29,7 +29,7 @@
 6a18c5fac70d7860b57f5b72b4e2c9a1ba6b3d2741eef7ff9767c5379364f10d  tree-sitter/lib/src/unicode/LICENSE
 6bca070a6a70740c8e8af244af8a7311dbea09fbb60372376f5260facaf785f0  tree-sitter/lib/src/lib.c
 6cf0ec5a54e72644e506cca20b854dc7c49249cb1cff0d806635a10c8efba340  tree-sitter/lib/src/unicode.h
-6db82134ac2d4c90a1a1475487a625cface02662ebda9b7478cad9c7147e9afe  tree-sitter-python/src/scanner.c
+7aaa3eeccb7be03b807b54d0ff5744b490894a9beab5953dcedbeef9d11b18f2  tree-sitter-python/src/scanner.c
 73bbccbcf2e6648385d188d914b16ae56b4553a0f1efb033e6b6d6242e41df1d  tree-sitter/lib/src/unicode/README.md
 7d76308f7a2d3246a3e28fb27698be928f848130d1bfacc39f9f623127671b74  tree-sitter/lib/src/lexer.h
 7fc186fb4bf50233059e8be9ca68efe95e66d34ced4b8a8f38f14497352faeb1  tree-sitter/lib/src/length.h
@@ -140,7 +140,7 @@ a1f6ef161fbaf48a0e10fca90ef5290a062462b307b3898aa562993853b9f80a  tree-sitter-ko
 b253bfff2e4ac2d9ec526663d9009b4b126e21c9097f8bc484bfb42249675ed2  tree-sitter-swift/src/grammar.json
 8aaacae8c7cebe885d23d031894d646adbcdd9b131798b2dc83d31b2f7182011  tree-sitter-swift/src/node-types.json
 5f4fbae2b3af1e2f0dd10270fd787b18ed0107331615c73ca27a13605995da99  tree-sitter-swift/src/parser.c
-b0abca0bb8d9e34da210ef0fac14f67c4fb40cb2625c4e51bd42ea80ac59d1b1  tree-sitter-swift/src/scanner.c
+90e93dbe6cd7ab432947af9319f4a19fb8e0641bee10b9bf16b0188f1a4bc26d  tree-sitter-swift/src/scanner.c
 253b44a7b4313a7afd0c505c2fc6e7ce4b8e78955ebf4be3ea000532ec060673  tree-sitter-swift/src/tree_sitter/alloc.h
 4ff743903dc46f5db6aa54f31c6b4d160a8a9779e5b2ab1ee59ae7ebcd850ea1  tree-sitter-swift/src/tree_sitter/array.h
 a1f6ef161fbaf48a0e10fca90ef5290a062462b307b3898aa562993853b9f80a  tree-sitter-swift/src/tree_sitter/parser.h

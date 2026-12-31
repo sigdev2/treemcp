@@ -87,11 +87,20 @@ The read-only trace checks the advertised hints and expects nineteen source
 reads. Fourteen exercise `symbol_search`, including all eleven operations,
 grouped source, filtered definitions and overlapping changes. The rest
 exercise the syntax tree and the single and batch query interfaces.
-The trace also parses examples in all sixteen grammars. It starts the
-process with `QT_ENABLE_REGEXP_JIT=1`, exercises filename globs and rejects
-memory allocations or protection changes that grant both write and execute.
+Run `python -B tests/check_process_trace.py <packaged-binary> <fresh-output>`
+with strace on Linux or add `--nttrace <NtTrace64.exe>` with the pinned
+Windows tracer and its configuration. Exercise all sixteen grammars over
+MCP and CLI, a filtered CLI search and a flag-based outline. The harness
+starts with `QT_ENABLE_REGEXP_JIT=1`, checks file and process activity and
+rejects unexpected executable mappings or protection changes.
+Run `ctest -V -R '^workspace.filters$'` for the interpreter measurements.
+See [stage 16](hardening.md) for coverage and limits.
 
-`installer.local-release` uses a disposable signing key and local downloads.
+`installer.inputs` tampers with each kit input and runs the user guide's
+download examples with good and bad local copies. `installer.local-release`
+uses two disposable signing keys and local downloads. The Windows fixture
+also restores the signing keys from password-protected PFX data. Both
+platforms reject a new manifest signed by the retired key.
 It exercises local verification, installation, recovery, upgrades and backups.
 It rejects missing or invalid signatures, changed manifests and archives,
 and checks the tag against the signed filename. Skill tests cover manually
@@ -436,7 +445,7 @@ routing errors.
 ## Sanitizers and fuzzing
 
 - **ASan/UBSan:** use the `linux-asan` configure, build and test presets. The vendored parsers are instrumented.
-- **TSan:** use `linux-tsan` with Qt Core 6.4.1 built under Clang 15 TSan so Qt synchronization is visible. Supply the instrumented build in `CMAKE_PREFIX_PATH` and the ordinary kit in `QT_HOST_PATH`. Use the CI fork-based Qt process launcher and run `setarch "$(uname -m)" -R ctest --preset linux-tsan` for the LLVM shadow mapping.
+- **TSan:** use `linux-tsan` with Qt Core 6.12.1 built under Clang 15 TSan so Qt synchronization is visible. Supply the instrumented build in `CMAKE_PREFIX_PATH` and the ordinary kit in `QT_HOST_PATH`. Use the CI fork-based Qt process launcher and run `setarch "$(uname -m)" -R ctest --preset linux-tsan` for the LLVM shadow mapping.
 - **Fuzzing:** configure and build `linux-fuzz` with Clang 15, then run `python3 -B scripts/fuzz-smoke.py build/linux-fuzz build/fuzz-smoke`. CI exercises RPC, workspace and query targets for 15 seconds per change or 900 seconds on the weekly schedule. Save a failing input, minimize it and add it under `tests/fuzz/regressions/<rpc|workspace|query>/` for replay.
   The query corpus uses examples from `search.queries` for all sixteen grammars.
   Each new seed contains the language ID, query and UTF-8 source separated

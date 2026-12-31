@@ -16,7 +16,9 @@ $version = $Tag.Substring(1)
 $archives = @("treemcp-$version-win64.zip", "treemcp-$version-Linux.tar.gz")
 $expected = $archives + @($archives | ForEach-Object { "$_.cdx.json" })
 
-# Lock the exact manifest bytes while verifying the workflow and all four files.
+$expected += @("treemcp-$version-install.ps1", "treemcp-$version-install.sh")
+
+# Lock the exact manifest bytes while verifying the workflow and all six files.
 $stream = [IO.File]::Open($manifest, 'Open', 'Read', 'Read')
 $public = $null
 try {
@@ -29,7 +31,7 @@ try {
     $data = [IO.File]::ReadAllBytes($manifest)
     $lines = [Text.Encoding]::ASCII.GetString($data).Split([char]10)
     if ($lines.Length -ne ($expected.Count + 1) -or $lines[-1].Length -ne 0) {
-        throw 'Expected exactly four LF-terminated SHA256SUMS entries.'
+        throw 'Expected exactly six LF-terminated SHA256SUMS entries.'
     }
     foreach ($name in $expected) {
         $digest = (Get-FileHash -LiteralPath (Join-Path $root $name) -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -39,7 +41,12 @@ try {
     }
 
     $pins = foreach ($file in 'install.ps1', 'install.sh') {
-        $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $file))
+        $trusted = Join-Path $PSScriptRoot $file
+        $asset = Join-Path $root "treemcp-$version-$file"
+        if ((Get-FileHash -LiteralPath $trusted).Hash -ne (Get-FileHash -LiteralPath $asset).Hash) {
+            throw "$file differs from the reviewed checkout."
+        }
+        $source = [IO.File]::ReadAllText($trusted)
         if (!$source.Contains("'$Tag'")) { throw "$file does not target $Tag." }
         $pem = [regex]::Match($source, '(?s)-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----').Value
         [Security.Cryptography.X509Certificates.X509Certificate2]::new([Text.Encoding]::ASCII.GetBytes($pem))
@@ -53,7 +60,7 @@ try {
         $cert.GetRawCertDataString() -cne $pins[0].GetRawCertDataString()) { throw 'No matching current local signing key.' }
     $hash = [Security.Cryptography.HashAlgorithmName]::SHA256
     $padding = [Security.Cryptography.RSASignaturePadding]::Pkcs1
-    Write-Host "Verified the tag, commit, workflow and all four files for $Tag ($Commit)."
+    Write-Host "Verified the tag, commit, workflow and all six files for $Tag ($Commit)."
     if (!$PSCmdlet.ShouldProcess($signature, "Sign $Tag with local key $thumbprint")) { return }
 
     $key = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)

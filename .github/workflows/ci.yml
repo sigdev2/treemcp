@@ -27,6 +27,8 @@ jobs:
             echo "::error::The tagged commit must already be on main"
             exit 1
           fi
+      - name: Verify vendored files and local patches against upstream
+        run: python3 -B scripts/check-upstream.py "$RUNNER_TEMP/vendor"
       - name: Check project C++ formatting
         run: |
           sudo apt-get update
@@ -57,54 +59,34 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install Qt downloader
-        run: python -m pip install aqtinstall==3.3.0
-      - name: Install Linux Qt and ICU
-        if: runner.os == 'Linux'
-        working-directory: ${{ runner.temp }}
+      - name: Use the source timestamp for build and package metadata
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - name: Verify and extract reference archives
         run: |
-          python -m aqt install-qt linux desktop 6.4.1 gcc_64 -O Qt --archives qtbase icu
-          kit="$RUNNER_TEMP/Qt/6.4.1/gcc_64"
-          echo "$kit/bin" >> "$GITHUB_PATH"
-          echo "CMAKE_PREFIX_PATH=$kit" >> "$GITHUB_ENV"
+          sha256sum --check --strict packaging/toolchain.sha256
+          extra=()
+          if [[ "$PRESET" == linux-tsan ]]; then extra+=(--source); fi
+          python -B scripts/install-qt.py "$RUNNER_TEMP/reference" "${extra[@]}"
+          echo "$RUNNER_TEMP/reference/qt/bin" >> "$GITHUB_PATH"
+          echo "CMAKE_PREFIX_PATH=$RUNNER_TEMP/reference/qt" >> "$GITHUB_ENV"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            echo "$RUNNER_TEMP/reference/mingw/bin" >> "$GITHUB_PATH"
+          fi
       - name: Install the sanitizer toolchain
         if: matrix.preset == 'linux-tsan' || matrix.preset == 'linux-fuzz'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-15 llvm-15
           echo "/usr/lib/llvm-15/bin" >> "$GITHUB_PATH"
-      - name: Fetch Qt Base 6.4.1 for TSan
-        if: matrix.preset == 'linux-tsan'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: qt/qtbase
-          ref: 905755304a474c942346774d930b92e3665c1bab
-          path: build/qtbase
       - name: Instrument Qt Core synchronization for TSan
         if: matrix.preset == 'linux-tsan'
         run: |
-          env -u CMAKE_PREFIX_PATH cmake -G Ninja -S build/qtbase -B build/qt-tsan -DCMAKE_BUILD_TYPE=Release \
+          env -u CMAKE_PREFIX_PATH cmake -G Ninja -S "$RUNNER_TEMP/reference/source/qtbase-everywhere-src-6.12.1" -B build/qt-tsan -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DQT_BUILD_TESTS=OFF -DQT_BUILD_EXAMPLES=OFF -DFEATURE_gui=OFF -DFEATURE_icu=OFF \
             -DFEATURE_sanitize_thread=ON -DFEATURE_forkfd_pidfd=OFF \
             -DQT_HOST_PATH="$CMAKE_PREFIX_PATH" -DQT_FORCE_FIND_TOOLS=ON
           setarch "$(uname -m)" -R cmake --build build/qt-tsan --target Core
-      - name: Install Windows Qt and matching MinGW
-        if: runner.os == 'Windows'
-        shell: pwsh
-        working-directory: ${{ runner.temp }}
-        run: |
-          python -m aqt install-qt windows desktop 6.4.1 win64_mingw -O Qt --archives qtbase
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m aqt install-tool windows desktop tools_mingw90 qt.tools.win64_mingw900 -O Qt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $kit = Join-Path $env:RUNNER_TEMP 'Qt/6.4.1/mingw_64'
-          $compiler = Join-Path $env:RUNNER_TEMP 'Qt/Tools/mingw1120_64/bin'
-          Get-Item "$compiler/g++.exe", "$compiler/mingw32-make.exe"
-          "$kit/bin" >> $env:GITHUB_PATH
-          $compiler >> $env:GITHUB_PATH
-          "CMAKE_PREFIX_PATH=$kit" >> $env:GITHUB_ENV
-
       - name: Record build environment
         run: |
           mkdir -p build/ci
@@ -119,9 +101,10 @@ jobs:
             g++ --version
             if [[ "$PRESET" == linux-fuzz || "$PRESET" == linux-tsan ]]; then clang --version; fi
             qmake -query QT_VERSION
+            test "$(qmake -query QT_VERSION | tr -d '\r')" = 6.12.1
             if [[ "$RUNNER_OS" == Windows ]]; then
               mingw32-make --version
-              test "$(g++ -dumpfullversion)" = 11.2.0
+              test "$(g++ -dumpfullversion)" = 15.1.0
             else
               ninja --version
             fi
@@ -188,11 +171,35 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then program="build/windows-installed/bin/treemcp.exe"; fi
           python tests/check_sdk.py "$program" 2>&1 | tee build/ci/sdk.log
           python tests/check_ignore.py "$program" --git 2>&1 | tee build/ci/ignore.log
-      - name: Trace all tools from startup through shutdown
+      - name: Package the audited release candidate
+        if: endsWith(matrix.preset, '-release')
+        working-directory: build/${{ matrix.preset }}
+        run: |
+          version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' CMakeCache.txt | tr -d '\r')
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match project version $version" >&2
+            exit 1
+          fi
+          cpack --config CPackConfig.cmake
+      - name: Reproduce the archive and inventory in a fresh build tree
+        if: endsWith(matrix.preset, '-release')
+        run: |
+          cmake --preset "$PRESET" -B build/repeat -DTREEMCP_RELEASE_AUDIT=ON -DBUILD_TESTING=OFF \
+            "-DPython3_EXECUTABLE=$(python -c 'import sys; print(sys.executable)')"
+          cmake --build build/repeat
+          (cd build/repeat && cpack --config CPackConfig.cmake)
+          for asset in "build/$PRESET/packages"/treemcp-*; do
+            cmp "$asset" "build/repeat/packages/${asset##*/}"
+          done
+      - name: Trace the unpacked MCP server and CLI
         if: endsWith(matrix.preset, '-release')
         timeout-minutes: 5
         run: |
+          ctest --test-dir "build/$PRESET" -V -R '^workspace.filters$' | tee build/ci/filters.log
+          mkdir build/unpacked
           if [[ "$RUNNER_OS" == Windows ]]; then
+            (cd build/unpacked && cmake -E tar xf ../windows-release/packages/*.zip)
+            program=(build/unpacked/treemcp-*/bin/treemcp.exe)
             tracer="$RUNNER_TEMP/nttrace"
             mkdir -p "$tracer"
             for asset in NtTrace64.exe NtTrace.cfg; do
@@ -205,26 +212,18 @@ jobs:
           HASHES
             )
             echo "NtTrace v1.1" >> build/ci/environment.txt
-            objdump -p build/windows-installed/bin/treemcp.exe | grep 'DLL Name:' > build/ci/runtime-libraries.txt
-            python -B tests/check_process_trace.py build/windows-installed/bin/treemcp.exe build/ci/trace \
+            objdump -p "${program[0]}" | grep 'DLL Name:' > build/ci/runtime-libraries.txt
+            python -B tests/check_process_trace.py "${program[0]}" build/ci/trace \
               --nttrace "$tracer/NtTrace64.exe" | tee build/ci/trace.log
           else
             sudo apt-get update
             sudo apt-get install -y strace
             strace --version >> build/ci/environment.txt
-            ldd "build/$PRESET/treemcp" > build/ci/runtime-libraries.txt
-            python -B tests/check_process_trace.py "build/$PRESET/treemcp" build/ci/trace | tee build/ci/trace.log
+            (cd build/unpacked && cmake -E tar xf ../linux-release/packages/*.tar.gz)
+            program=(build/unpacked/treemcp-*/bin/treemcp)
+            ldd "${program[0]}" > build/ci/runtime-libraries.txt
+            python -B tests/check_process_trace.py "${program[0]}" build/ci/trace | tee build/ci/trace.log
           fi
-      - name: Package the audited release candidate
-        if: endsWith(matrix.preset, '-release')
-        working-directory: build/${{ matrix.preset }}
-        run: |
-          version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' CMakeCache.txt | tr -d '\r')
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "Tag $GITHUB_REF_NAME does not match project version $version" >&2
-            exit 1
-          fi
-          cpack --config CPackConfig.cmake
       - name: Save archive and SBOM
         if: endsWith(matrix.preset, '-release')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -286,7 +285,10 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then archive=(../packages/*.zip); else archive=(../packages/*.tar.gz); fi
           cmake -E tar xf "${archive[0]}"
           docker pull "$RUNTIME_IMAGE"
-          python ../scripts/check-package.py treemcp-*/ --image "$RUNTIME_IMAGE"
+          python ../scripts/check-package.py treemcp-*/ --archive "${archive[0]}" --image "$RUNTIME_IMAGE"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python -B ../tests/check_job_limits.py treemcp-*/bin/treemcp.exe
+          fi
       - name: Check packaged Linux isolation and resource limits
         if: runner.os == 'Linux'
         timeout-minutes: 3
@@ -306,13 +308,20 @@ jobs:
           pattern: package-*-release
           merge-multiple: true
           path: packages
-      - name: Hash both archives and both inventories
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+      - name: Hash both archives, inventories and versioned installers
         working-directory: packages
         run: |
           set -euo pipefail
           windows=(treemcp-*-win64.zip)
           base=${windows[0]%-win64.zip}
-          sha256sum -- "$base-win64.zip" "$base-Linux.tar.gz" "$base-win64.zip.cdx.json" "$base-Linux.tar.gz.cdx.json" > SHA256SUMS
+          cp ../source/scripts/install.ps1 "$base-install.ps1"
+          cp ../source/scripts/install.sh "$base-install.sh"
+          sha256sum -- "$base-win64.zip" "$base-Linux.tar.gz" "$base-win64.zip.cdx.json" "$base-Linux.tar.gz.cdx.json" \
+            "$base-install.ps1" "$base-install.sh" > SHA256SUMS
       - name: Sign the checksum manifest with the workflow identity
         id: attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4

@@ -88,8 +88,12 @@ bool searchOptions(const QCommandLineParser& parser, QJsonObject& request, QText
             diagnostics << "Use --" << flag << " with search OPERATION.\n";
             return false;
         }
-        const auto values = parser.values(flag);
         const auto key = QString::fromLatin1(option.field);
+        if (option.value == Value::Flag) {
+            request.insert(key, true);
+            continue;
+        }
+        const auto values = parser.values(flag);
         if (flag == "kind" && source != (key == "kind")) {
             continue;
         }
@@ -112,8 +116,6 @@ bool searchOptions(const QCommandLineParser& parser, QJsonObject& request, QText
             request.insert(key, items);
         } else if (option.value == Value::List) {
             request.insert(key, QJsonArray::fromStringList(values));
-        } else if (option.value == Value::Flag) {
-            request.insert(key, true);
         } else if (values.size() != 1) {
             diagnostics << "Use --" << flag << " once.\n";
             return false;

@@ -234,6 +234,8 @@ void Session::complete(const QJsonValue& id)
 QJsonObject Session::finishProjectCheck(const QJsonValue& id, ProjectResolution result, const Work& work)
 {
     const auto deliver = [&](QJsonObject reply) {
+        // Drop an unregistered directory handle before the client sees the reply.
+        result.emplace<std::monostate>();
         if (publish) {
             publish(Tools::wireLine(reply));
         }

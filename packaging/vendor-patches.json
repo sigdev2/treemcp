@@ -1,0 +1,7 @@
+{
+  "tree-sitter/lib/src/query.c": "430baad53cfb1525f0134ff7d3550b519bbec0ba64a49083722494334f1c5507",
+  "tree-sitter/lib/include/tree_sitter/api.h": "a5a13229e1d5c80e0b9380cf5bbdc5a0da70682f6ee9cb011a749b5a6d4800a4",
+  "tree-sitter-python/src/scanner.c": "0e9eec091e7a249300c62480b7c0bddb3ce691efa7793d5415db8dd0a9f78b34",
+  "tree-sitter-kotlin/src/scanner.c": "9714052ba1d3c6d92d87aae0d04d41c5a82b3a6e6ff5d31b057a1444a102580e",
+  "tree-sitter-swift/src/scanner.c": "d7d5f49e21a6b2749724000a0ff45e6d17902b0cb24d7968ccdd9cf3fbe9d6c0"
+}

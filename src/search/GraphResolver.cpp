@@ -148,16 +148,14 @@ private:
         }
     }
 
-    const PhpNamespace& phpNamespace() const
+    PhpNamespace phpNamespace() const
     {
         for (auto id = site.scope; id >= 0; id = index.scopes.at(id).parent) {
-            const auto names = index.phpNamespaces.constFind(id);
-            if (names != index.phpNamespaces.cend()) {
-                return *names;
+            if (index.phpNamespaces.contains(id)) {
+                return index.phpNamespaces.value(id);
             }
         }
-        static const PhpNamespace global;
-        return global;
+        return {};
     }
 
     void resolvePhp()

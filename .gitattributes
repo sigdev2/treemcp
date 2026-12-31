@@ -8,5 +8,7 @@
 *.md text eol=lf
 *.sh text eol=lf
 *.ps1 text eol=lf
+/scripts/install-qt.py text eol=lf
+/packaging/toolchain.sha256 text eol=lf
 /third_party/** -text
 /tests/fuzz/regressions/** -text

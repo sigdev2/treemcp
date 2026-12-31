@@ -4,15 +4,23 @@ The **TreeMCP 1.1.0** installers target the `v1.1.0` release. They install
 for your account and need no GitHub CLI or GitHub login. Before the release
 assets are published, [build from source](https://github.com/sigdev2/treemcp/blob/main/docs/development/build.md).
 
-Use the script from a trusted checkout of the tag or download it below
-into an empty directory you control. Review the script before running it.
-It contains the public key used to verify the release. An untrusted copy
-of the script could replace that key.
+Start from an independently authenticated copy of this guide or the
+reviewed release tag. Confirm the version and check for revoked keys with
+your distributor before downloading. A digest from the same untrusted
+download as the installer cannot authenticate it. You can also use the
+[workflow attestation](#verify-downloaded-packages) and the independently
+reviewed commit to authenticate the six checksums before running any script.
+Use an empty directory writable only by you. Stop on any error or mismatch.
 
 **Windows x64** · PowerShell
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/sigdev2/treemcp/v1.1.0/scripts/install.ps1 -OutFile install.ps1
+$ErrorActionPreference = 'Stop'
+$asset = 'treemcp-1.1.0-install.ps1'
+$expected = 'dc5c9f0c519cc3a4f275406c04d0bc12c8d479c20d51473c3d36c75aa2ca0af1'
+Invoke-WebRequest -UseBasicParsing "https://github.com/sigdev2/treemcp/releases/download/v1.1.0/$asset" -OutFile $asset
+if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $expected) { throw 'Installer mismatch' }
+Rename-Item -LiteralPath $asset -NewName install.ps1
 ```
 
 After review, run `.\install.ps1` in Windows PowerShell 5.1. It uses the
@@ -32,7 +40,11 @@ On unattended systems, install OpenSSL first. Without consent, a supported
 package manager or a working verifier, installation stops.
 
 ```bash
-curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/sigdev2/treemcp/v1.1.0/scripts/install.sh -o install.sh
+asset=treemcp-1.1.0-install.sh
+expected=56b5451ef7609f7d1533ffb957025c72cc725c9309c6df42c67fb15afd2a5389
+curl -q -fsSL --proto '=https' --proto-redir '=https' "https://github.com/sigdev2/treemcp/releases/download/v1.1.0/$asset" -o "$asset" &&
+  printf '%s  %s\n' "$expected" "$asset" | sha256sum --check --strict - &&
+  mv -- "$asset" install.sh
 ```
 
 After review, run `bash ./install.sh && export PATH="$HOME/.local/bin:$PATH"`.
@@ -119,10 +131,13 @@ PowerShell session. The Linux command adds `~/.local/bin` to the current shell's
 `PATH`. If that directory was missing, the installer also adds it to `~/.bashrc`
 and the active Bash login profile for future terminals.
 
-Run the installer from the target release tag to update, then restart
+Verify the new installer and its version using the current trusted guide
+before each update. Run that installer, then restart
 running clients. Repeating the same script checks the same version.
-Release directories are kept for running processes. To switch back, run the
-trusted installer for the previous signed release and restart the clients.
+Release directories are kept for running processes. If a release key is
+revoked, discard the affected installers and use the newly authenticated
+version. Old copies cannot detect revocation. Only roll back to a release
+that your distributor still trusts.
 On Linux, an absolute `XDG_DATA_HOME` replaces `~/.local/share`. An empty
 or relative value uses the default.
 You can remove older versions after restarting your clients. For a previous
@@ -167,10 +182,10 @@ This check works offline and leaves the installation unchanged.
 
 ### Check all release assets
 
-Put both archives, both `.cdx.json` software inventories, `SHA256SUMS`
-and `SHA256SUMS.sig` in a clean directory. Place a trusted copy of
+Put both archives, both `.cdx.json` software inventories, both versioned
+installer assets, `SHA256SUMS` and `SHA256SUMS.sig` in a clean directory. Place a trusted copy of
 `install.sh` beside them. In Bash with OpenSSL and GNU sha256sum, extract
-the pinned public key, check the 384-byte RSA signature and verify all four
+the pinned public key, check the 384-byte RSA signature and verify all six
 hashes.
 
 ```bash
@@ -181,7 +196,7 @@ sed -n '/^-----BEGIN CERTIFICATE-----$/,/^-----END CERTIFICATE-----$/p' install.
   sha256sum --check --strict SHA256SUMS
 ```
 
-Expect a verified signature and four lines ending in `OK`. Check that the
+Expect a verified signature and six lines ending in `OK`. Check that the
 filenames match version 1.1.0 before extracting the archive.
 
 For an independent check of the build workflow, also download
@@ -193,7 +208,8 @@ attestation support. Set `COMMIT` to the independently reviewed
 repo=sigdev2/treemcp
 gh attestation verify SHA256SUMS -R "$repo" --bundle SHA256SUMS.sigstore.json \
   --signer-workflow "$repo/.github/workflows/ci.yml" --source-ref refs/tags/v1.1.0 \
-  --source-digest "${COMMIT:?set expected commit}" --deny-self-hosted-runners
+  --source-digest "${COMMIT:?set expected commit}" --deny-self-hosted-runners &&
+  sha256sum --check --strict SHA256SUMS
 ```
 
 The matching SBOM identifies every packaged file, the target of each

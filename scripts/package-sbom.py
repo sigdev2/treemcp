@@ -66,7 +66,20 @@ def inventory(archive, destination, docdir, version):
         component["properties"] = properties(
             [("provider", record["component"]), ("provider-version", record.get("version", version))]
             + [("notice", n) for n in record["notices"]] + [("host-import", n) for n in record["host"]])
+        if "provider" in record:
+            component["externalReferences"] = [{"type": "distribution", "url": record["provider"]}]
+        if "purl" in record:
+            component["purl"] = record["purl"]
         graph[path] = []
+        for dep in record.get("embedded", []):
+            ref = f"{path}#{dep['name']}"
+            components.append({
+                "type": "library", "bom-ref": ref, "name": dep["name"], "version": dep["version"],
+                "purl": dep["purl"], "externalReferences": [{"type": "vcs", "url": dep["provider"]}],
+                "properties": properties([("embedded-in", path), ("qt-component", dep["source"])] +
+                                         [("patch", p) for p in dep.get("patches", [])] +
+                                         [("notice", n) for n in record["notices"]])})
+            graph[path].append(ref)
         for name in record["imports"]:
             if name not in record["host"]:
                 target, = [p for p in files if p.startswith(("bin/", "lib/")) and
@@ -74,6 +87,8 @@ def inventory(archive, destination, docdir, version):
                 graph[path].append(target)
         seen.add(path)
     for file in components:
+        if file["type"] != "file":
+            continue
         path = file["bom-ref"]
         if path.startswith(("bin/", "lib/")) and path not in seen:
             alias, = file["properties"]
@@ -99,6 +114,7 @@ def inventory(archive, destination, docdir, version):
             if files[n] != pinned[source]:
                 raise ValueError(f"Vendored notice mismatch {n}")
         component = {"type": "library", "bom-ref": name, "name": name, "version": dep["version"],
+                     "purl": "pkg:github/" + dep["repository"].split("github.com/")[1].lower() + "@" + dep["commit"],
                      "licenses": [{"license": {"id": dep["license"]}}],
                      "externalReferences": [{"type": "vcs", "url": dep["repository"] + "/tree/" + dep["commit"]}],
                      "properties": properties([("notice", n) for n in notices] +

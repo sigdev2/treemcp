@@ -1,0 +1,40 @@
+{
+  "icu": {
+    "runtime": {
+      "libicudata.so.73.2": "4f182a855296cf96d39f75c9028b12765a78fe6afff3d3781d633110525b7a8b",
+      "libicui18n.so.73.2": "a18e48266e59efff3ec872d9dc5cc99b776e180b8ede57269d354e6bc6595778",
+      "libicuuc.so.73.2": "b76380b2c15c8ff8b3c94576ac98b40d34fc0a091db4a89324d72e271c7699f0"
+    },
+    "sha256": "5e2f2e0016e4c3264a2eb38073e65f4a39b7aea8d48424e205551b3ac44c5937",
+    "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427icu-linux-Rhel8.6-x86_64.7z"
+  },
+  "linux": {
+    "runtime": {
+      "libQt6Core.so.6.12.1": "c18d2792c2317835f47d54356e43fd0233df81a2b2f3db106b4578cd699704f8"
+    },
+    "sbomSha256": "9df70dc6439f4d263ee07ff50371a243ec3edca7bd2865b1e6f00f0d66850ded",
+    "sha256": "4d788ab11c38af56f0d6fead23cf6e133e5fb9c8c31ffe41bfc1df2a21c1dc39",
+    "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.linux_gcc_64/6.12.1-0-202611180427qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z"
+  },
+  "mingw": {
+    "runtime": {
+      "libgcc_s_seh-1.dll": "a88b4c2051fc29fd4e95ac457d70f7ec6ee1e90a35acde96dcd6df9cfdb33337",
+      "libstdc++-6.dll": "3280dd6ac80e10611d8ff18f95b718008708f44b3313df9521d1ced5b239fe19",
+      "libwinpthread-1.dll": "065b5267445b1a3ac3cc95168ab922c4eb563fa2654d0dcfd3ee62e9428b9adb"
+    },
+    "sha256": "23250e2bb68d8e9a54170975d0027a405175c7ed01b397ffe72e2e89bfe00ed3",
+    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/tools_mingw1510/qt.tools.win64_mingw1510/15.1.0-202610271023mingw1510.7z"
+  },
+  "source": {
+    "sha256": "cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53",
+    "url": "https://download.qt.io/archive/qt/6.12/6.12.1/submodules/qtbase-everywhere-src-6.12.1.tar.xz"
+  },
+  "windows": {
+    "runtime": {
+      "Qt6Core.dll": "175105ef7323d04891e54f3fc4fa8ac73d7b53a5d051eee799cad103603e2b10"
+    },
+    "sbomSha256": "a358d210bbb1f7e71e280f69bad1f7fe5b1a7c3c69f9a4c70e7ee8d077e52256",
+    "sha256": "3331d18efd754166872246e04e32e25809f748a487f04cf2ca3d7d37945e21ae",
+    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_mingw/qt.qt6.6121.win64_mingw/6.12.1-0-202611180427qtbase-Windows-Windows_11_24H2-Mingw-Windows-Windows_11_24H2-X86_64.7z"
+  }
+}

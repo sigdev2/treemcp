@@ -7,7 +7,7 @@ process is used by the executable. Development scripts are separate from runtime
 Use the [dependency lock](../../third_party/dependencies.lock.json) for the exact
 revisions, licenses and local changes to yyjson, Tree-sitter and the grammars.
 The build uses generated parsers from these revisions. TypeScript and TSX share
-an upstream revision and scanner header. The reference Qt Core kit is 6.4.1.
+an upstream revision and scanner header. The reference Qt Core kit is 6.12.1.
 [SHA256SUMS](../../third_party/SHA256SUMS) covers the entire vendored subset.
 On every configuration CMake
 checks the hashes and rejects missing, unlisted or duplicate files.
@@ -23,6 +23,10 @@ The Kotlin scanner accepts the closing brace after the last member of a
 single-line class. The lock records this local change. The self-check
 loads each grammar, parses an example, checks the capture boundaries
 and rejects an invalid node type.
+
+Every generated grammar uses `TREE_SITTER_REUSE_ALLOCATOR`. Python and Swift
+also have small local changes to route direct scanner state allocations
+through the Tree-sitter allocator. See [parser limits](architecture.md#admission-and-resource-accounting).
 
 Local Tree-sitter changes preserve parent constraints when matching wildcard
 roots, retain every negated field assertion, recognize the full `MISSING`
@@ -45,12 +49,36 @@ and hashes for the final checked-in bytes.
 Review the diff and run both platform builds and grammar tests. Never replace an
 exact revision with a moving branch or silently bypass a checksum failure.
 
+Run `python -B scripts/check-upstream.py build/upstream` with Git and a
+private cache. The first run fetches missing commits. The checker verifies
+Git objects, the upstream file selection and each local change. Review the
+byte-level unified diff for each changed file and update its SHA-256 in
+[vendor-patches.json](../../packaging/vendor-patches.json) together with
+the lock description. CI rejects missing, extra or altered patches.
+
 The vendored components carry MIT licenses. Qt retains its own upstream licensing
 terms; the project's MIT license does not replace them. Release bundles must carry
 the applicable Qt/compiler notices and a generated SBOM. The lock file is provenance
 metadata, not a complete release SBOM.
 
 ## Reference package audit
+
+| Target | Build environment | Runtime baseline |
+| --- | --- | --- |
+| Windows x64 | Windows Server 2022 CI, Qt 6.12.1 MinGW, GCC 15.1.0 | Windows x64 system DLLs, bundled GCC and winpthreads DLLs |
+| Linux x86-64 | Ubuntu 22.04, GCC 11, Qt 6.12.1 gcc_64, Ninja | glibc 2.35 and loader, bundled ICU 73.2 and Ubuntu libraries |
+
+The [installer for the build kit](../../scripts/install-qt.py) uses Python's
+standard library and CMake from the build host. Review it with the source
+commit. Both workflows check the [downloader and lock hashes](../../packaging/toolchain.sha256)
+before execution. Update these after reviewing the corresponding changes.
+There is no separate downloader package or pip dependency tree.
+The [archive lock](../../packaging/toolchain.json) covers both Qt Base kits,
+MinGW, ICU, the TSan source archive, both Qt Base inventories and the native
+kit runtimes. For an update compare Qt's published SHA-256 files with the
+bytes obtained from another listed mirror. Review inventory changes, source
+patches and notices before accepting the new pins. The installer verifies
+the complete selected set before extracting any member.
 
 For the audited Release presets, CPack reads the import table of the executable
 and every bundled DLL or ELF library. Each library must match the bytes in the
@@ -65,15 +93,16 @@ the archive and records upstream revisions and local changes in the SBOM.
 
 | Provider | Identification and notices |
 | --- | --- |
-| Qt Core | Reference 6.4.1 kit, Qt Core third-party attributions (including embedded PCRE2), LGPLv3 and GPLv3 texts. [Qt Base source](https://download.qt.io/archive/qt/6.4/6.4.1/submodules/) |
+| Qt Core | Reference 6.12.1 kit, Core third-party attributions including PCRE2 10.49 and Windows zlib 1.4, LGPLv3 and GPLv3 texts. [Qt Base source](https://download.qt.io/archive/qt/6.12/6.12.1/submodules/) |
 | MinGW runtime | GCC and C++ runtime DLLs, winpthreads and the statically linked MinGW runtime carry the corresponding kit notices and GCC Runtime Library Exception. Qt distributes its own copies of the DLLs. The audit compares both providers. |
-| Linux Qt kit | The three ICU 56.1 libraries share the [upstream ICU notice](https://github.com/unicode-org/icu/blob/release-56-1/icu4c/license.html). |
-| Ubuntu runtime | GLib and GThread, PCRE, zlib, libgcc and libstdc++ map to the installed Debian package revision and its copyright file. |
+| Linux Qt kit | The three ICU 73.2 libraries share the [upstream ICU notice](https://github.com/unicode-org/icu/blob/release-73-2/icu4c/LICENSE). |
+| Ubuntu runtime | GLib and GThread, PCRE, zlib, zstd, libgcc and libstdc++ map to the installed Debian package revision and its copyright file. |
 | Host | Linux uses the x86-64 ELF interpreter and glibc. Windows supplies the imported system DLLs and API sets. The per-file list is in the SBOM and in the archive's `runtime/libraries.json`. |
 
-The two Qt license texts come from the Qt Base 6.4.1 `LICENSES` directory.
-The Qt Core attribution text collects the third-party runtime notices from
-the documentation shipped for that version. Regenerate and review these
-notices when changing the kit. The packaging audit checks runtime provenance
-and the dependency closure. Reassess applicable upstream advisories for each
-release candidate.
+The two Qt license texts come from the Qt Base `LICENSES` directory.
+The Core notice collects the applicable `qt_attribution.json` entries and
+license texts. Regenerate and review these notices when changing the kit.
+The CycloneDX graph includes the provider's embedded Core components and
+PCRE2's SLJIT attribution. Check the extracted package and its sidecar with
+`python -B scripts/check-package.py <root> --archive <archive>`.
+Repeat the [advisory and runtime review](hardening.md) for each candidate.

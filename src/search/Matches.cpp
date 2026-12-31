@@ -46,7 +46,12 @@ void installParseBudget()
 {
     ts_set_allocator(
         [](size_t size) { return account(std::malloc(size), size); },
-        [](size_t n, size_t size) { return account(std::calloc(n, size), n * size); },
+        [](size_t n, size_t size) {
+            if (n && size > std::numeric_limits<size_t>::max() / n) {
+                std::abort();
+            }
+            return account(std::calloc(n, size), n * size);
+        },
         [](void* ptr, size_t size) { return account(std::realloc(ptr, size), size); },
         std::free);
 }
@@ -124,7 +129,8 @@ ParsedTree parseTree(const QByteArray& source, const TSLanguage* language, const
         tree.reset();
         return { std::move(tree), QStringLiteral("Source exceeds parser allocation budget") };
     }
-    if (!tree) {
+    if (!tree || stop.requested()) {
+        tree.reset();
         return { std::move(tree), QStringLiteral("Cannot parse source") };
     }
     // A successful parse resets the pinned runtime, including the external

@@ -108,14 +108,18 @@ QString readPredicate(
             return QStringLiteral("Predicate capture is not bound by this pattern");
         }
     }
-    Predicate predicate { steps[1].value_id, name == "not-eq?", {}, {} };
+    Predicate predicate { steps[1].value_id, name == "not-eq?", {}, {}, {} };
     for (size_t i = 2; i < steps.size(); ++i) {
         if ((i & STOP_CHECK_MASK) == 0 && stop.requested()) {
             return {};
         }
         const auto& step = steps[i];
         if (step.type == TSQueryPredicateStepTypeString) {
-            predicate.literals.insert(literal(query, step.value_id));
+            if (steps.size() == 3) {
+                predicate.singleLiteral = literal(query, step.value_id);
+            } else {
+                predicate.literals.insert(literal(query, step.value_id));
+            }
         } else if (!anyOf) {
             predicate.otherCapture = step.value_id;
         } else {
@@ -155,7 +159,7 @@ bool Predicate::accepts(const TSQueryMatch& match, QByteArrayView source, const 
                 return false;
             }
         } else {
-            const bool found = literals.size() == 1 ? *value == *literals.cbegin() : literals.contains(*value);
+            const bool found = literals.isEmpty() ? *value == singleLiteral : literals.contains(*value);
             if (found == negated) {
                 return false;
             }

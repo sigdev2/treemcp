@@ -59,6 +59,64 @@ def check_contents(doc, windows):
         raise ValueError(f"Unexpected files: {sorted(actual - expected)}, missing: {sorted(expected - actual)}")
 
 
+def check_inventory(root, archive):
+    bom = json.loads(archive.with_name(archive.name + ".cdx.json").read_bytes())
+    if (bom["bomFormat"], bom["specVersion"]) != ("CycloneDX", "1.5"):
+        raise ValueError("Unexpected inventory format")
+    application = bom["metadata"]["component"]
+    if application["name"] != archive.name or application["hashes"] != [
+            {"alg": "SHA-256", "content": sha256(archive.read_bytes()).hexdigest()}]:
+        raise ValueError("Archive digest does not match inventory")
+    components = {c["bom-ref"]: c for c in bom["components"]}
+    if len(components) != len(bom["components"]):
+        raise ValueError("Duplicate component")
+    graph = {d["ref"]: d["dependsOn"] for d in bom["dependencies"]}
+    actual = {p.relative_to(root).as_posix(): sha256(p.read_bytes()).hexdigest()
+              for p in root.rglob("*") if p.is_file()}
+    files = {key for key, c in components.items() if c["type"] == "file"}
+    if files != actual.keys() or files != set(graph[application["bom-ref"]]):
+        raise ValueError("Unexpected archive inventory")
+    for path, digest in actual.items():
+        if components[path]["hashes"] != [{"alg": "SHA-256", "content": digest}]:
+            raise ValueError(f"Incorrect SHA-256 for {path}")
+    windows = archive.name.endswith(".zip")
+    qt = "bin/Qt6Core.dll" if windows else "lib/libQt6Core.so.6.12.1"
+    lock = json.loads((CHECKOUT / "packaging/toolchain.json").read_bytes())
+    for part in (("windows", "mingw") if windows else ("linux", "icu")):
+        for name, digest in lock[part]["runtime"].items():
+            if actual[("bin/" if windows else "lib/") + name] != digest:
+                raise ValueError(f"Incorrect reference runtime {name}")
+    runtime = json.loads((root / "share/doc/treemcp/runtime/libraries.json").read_bytes())
+    expected = {f"{qt}#{entry['name']}": entry for entry in runtime[qt]["embedded"]}
+    if expected.keys() != {key for key in graph[qt] if components[key]["type"] == "library"}:
+        raise ValueError("Embedded Qt components differ from the package inventory")
+    for key, entry in expected.items():
+        c = components[key]
+        props = c["properties"]
+        patches = [p["value"] for p in props if p["name"] == "treemcp:patch"]
+        if (any(c[field] != entry[field] for field in ("name", "version", "purl"))
+                or c["externalReferences"] != [{"type": "vcs", "url": entry["provider"]}]
+                or {"name": "treemcp:qt-component", "value": entry["source"]} not in props
+                or patches != entry.get("patches", [])):
+            raise ValueError(f"Inconsistent embedded Qt component {key}")
+    linked = {components[key]["name"]: components[key] for key in graph[qt]}
+    for name, version in (("PCRE2", "10.49"), ("pcre2-sljit", "10.49"), ("zlib", "1.4")):
+        if name == "zlib" and not windows:
+            if name in linked or "lib/libz.so.1" not in graph[qt]:
+                raise ValueError("Expected external zlib")
+            target, = graph["lib/libz.so.1"]
+            if (runtime[target]["component"] != "zlib1g"
+                    or not components[target]["purl"].startswith("pkg:deb/ubuntu/zlib1g@")
+                    or components[target]["purl"] != runtime[target]["purl"]):
+                raise ValueError("Expected an Ubuntu zlib package identifier")
+            continue
+        c = linked[name]
+        if (c["version"] != version or not c["purl"].startswith("pkg:github/") or not c["externalReferences"]
+                or (name != "pcre2-sljit" and not any(p["name"] == "treemcp:patch" for p in c["properties"]))):
+            raise ValueError(f"Incomplete embedded component {name}")
+    print(f"Verified {len(actual)} archive files and Qt Core dependency records")
+
+
 def check(root, image):
     windows = sys.platform == "win32"
     doc = Path("share/doc/treemcp")
@@ -85,10 +143,14 @@ def check(root, image):
         prefix = ["docker", "run", "--rm", "-i", "--network", "none",
                   "--volume", f"{root}:{runtime}:ro", "--volume", f"{workspace}:{mounted}:ro",
                   "--workdir", str(runtime)]
+        if not windows:
+            prefix += ["--env", "LANG=C.UTF-8"]
         workspace = mounted
     else:
         env = {k: v for k, v in env.items() if k.upper() in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME")}
         env["PATH"] = str(Path(env["SYSTEMROOT"]) / "System32") if "SYSTEMROOT" in env else ""
+        if not windows:
+            env["LANG"] = "C.UTF-8"
     exe = runtime / "bin" / ("treemcp.exe" if windows else "treemcp")
     command = prefix + (["--entrypoint", str(exe), image] if image else [str(exe)])
 
@@ -293,5 +355,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--image", help="Run the executable inside this native runtime-only Docker image")
+    parser.add_argument("--archive", type=Path, help="verify the archive, its CycloneDX inventory and extracted files")
     options = parser.parse_args()
+    if options.archive:
+        check_inventory(options.root.resolve(), options.archive)
     check(options.root.resolve(), options.image)

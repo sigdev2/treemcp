@@ -52,6 +52,7 @@ void DeclarationSelector::consider(
     if ((start < 0 || declaration.start_byte == static_cast<uint32_t>(start)) &&
         (target == qualified || target == local))
     {
+        selected = id; // Fast path when there is exactly one candidate and no signature filter.
         collision |= offsets.contains(declaration.start_byte);
         offsets.insert(declaration.start_byte, { id, qualified });
     }
@@ -71,7 +72,6 @@ void DeclarationSelector::resolve(
         if (item.collision) {
             item.offsets.clear();
         } else if (item.offsets.size() == 1 && item.signature.isEmpty()) {
-            item.selected = item.offsets.cbegin().value().id;
             item.matches = 1;
             item.offsets.clear();
         } else {

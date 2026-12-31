@@ -29,6 +29,7 @@ foreach(grammar cpp python c rust javascript typescript tsx go java ruby kotlin 
     if(EXISTS "${grammar_dir}/scanner.c")
         target_sources(tree_sitter_${grammar} PRIVATE "${grammar_dir}/scanner.c")
     endif()
+    target_compile_definitions(tree_sitter_${grammar} PRIVATE TREE_SITTER_REUSE_ALLOCATOR)
     list(APPEND grammar_targets tree_sitter_${grammar})
     target_include_directories(tree_sitter_${grammar} SYSTEM PRIVATE "${grammar_dir}")
 endforeach()

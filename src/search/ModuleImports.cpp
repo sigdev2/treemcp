@@ -320,7 +320,7 @@ void Index::provide(const QString& key)
 
 QString Index::collect(TSNode root, QByteArrayView source, const QString& path, const QString& language)
 {
-    files.append({ path, language, {} });
+    files.append(File { path, language, {} });
     provide("file:" + path);
     if (scriptLanguage(language)) {
         provide("script:" + stem(path));

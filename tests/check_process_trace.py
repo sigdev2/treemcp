@@ -1,18 +1,22 @@
 """Trace all MCP tools, including workspace selection and release, in the read-only fixture."""
 
 import argparse
+import json
+import subprocess
+import tempfile
 from pathlib import Path
 import os
 import re
 
-from check_read_only import drop_write_override, exercise
+from check_read_only import drop_write_override, exercise, read_only
+from check_symbols import FIXTURES
 
 
 EXPECTED_READS = 19  # Fourteen symbol searches, one syntax tree and two pairs of single and batch searches.
 WRITE_CHUNK = 16 * 1024  # StdioServer::writeChunk splits large replies such as tools/list.
 
 
-def linux_trace(directory, sizes):
+def linux_trace(directory, sizes, expected_reads):
     # strace filters file, descriptor, network and process calls. An unfamiliar call in
     # those classes needs review before a new runtime can qualify.
     reads = images = 0
@@ -37,7 +41,8 @@ def linux_trace(directory, sizes):
             elif call in ("open", "openat", "openat2"):
                 assert not re.search(r"O_(WRONLY|RDWR|CREAT|TRUNC|TMPFILE|APPEND)\b", line), line
             elif call in ("mmap", "mprotect"):
-                assert not ("PROT_WRITE" in line and "PROT_EXEC" in line), line
+                if "PROT_EXEC" in line:
+                    assert call == "mmap" and "PROT_WRITE" not in line and "MAP_ANONYMOUS" not in line, line
                 assert not ("PROT_WRITE" in line and "MAP_SHARED" in line and "MAP_ANONYMOUS" not in line), line
             elif call == "fcntl":
                 assert re.search(r", F_(GETFD|SETFD|GETFL|DUPFD_CLOEXEC)\b", line), line
@@ -54,23 +59,34 @@ def linux_trace(directory, sizes):
                 writes.append(int(line.rsplit(" = ", 1)[1]))
             else:
                 raise AssertionError(line)
-    assert images == 1 and reads == EXPECTED_READS and writes == sizes, (images, reads, writes, sizes)
+    assert images == 1 and reads == expected_reads and writes == sizes, (images, reads, writes, sizes)
 
 
-def windows_trace(path, sizes):
+def windows_trace(path, sizes, expected_reads):
     lines = path.read_text(errors="replace").splitlines()
     processes = [line for line in lines if re.match(r"Process \d+ starting", line)]
     assert len(processes) == 1 and lines[-1] == processes[0].split(" starting")[0] + " exit code: 0"
     writes = []
+    images = {int(addr, 16) for line in lines for addr in re.findall(r"Loaded DLL at (\w+)", line)}
     output_handles = set()
     fixture_handles = set()
     reads = 0
     for line in lines:
         call = line.partition("(")[0]
         if call in ("NtAllocateVirtualMemory", "NtProtectVirtualMemory"):
-            # PAGE_EXECUTE_READWRITE, including combinations with modifier flags.
+            # Reject executable private allocations and writable executable protections.
             protection = re.search(r"(?:flProtect|NewProtect)=(\w+)", line)
-            assert protection and (int(protection[1], 0) & 0xff) != 0x40, line
+            assert protection, line
+            flags = int(protection[1], 0) & 0xff
+            assert flags not in (0x10, 0x20, 0x40, 0x80), line
+        elif call in ("NtCreateSection", "NtMapViewOfSection"):
+            flags = int(re.search(r", Protect=(\w+)", line)[1], 0) & 0xff
+            if flags in (0x10, 0x20, 0x40, 0x80):
+                if call == "NtCreateSection":
+                    assert flags == 0x10 and "Attributes=0x01000000" in line, line  # SEC_IMAGE
+                else:
+                    address = re.search(r"BaseAddress=\w+ \[(\w+)\]", line)
+                    assert flags == 0x80 and address and int(address[1], 16) in images, line
         elif call in ("NtOpenFile", "NtCreateFile"):
             name = re.search(r'ObjectAttributes=(?:\w+:)?"([^"]*)"', line)[1].lower()
             assert "project-probe-" not in name, line
@@ -91,7 +107,7 @@ def windows_trace(path, sizes):
             if name == "acceptance_fixture.py" and line.endswith(" => 0"):
                 fixture_handles.add(re.search(r"FileHandle=\w+ \[(\w+)\]", line)[1])
         elif call == "NtClose":
-            fixture_handles.discard(re.search(r"Handle=(\w+)", line)[1])
+            fixture_handles.discard(re.search(r"Handle=(-?\w+)", line)[1])
         elif call == "NtReadFile":
             handle = re.search(r"FileHandle=(\w+)", line)[1]
             if handle in fixture_handles and "[0/0x15]" in line and line.endswith(" => 0"):
@@ -112,7 +128,7 @@ def windows_trace(path, sizes):
         elif call.startswith("Nt") and call.endswith("File"):
             assert call.startswith("NtQuery"), line
     # Match every native write on one handle to the frames received through the stdout pipe.
-    assert reads == EXPECTED_READS and len(output_handles) == 1 and writes == sizes, (reads, writes, sizes)
+    assert reads == expected_reads and len(output_handles) == 1 and writes == sizes, (reads, writes, sizes)
 
 
 def main():
@@ -121,29 +137,69 @@ def main():
     parser.add_argument("directory", type=Path, help="new evidence directory")
     parser.add_argument("--nttrace", type=Path, help="NtTrace64.exe v1.1 beside NtTrace.cfg")
     args = parser.parse_args()
+    if not __debug__:
+        raise RuntimeError("Tracing requires Python assertions")
+    if os.name == "nt" and not args.nttrace:
+        parser.error("Windows tracing requires --nttrace")
+    program = args.program.resolve()
     directory = args.directory.resolve()
     directory.mkdir(parents=True)
-    if os.name == "nt":
-        if not args.nttrace:
-            parser.error("Windows tracing requires --nttrace")
-        tracer = args.nttrace.resolve()
-        path = directory / "native.log"
-        prefix = [tracer, "-config", tracer.with_name("NtTrace.cfg"), "-hd", "-out", path]
-    else:
-        prefix = ["strace", "-ff", "-yy", "-s", "256", "-e", "trace=%file,%desc,%network,%process,mmap,mprotect",
-                  "-o", directory / "strace"]
-    # A release binary must ignore the profiler even with a writable destination.
     os.environ["TREEMCP_SEARCH_PROFILE_DIR"] = str(directory)
-    os.environ["QT_ENABLE_REGEXP_JIT"] = "1"  # The binary must override its parent before the first glob.
-    frames = exercise(args.program.resolve(), prefix)
-    assert not list(directory.glob("*.jsonl")), "Release binary wrote a search profile"
-    sizes = [min(WRITE_CHUNK, size - offset) for size in frames for offset in range(0, size, WRITE_CHUNK)]
-    if os.name == "nt":
-        windows_trace(path, sizes)
-    else:
-        linux_trace(directory, sizes)
-    print(f"{os.name}: one server, {EXPECTED_READS} fixture reads, {len(sizes)} protocol writes, "
-          "zero filesystem mutations, child processes or network activity in trace")
+    os.environ["QT_ENABLE_REGEXP_JIT"] = "1"
+
+    def trace(label, reads, run):
+        folder = directory / label
+        folder.mkdir()
+        if os.name == "nt":
+            tracer = args.nttrace.resolve()
+            path = folder / "native.log"
+            prefix = [tracer, "-config", tracer.with_name("NtTrace.cfg"), "-hd", "-out", path]
+        else:
+            prefix = ["strace", "-ff", "-yy", "-s", "256", "-e", "trace=%file,%desc,%network,%process,mmap,mprotect",
+                      "-o", folder / "strace"]
+        sizes = run(prefix)
+        if os.name == "nt":
+            windows_trace(path, sizes, reads)
+        else:
+            linux_trace(folder, sizes, reads)
+        assert not list(directory.rglob("*.jsonl")), "Release binary wrote a search profile"
+        print(f"{label}: one process, {reads} fixture reads, {len(sizes)} writes to stdout")
+
+    def server(prefix):
+        frames = exercise(program, prefix)
+        return [min(WRITE_CHUNK, size - offset) for size in frames for offset in range(0, size, WRITE_CHUNK)]
+
+    trace("mcp", EXPECTED_READS, server)
+    with tempfile.TemporaryDirectory() as temp:
+        cwd = Path(temp)
+        root = cwd / "workspace"
+        root.mkdir()
+        source = root / "acceptance_fixture.py"
+        contents = b"def expected(): pass\n"
+        source.write_bytes(contents)
+
+        def cli(label, command, arguments, reads):
+            def run(prefix):
+                result = subprocess.run([*prefix, program, "--workspace-root", root, *command], cwd=cwd,
+                                        input=json.dumps(arguments).encode() if arguments else b"",
+                                        capture_output=True, timeout=30, check=True)
+                reply = json.loads(result.stdout)
+                if reads:
+                    assert b"expected" in result.stdout, reply
+                else:
+                    assert reply["nodes"] and not reply["hasSyntaxErrors"], reply
+                return [len(result.stdout)]
+            trace("cli-" + label, reads, run)
+
+        with read_only(cwd, root, source):
+            for language, (_, example, *_) in FIXTURES.items():
+                cli(language, ["call", "syntax_tree", "--args", "-"],
+                    dict(language=language, source=example, maxDepth=1), 0)
+            cli("filter", ["call", "structural_search", "--args", "-"],
+                dict(language="python", paths=["."], include=["*.py"], query="(identifier) @name"), 1)
+            cli("flags", ["search", "outline", "--file", source.name], None, 1)
+        assert set(cwd.rglob("*")) == {root, source} and source.read_bytes() == contents
+    print(f"{os.name}: no observed persistent writes, child processes, network activity or writable executable memory")
 
 
 if __name__ == "__main__":

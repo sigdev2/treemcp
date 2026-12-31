@@ -514,7 +514,9 @@ def check_project_lifetime(driver, root):
                 assert result["isError"] and "absolute projectRoot" in result["content"][0]["text"], result
 
     for action in ("cancel", "deadline", "registration-failure"):
-        with probe(driver, root, "project-ready", 2) as ((send, receive, request), gate, child):
+        # The next project check must queue behind the gated worker. With a
+        # second worker its replies could overtake the cancelled check.
+        with probe(driver, root, "project-ready", 1) as ((send, receive, request), gate, child):
             for directory in fill:
                 checked_project(request, directory)
             inspect = send("tools/call", project_params(a),

@@ -35,6 +35,7 @@ struct Predicate {
     uint32_t capture;
     bool negated;
     std::optional<uint32_t> otherCapture;
+    QByteArrayView singleLiteral;
     QSet<QByteArrayView> literals;
 
     bool accepts(const TSQueryMatch& match, QByteArrayView source, const SearchStop& stop) const;
