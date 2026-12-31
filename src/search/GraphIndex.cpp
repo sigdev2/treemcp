@@ -10,6 +10,10 @@ using namespace ModulePaths;
 QString Site::lookupName(const QString& language) const
 {
     const auto name = parentheses ? spelling.sliced(parentheses, spelling.size() - 2 * parentheses) : spelling;
+    if (language == "ruby" && name.contains("::")) {
+        auto path = name.startsWith("::") ? name.mid(2) : name;
+        return path.replace("::", ".");
+    }
     return language == "php" ? phpKey(phpName(name).replace("::", ".")) : name;
 }
 

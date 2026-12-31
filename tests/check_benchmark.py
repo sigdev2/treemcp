@@ -101,6 +101,12 @@ def check_serialization(executable):
             reply, _ = receive()
             item, = reply["result"]["structuredContent"]["items"]
             assert reply["id"] == dense_id and item["truncated"] and len(item["matches"]) == 1
+            dense["arguments"]["queries"][0]["query"] = "(identifier)"
+            empty_id = send("tools/call", dense)
+            reply, _ = receive()
+            item, = reply["result"]["structuredContent"]["items"]
+            assert reply["id"] == empty_id and item["truncated"] and len(item["matches"]) == 1
+            assert not item["matches"][0]["captures"]
             sparse = {"paths": ["one.py"], "maxTotalMatches": 1,
                       "queries": [{**spec, "id": str(i)} for i in range(16)]}
             sparse_id = send("tools/call", {"name": "batch_search", "arguments": sparse})
@@ -129,17 +135,18 @@ def check_serialization(executable):
             assert free_sample["batchReceivedClientNs"] <= free_sample["pingSentClientNs"]
         events = [json.loads(line) for f in root.glob("*.jsonl") for line in f.read_text().splitlines()]
         # Single encodes the entry and text content. Batch encodes the empty
-        # envelope twice, the entry and its quoted text once each, then the final text content.
-        for ident, expected_calls in zip(sizes, (2, 5)):
+        # envelope twice, the entry once and the final text content.
+        for ident, expected_calls in zip(sizes, (2, 4)):
             finished, = [r for r in events if r.get("id") == ident and r["event"] == "finished"]
             wire, = [r for r in events if r.get("id") == ident and r["event"] == "wireSerialize"]
             assert finished["phases"]["serialize"]["calls"] == expected_calls, finished
             assert wire["bytes"] == sizes[ident] and wire["ns"] >= 0 and wire["preparedInWorker"], wire
-        phases, = [r["phases"] for r in events if r.get("id") == dense_id and r["event"] == "finished"]
-        # After the first buffer flush, later byte ranges cannot displace the first hit.
-        assert 1 <= phases["batchCopy"]["calls"] <= 65, phases
-        assert [phases[name]["calls"] for name in ("batchInsert", "batchEvict")] == [1, 0]
-        assert phases["compileNative"]["calls"] == phases["compilePostprocess"]["calls"] == 1
+        for ident in (dense_id, empty_id):
+            phases, = [r["phases"] for r in events if r.get("id") == ident and r["event"] == "finished"]
+            # Neither later byte ranges nor duplicate empty matches displace the first hit.
+            assert 1 <= phases["batchCopy"]["calls"] <= 65, phases
+            assert [phases[name]["calls"] for name in ("batchInsert", "batchEvict")] == [1, 0]
+            assert phases["compileNative"]["calls"] == phases["compilePostprocess"]["calls"] == 1
         sparse_phases, = [r["phases"] for r in events if r.get("id") == sparse_id and r["event"] == "finished"]
         assert sparse_phases["batchCopy"]["calls"] == 1, sparse_phases
         limited, = [r["phases"] for r in events if r.get("id") == limited_id and r["event"] == "finished"]

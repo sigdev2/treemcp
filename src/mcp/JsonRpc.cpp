@@ -155,7 +155,8 @@ Decoded decode(QByteArrayView frame)
     {
         return std::monostate {};
     }
-    return Request { id, method.toString(), object.value("params") };
+    // Queued string IDs must not keep the full JSON envelope alive after validation.
+    return Request { id.isString() ? QJsonValue(id.toString()) : id, method.toString(), object.value("params") };
 }
 
 std::optional<QJsonObject> decodeObject(QByteArrayView input)

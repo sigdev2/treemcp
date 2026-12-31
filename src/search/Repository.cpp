@@ -127,7 +127,16 @@ QString Repository::collect(TSNode root, const QByteArray& source, const QString
             (language == "java" || language == "kotlin") && !file.domain.isEmpty() ? file.domain + "." : QString();
         const auto error = visitDeclarations(root, source, options, index.stop, [&](const Declaration& decl) {
             ++file.declarations;
-            if (named) {
+            if (language == "php") {
+                if (decl.kind == "function" && !decl.member) {
+                    index.provide("php:function:" + ModulePaths::phpKey(decl.qualified));
+                } else if (
+                    decl.kind == "class" || decl.kind == "interface" || decl.kind == "trait" || decl.kind == "enum" ||
+                    decl.kind == "namespace")
+                {
+                    index.provide("php:" + ModulePaths::phpKey(decl.qualified));
+                }
+            } else if (named) {
                 index.provide(language + ":" + prefix + decl.qualified);
             }
             if (mapping && decl.kind == "function" && !ts_node_is_null(decl.body) &&

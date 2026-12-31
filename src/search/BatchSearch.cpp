@@ -194,14 +194,14 @@ struct Batch {
         return nullptr;
     }
 
-    using Prefix = std::tuple<Item*, QByteArray, std::pair<uint32_t, uint32_t>, uint16_t>;
+    using Prefix = std::tuple<Item*, QByteArray, std::pair<uint32_t, uint32_t>, uint16_t, bool>;
 
     // Called under mutex. Other workers can only tighten a full item's or batch's boundary.
     std::optional<Prefix> cutoffFor(Item& item)
     {
         if (Item* overflow = overflowItem(item)) {
             const auto& last = *overflow->best.rbegin();
-            return Prefix { overflow, last.pathBytes, firstRange(last), last.pattern };
+            return Prefix { overflow, last.pathBytes, firstRange(last), last.pattern, !last.captures.empty() };
         }
         return std::nullopt;
     }
@@ -250,8 +250,11 @@ struct Batch {
                 const auto node = match.captures[0].node;
                 range = { ts_node_start_byte(node), ts_node_end_byte(node) };
             }
-            // Equal prefixes still need the full ordered-capture comparison.
-            return std::tie(item, path, range, match.pattern_index) > *cutoff;
+            // Equal empty capture lists are identical. A zero-width capture
+            // at byte zero shares their range but sorts after the empty list.
+            const bool captured = match.capture_count != 0;
+            const auto prefix = std::tie(item, path, range, match.pattern_index, captured);
+            return captured ? prefix > *cutoff : prefix >= *cutoff;
         }
 
         void flush(Item& item)
@@ -380,14 +383,21 @@ struct Batch {
         }
     }
 
-    QJsonObject metadata() const
+    QJsonObject metadata(qsizetype& truncatedItems) const
     {
         QJsonArray entries;
+        const bool expired = stop.requested();
+        bool incomplete = scopeIncomplete || expired;
         for (const auto& item : items) {
+            // Start with the actual flags for an empty prefix. Only completing
+            // a whole item can turn its truncation flag back to false.
+            const bool omitted = item.truncated || !item.best.empty();
+            truncatedItems += omitted;
+            incomplete |= item.incomplete;
             QJsonObject entry { { "id", item.id },
                                 { "matches", QJsonArray {} },
-                                { "incomplete", item.incomplete },
-                                { "truncated", item.truncated },
+                                { "incomplete", item.incomplete || scopeIncomplete || expired },
+                                { "truncated", omitted },
                                 { "hasSyntaxErrors", item.syntaxErrors } };
             if (!item.error.isEmpty()) {
                 entry.insert("error", item.error);
@@ -400,9 +410,9 @@ struct Batch {
         }
         return { { "items", entries },
                  { "diagnostics", messages },
-                 { "truncated", false },
-                 { "incomplete", false },
-                 { "deadlineExceeded", false },
+                 { "truncated", truncatedItems != 0 },
+                 { "incomplete", incomplete },
+                 { "deadlineExceeded", expired },
                  { "stats",
                    QJsonObject { { "filesVisited", visited },
                                  { "filesRead", read },
@@ -424,7 +434,8 @@ struct Batch {
         }
         SearchProfile::bufferBytes("batchTextBytes", retainedBytes);
 #endif
-        QJsonObject data = metadata();
+        qsizetype truncatedItems = 0;
+        QJsonObject data = metadata(truncatedItems);
         // Charge the empty envelope (including LF), then each entry in both structured and escaped text content.
         qsizetype remaining =
             byteLimit - SearchProfile::compactJson(QJsonDocument(Tools::dataReply(id, data))).size() - 1;
@@ -433,7 +444,6 @@ struct Batch {
         }
         QJsonArray entries = data.value("items").toArray();
         bool full = false;
-        bool truncated = false;
         bool incomplete = false;
         for (qsizetype i = 0; i < entries.size(); ++i) {
             auto& item = items[static_cast<size_t>(i)];
@@ -448,13 +458,20 @@ struct Batch {
                 if (!full && 2 * match.captureNameBytes() <= remaining) {
                     const auto entry = match.json();
                     const auto bytes = SearchProfile::compactJson(QJsonDocument(entry));
-                    const QJsonArray quoted { QString::fromUtf8(bytes) };
-                    const qsizetype cost = bytes.size() + SearchProfile::compactJson(QJsonDocument(quoted)).size() - 4 +
-                        (matches.isEmpty() ? 0 : 2);
+                    item.truncated |= match.clipped();
+                    const bool completes =
+                        !item.truncated && static_cast<size_t>(matches.size() + 1) == item.best.size();
+                    // Changing true to false costs one byte in each copy of the
+                    // item flag, plus the aggregate flag on the last completion.
+                    const auto flagBytes = completes ? (truncatedItems == 1 ? 4 : 2) : 0;
+                    // Compact JSON already escapes control bytes. Only quotes and
+                    // backslashes expand when the same UTF-8 is embedded as text.
+                    const qsizetype cost = 2 * bytes.size() + bytes.count('"') + bytes.count('\\') +
+                        (matches.isEmpty() ? 0 : 2) + flagBytes;
                     if (cost <= remaining) {
                         remaining -= cost;
+                        truncatedItems -= completes;
                         matches.append(entry);
-                        item.truncated |= match.clipped();
                         continue;
                     }
                 }
@@ -466,7 +483,6 @@ struct Batch {
             entry.insert("matches", matches);
             entry.insert("truncated", item.truncated);
             entries[i] = entry;
-            truncated |= item.truncated;
         }
         const bool expired = stop.requested();
         for (qsizetype i = 0; i < entries.size(); ++i) {
@@ -477,7 +493,7 @@ struct Batch {
             incomplete |= partial;
         }
         data.insert("items", entries);
-        data.insert("truncated", truncated);
+        data.insert("truncated", truncatedItems != 0);
         data.insert("incomplete", incomplete);
         data.insert("deadlineExceeded", expired);
         return data;

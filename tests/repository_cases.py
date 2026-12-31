@@ -235,6 +235,14 @@ def check_php_imports(root, call):
     inventory = call(dict(operation="repository_map", scope="php-uses"))["evidence"]["inventory"]
     assert inventory["resolvedImportCount"] == 3
     assert inventory["frequentlyReferenced"] == [dict(path=provider, importers=1, example=sites[0])]
+    source = (r"<?php use acme\PKG\BOX; use function Acme\pkg\BUILD; "
+              r"use acme\pkg\{extra, const BOX}; use const Acme\Pkg\build;")
+    write(root, file, source)
+    sites = call(args)["evidence"]["imports"]
+    assert [s.get("destination") for s in sites] == [provider] * 3 + [None, None], sites
+    assert sites[0]["spelling"] == r"acme\PKG\BOX" and sites[1]["range"] == span(source, r"Acme\pkg\BUILD")
+    inventory = call(dict(operation="repository_map", scope="php-uses"))["evidence"]["inventory"]
+    assert inventory["resolvedImportCount"] == 3
 
 
 def check_rust_parents(root, call):

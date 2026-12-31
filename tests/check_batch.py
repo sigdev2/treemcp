@@ -340,7 +340,7 @@ def check_byte_prefix(executable, root):
 
 
 def check_wire_boundary(executable, root):
-    write(root, "wire-boundary.py", ("'" + '\\"\u00e9' * 125 + "'\n") * 160)
+    write(root, "wire-boundary.py", ("'\U0001f603\u2028\t" + '\\"\u00e9' * 125 + "'\n") * 160)
     arguments = params([query("escaped", "(string) @s", maxMatches=160)], paths=["wire-boundary.py"],
                        maxResponseBytes=8 * 1024 * 1024, deadlineMs=30000)
     long_id = '\\"\u00e9' * 210
@@ -357,13 +357,24 @@ def check_wire_boundary(executable, root):
         full, exact_size = exchange("a", 8 * 1024 * 1024)
         assert 131072 < exact_size and len(complete(full)[0]["matches"]) == 160
         assert exchange("b", exact_size) == exchange("c", exact_size + 1) == (full, exact_size)
-        limited, _ = exchange("d", exact_size - 1)
+        limited, limited_size = exchange("d", exact_size - 1)
         assert limited["truncated"] and not limited["incomplete"]
         assert limited["items"][0]["matches"] == full["items"][0]["matches"][:-1]
-    arguments["arguments"]["maxResponseBytes"] = exact_size
-    cli = subprocess.run([executable, "--workspace-root", root, "call", "batch_search", "--args", "-"],
-                         input=json.dumps(arguments["arguments"]).encode(), capture_output=True, timeout=10, check=True)
-    assert not cli.stderr and json.loads(cli.stdout) == full
+        assert exchange("p", limited_size) == (limited, limited_size)
+        arguments["arguments"]["maxResponseBytes"] = exact_size
+        cli = subprocess.run([executable, "--workspace-root", root, "call", "batch_search", "--args", "-"],
+                             input=json.dumps(arguments["arguments"]).encode(), capture_output=True, timeout=10, check=True)
+        assert not cli.stderr and json.loads(cli.stdout) == full
+
+        # Truncated capture text shortens both copies of the item and aggregate flags.
+        write(root, "wire-boundary.py", ("'" + "x" * 1024 + "'\n") * 100)
+        for prefix, count in (("A", 100), ("B", 90)):
+            arguments["arguments"]["queries"][0]["maxMatches"] = count
+            full, exact_size = exchange(prefix + "e", 8 * 1024 * 1024)
+            assert full["truncated"] and len(full["items"][0]["matches"]) == count
+            assert exchange(prefix + "f", exact_size) == (full, exact_size)
+            limited, _ = exchange(prefix + "g", exact_size - 1)
+            assert limited["items"][0]["matches"] == full["items"][0]["matches"][:-1]
 
 
 @contextmanager

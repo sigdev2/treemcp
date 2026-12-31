@@ -36,6 +36,7 @@ private:
         bool conditional = false;
         TSNode pattern {};
         bool classMember = false;
+        qsizetype rustModuleLength = 0;
 
         qsizetype bindingScope() const
         {
@@ -78,6 +79,7 @@ private:
     void names(TSNode node, Bindings& bindings, uint32_t visibleFrom = 0, int depth = 0);
     void importBinding(TSNode node, Bindings& bindings);
     void phpImports(TSNode node, qsizetype scope);
+    void kotlinCompanion(TSNode node);
     void namesInPattern(TSNode node, qsizetype scope, int depth);
 };
 

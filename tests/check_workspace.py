@@ -633,6 +633,14 @@ def check_scope_boundaries(executable, root):
         for glob in ["[", "a\\b", "a\x00b"]:
             error = call(paths=["sub"], include=[glob])
             assert error["isError"] and error["content"][0]["text"] == "Invalid workspace glob", error
+        repeated = "stars/" + "a" * 102 + "bcccc.py"
+        write(root, repeated, "value")
+        for glob, match in [("*a" * 5 + "b?.py", False), ("*a" * 5 + "*b????.py", True),
+                            ("*[a*]**a*b[!d]???.py", True)]:
+            for option in ("include", "exclude"):
+                data = call(paths=["stars"], **{option: [glob]})
+                assert not data["incomplete"], data
+                assert captures(data) == ([(repeated, "value")] if match == (option == "include") else [])
         assert captures(call(path=edge)) == [(edge, "value")]
         invalid = call(paths=[deep])
         assert invalid["isError"] and invalid["content"][0]["text"] == "Expected a relative workspace path", invalid

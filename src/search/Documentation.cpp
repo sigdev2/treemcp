@@ -1,5 +1,6 @@
 #include "Documentation.hpp"
 
+#include "GrammarRules.hpp"
 #include "Matches.hpp"
 #include "SingleFile.hpp"
 #include "Syntax.hpp"
@@ -107,7 +108,8 @@ TSRange leading(TSNode node, const QString& language, QByteArrayView source, con
         if (!range.end_byte && !rustDoc &&
             (attribute ||
              (language == "haskell" && kind == "signature" && typeOf(node) == "function" &&
-              text(field(prev, "name"), source) == text(field(node, "name"), source))))
+              !ts_node_is_null(field(prev, "name")) &&
+              text(GrammarRules::equationName(prev), source) == text(GrammarRules::equationName(node), source))))
         {
             node = prev;
             continue;

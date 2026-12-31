@@ -39,8 +39,9 @@ bool checkWorkerCount()
     return count(6) == 6 && setQuota("", "max 100000\n") && setQuota("/parent", "150000 100000\n") &&
         setQuota("/parent/child", "300000 100000\n") && count(6) == 2 && count(1) == 1 &&
         count(6, "1:cpu:/parent\n") == 6 && count(6, "0::/../parent\n") == 6 &&
-        setQuota("/parent/child", "10000 100000\n") && count(6) == 1 && setQuota("/parent/child", "10000 0\n") &&
-        count(6) == 2 && setQuota("", "100000 100000\n") && count(6, "0::/\n") == 1 && count(6) == 1;
+        count(6, "0::/\xef\xbb\xbfparent\n") == 6 && setQuota("/parent/child", "10000 100000\n") && count(6) == 1 &&
+        setQuota("/parent/child", "10000 0\n") && count(6) == 2 && setQuota("", "100000 100000\n") &&
+        count(6, "0::/\n") == 1 && count(6) == 1;
 #else
     return true;
 #endif

@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 from check_workspace import span, wire_session, write
+from graph_cases import check_bindings
 from impact_cases import changed_locations, frameworks, reverse_graph
 
 
@@ -174,6 +175,9 @@ def matrix(root, call):
         ("kotlin", "client.kt", "package app\nimport svc.Api as A\nfun run() { A.leaf() }\n",
          "service.kt", "package svc\nclass Api { companion object { fun leaf() {} } }\n",
          "run", "Api.companion.leaf", "A.leaf"),
+        ("kotlin", "client.kt", "package app\nimport svc.Api.leaf as go\nfun run() { go() }\n",
+         "service.kt", "package svc\nclass Api { companion object Util { fun leaf() {} } }\n",
+         "run", "Api.Util.leaf", "go"),
         ("csharp", "Main.cs", "using L = /* alias */ Api.Lib;\nclass Main { void run(){ L.leaf(); } }",
          "Lib.cs", "namespace Api { class Lib { static void leaf(){} } }", "Main.run", "Api.Lib.leaf", "L.leaf"),
         ("kotlin", "main.kt", "package a\nimport lib.leaf as get\nfun run() = get()",
@@ -1143,6 +1147,7 @@ def check(program, root, request, sizes):
     lookup_boundaries(root, call)
     declaration_scopes(root, call)
     binding_cases(root, call)
+    check_bindings(root, call)
     php_absolute_calls(root, call)
     php_namespaces(root, call)
     python_import_boundary(root, call)

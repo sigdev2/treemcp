@@ -124,7 +124,7 @@ Header haskell(TSNode node)
         return { "function", equationName(node), node, field(node, "match") };
     }
     if (type == "signature" && !ts_node_is_null(name)) {
-        return { "prototype", name };
+        return { "prototype", equationName(node) };
     }
     if (type == "bind" && !ts_node_is_null(name)) {
         return { "variable", name };
@@ -142,7 +142,9 @@ Header zig(TSNode node)
         return function(field(node, "name"), field(node, "body"));
     }
     if (type == "test_declaration") {
-        return { "test", firstNamed(node, "string"), firstNamed(node, "block") };
+        const auto label = firstNamed(node);
+        const bool named = typeOf(label) == "identifier" || typeOf(label) == "string";
+        return { "test", named ? label : TSNode {}, firstNamed(node, "block") };
     }
     if (type == "variable_declaration") {
         const auto name = firstNamed(node, "identifier");
@@ -242,11 +244,12 @@ QString qualifiedName(TSNode name, QByteArrayView source, qsizetype limit, const
     }
     // Preserve tokens (including spaces inside Kotlin backticks) and ignore
     // layout between them. Keep the original node for spelling and ranges.
+    const bool ruby = typeOf(name) == "scope_resolution";
     QByteArray key;
     const bool complete = walkCursor(name, stop, [&](TSNode node, int, const TSTreeCursor&) {
         const auto type = typeOf(node);
         if (type == "scoped_identifier" || type == "qualified_name" || type == "qualified_identifier" ||
-            type == "use_wildcard")
+            type == "use_wildcard" || type == "scope_resolution")
         {
             return WalkStep::Descend;
         }
@@ -254,8 +257,9 @@ QString qualifiedName(TSNode name, QByteArrayView source, qsizetype limit, const
             return WalkStep::Skip;
         }
         const auto token = bytes(node, source);
-        const bool pathToken = type == "identifier" || type == "." || type == "::" || type == "crate" ||
-            type == "self" || type == "super" || type == "*";
+        const bool pathToken = ruby ? type == "constant" || type == "::"
+                                    : type == "identifier" || type == "." || type == "::" || type == "crate" ||
+                type == "self" || type == "super" || type == "*";
         if (!pathToken || token.isEmpty() || key.size() + token.size() > limit) {
             key.clear();
             return WalkStep::Stop;
@@ -268,11 +272,14 @@ QString qualifiedName(TSNode name, QByteArrayView source, qsizetype limit, const
 
 TSNode equationName(TSNode node)
 {
-    const auto name = field(node, "name");
-    if (typeOf(name) == "prefix_id") {
+    auto name = field(node, "name");
+    if (ts_node_is_null(name)) {
+        name = field(firstNamed(node, "infix"), "operator");
+    }
+    if (typeOf(name) == "prefix_id" || typeOf(name) == "infix_id") {
         return firstNamed(name);
     }
-    return either(name, field(firstNamed(node, "infix"), "operator"));
+    return name;
 }
 
 TSNode importName(const QString& language, TSNode node, QByteArrayView source)

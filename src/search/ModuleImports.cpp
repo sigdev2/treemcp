@@ -206,10 +206,18 @@ private:
         auto name = language == "php" ? text(part) : qualifiedName(part);
         if (language == "php") {
             const auto group = ts_node_parent(node);
-            if (typeOf(group) == "namespace_use_group") {
-                name.prepend(text(firstNamed(ts_node_parent(group), "namespace_name")) + ".");
+            const bool grouped = typeOf(group) == "namespace_use_group";
+            const auto declaration = grouped ? ts_node_parent(group) : group;
+            const auto modifiers = grouped ? declaration : firstNamed(declaration, "namespace_use_clause");
+            if (grouped) {
+                name.prepend(text(firstNamed(declaration, "namespace_name")) + ".");
             }
-            name = phpName(std::move(name));
+            // Constants are case-sensitive and do not share the type or function table.
+            const bool constant = hasToken(node, "const") || hasToken(modifiers, "const");
+            const bool function = hasToken(node, "function") || hasToken(modifiers, "function");
+            const auto key = (function ? "php:function:" : "php:") + phpKey(phpName(std::move(name)));
+            add(part, "import", constant ? QString() : key, true);
+            return;
         }
         add(part, usingDirective ? "using" : "import", language + ":" + name, true);
     }
@@ -252,7 +260,7 @@ private:
         {
             if (language == "kotlin" || language == "csharp" || language == "php") {
                 file.domain =
-                    language == "php" ? text(field(node, "name")).replace('\\', '.') : qualifiedName(firstNamed(node));
+                    language == "php" ? phpKey(phpName(text(field(node, "name")))) : qualifiedName(firstNamed(node));
                 if (!file.domain.isEmpty()) {
                     index.provide(language + ":" + file.domain);
                 }

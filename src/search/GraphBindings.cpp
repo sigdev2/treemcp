@@ -1,5 +1,6 @@
 #include "GraphCollector.hpp"
 
+#include "FileSkeleton.hpp"
 #include "GrammarRules.hpp"
 #include "ModulePaths.hpp"
 #include "Syntax.hpp"
@@ -196,7 +197,8 @@ uint32_t Collector::visibleAfterInitializer(TSNode declaration, qsizetype scope)
 {
     const auto type = typeOf(declaration);
     if ((index.language == "rust" && type == "let_declaration") ||
-        (index.language == "go" && scope != file.scope && (type == "short_var_declaration" || type == "var_spec")))
+        (index.language == "go" && scope != file.scope &&
+         (type == "short_var_declaration" || type == "var_spec" || type == "receive_statement")))
     {
         return ts_node_end_byte(declaration);
     }
@@ -215,7 +217,9 @@ void Collector::names(TSNode node, Bindings& bindings, uint32_t visibleFrom, int
     const auto type = typeOf(node);
     if (type == "identifier" || type == "shorthand_property_identifier_pattern" || type == "shorthand_field_identifier")
     {
-        bind(bindings, text(node), {}, index.native ? ts_node_start_byte(node) : visibleFrom);
+        bind(bindings, text(node), {}, index.native && !visibleFrom ? ts_node_start_byte(node) : visibleFrom);
+    } else if (index.native && type.ends_with("parameter_declaration")) {
+        names(nativeBinding(field(node, "declarator"), true), bindings, visibleFrom, depth + 1);
     } else if (type == "pair_pattern") {
         names(field(node, "value"), bindings, visibleFrom, depth + 1);
     } else if (type == "assignment_pattern" || type == "object_assignment_pattern") {
@@ -232,11 +236,6 @@ void Collector::names(TSNode node, Bindings& bindings, uint32_t visibleFrom, int
             }
             return !index.full && !index.stop.requested();
         });
-    } else if (type == "function_declarator") {
-        const auto inner = field(node, "declarator");
-        if (typeOf(inner) != "identifier") {
-            names(inner, bindings, visibleFrom, depth + 1);
-        }
     }
 }
 
@@ -263,6 +262,38 @@ void Collector::phpImports(TSNode node, qsizetype scope)
             }
         }
         return !index.full && !index.stop.requested();
+    });
+}
+
+void Collector::kotlinCompanion(TSNode node)
+{
+    // Only direct members are callable through the enclosing class.
+    // An unnamed object also has the source-level name Companion.
+    const auto name = field(node, "name");
+    const bool unnamed = ts_node_is_null(name);
+    const auto qualifier = unnamed ? QStringLiteral("companion.") : text(name) + ".";
+    children(firstNamed(node, "class_body"), [&](TSNode child, std::string_view) {
+        const auto entry = definitions.constFind(child.id);
+        if (entry != definitions.cend()) {
+            const auto& fn = index.functions.at(entry->id);
+            const auto owner = QStringView(fn.name).first(fn.localOffset);
+            if (!owner.endsWith(qualifier)) {
+                return !index.stop.requested();
+            }
+            const auto prefix = owner.chopped(qualifier.size()).toString();
+            const auto local = fn.localName().toString();
+            if (!index.charge(prefix.size() + local.size())) {
+                return false;
+            }
+            index.companionAliases.append({ entry->id, prefix + local });
+            if (unnamed) {
+                if (!index.charge(fn.name.size())) {
+                    return false;
+                }
+                index.companionAliases.append({ entry->id, prefix + "Companion." + local });
+            }
+        }
+        return !index.stop.requested();
     });
 }
 
@@ -353,7 +384,7 @@ void Collector::recordBindings(TSNode node, const WalkContext& context)
     } else if (
         type == "assignment" || type == "augmented_assignment" || type == "short_var_declaration" ||
         type == "assignment_expression" || type == "for_statement" || type == "for_in_statement" ||
-        type == "for_in_clause" || type == "range_clause")
+        type == "for_in_clause" || type == "range_clause" || type == "receive_statement")
     {
         names(field(node, "left"), bindings, visibleAfterInitializer(node, bindingScope));
     } else if (index.language == "python" && (type == "as_pattern" || type == "except_clause")) {
@@ -369,17 +400,24 @@ void Collector::recordBindings(TSNode node, const WalkContext& context)
             }
             return !index.full && !index.stop.requested();
         });
-    } else if (type == "variable_declarator" || type == "named_expression") {
+    } else if (index.language == "python" && type == "named_expression") {
+        // A walrus in a comprehension binds in the containing function or module.
+        names(field(node, "name"), index.scopes[varScope(context.scope, context.owner)]);
+    } else if (type == "variable_declarator") {
         const auto value = index.script ? scriptValue(field(node, "value")) : TSNode {};
         if (!scriptFunctionValue(typeOf(value))) {
-            names(field(node, "name"), bindings);
+            names(field(node, "name"), bindings, index.language == "java" ? ts_node_start_byte(node) : 0);
         }
+    } else if (index.language == "java" && (type == "enhanced_for_statement" || type == "catch_formal_parameter")) {
+        const auto value = field(node, "value");
+        names(field(node, "name"), bindings, ts_node_is_null(value) ? 0 : ts_node_end_byte(value));
     } else if (index.native && type == "catch_clause") {
         names(field(node, "parameters"), bindings);
     } else if (index.native && (type == "declaration" || type == "for_range_loop")) {
         children(node, [&](TSNode child, std::string_view key) {
             if (key == "declarator") {
-                names(child, bindings);
+                const auto right = field(node, "right");
+                names(nativeBinding(child, false), bindings, ts_node_is_null(right) ? 0 : ts_node_end_byte(right));
             }
             return !index.full && !index.stop.requested();
         });

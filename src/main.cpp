@@ -397,6 +397,10 @@ bool CommandLine::readInvocation()
         diagnostics << "Use --args once with call TOOL.\n";
         return false;
     }
+    if (arguments.values(workspaceOption).size() != 1) {
+        diagnostics << "Use --workspace-root once.\n";
+        return false;
+    }
     const QString workspaceModeValue = arguments.value(workspaceModeOption);
     if ((workspaceModeValue != "project" && workspaceModeValue != "multi-project") ||
         arguments.values(workspaceModeOption).size() != 1)
@@ -429,15 +433,20 @@ bool CommandLine::readLimits()
     }
     bool validWorkers = false;
     workers = arguments.value(workersOption).toInt(&validWorkers);
-    if (!validWorkers || workers < 1 || workers > treemcp::WorkerCount::MAX_WORKERS) {
-        diagnostics << "Expected --batch-workers or --workers between 1 and " << treemcp::WorkerCount::MAX_WORKERS
+    if (arguments.values(workersOption).size() != 1 || !validWorkers || workers < 1 ||
+        workers > treemcp::WorkerCount::MAX_WORKERS)
+    {
+        diagnostics << "Expected --batch-workers or --workers once, between 1 and " << treemcp::WorkerCount::MAX_WORKERS
                     << ".\n";
         return false;
     }
     bool validBatchQueries = false;
     maxBatchQueries = arguments.value(batchQueriesOption).toInt(&validBatchQueries);
-    if (!validBatchQueries || maxBatchQueries < 1 || maxBatchQueries > treemcp::Tools::MAX_BATCH_QUERIES) {
-        diagnostics << "Expected --max-batch-queries between 1 and " << treemcp::Tools::MAX_BATCH_QUERIES << ".\n";
+    if (arguments.values(batchQueriesOption).size() != 1 || !validBatchQueries || maxBatchQueries < 1 ||
+        maxBatchQueries > treemcp::Tools::MAX_BATCH_QUERIES)
+    {
+        diagnostics << "Expected --max-batch-queries once, between 1 and " << treemcp::Tools::MAX_BATCH_QUERIES
+                    << ".\n";
         return false;
     }
     return true;

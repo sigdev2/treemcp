@@ -3,6 +3,34 @@
 #include "Workspace.hpp"
 
 namespace treemcp {
+namespace {
+
+QString componentPattern(const QString& part)
+{
+    using Regex = QRegularExpression;
+    if (part.count('*') < 2) {
+        return Regex::wildcardToRegularExpression(part);
+    }
+    // Let Qt translate character classes and Unicode wildcards. Its star
+    // pattern excludes path separators, which cannot occur in a component.
+    constexpr auto unanchored = Regex::UnanchoredWildcardConversion;
+    static const auto star = Regex::wildcardToRegularExpression(QStringLiteral("*"), unanchored);
+    const auto segments = Regex::wildcardToRegularExpression(part, unanchored).split(star);
+    auto pattern = segments.first();
+    // Between two stars the earliest match leaves the largest possible
+    // suffix. Commit to it to avoid backtracking over earlier partitions.
+    for (qsizetype i = 1; i + 1 < segments.size(); ++i) {
+        if (!segments.at(i).isEmpty()) {
+            pattern += "(?>" + star + "?" + segments.at(i) + ")";
+        }
+    }
+    if (segments.size() > 1) {
+        pattern += star + segments.last();
+    }
+    return Regex::anchoredPattern(pattern);
+}
+
+} // namespace
 
 std::optional<WorkspaceGlob> WorkspaceGlob::compile(QString pattern)
 {
@@ -29,7 +57,7 @@ std::optional<WorkspaceGlob> WorkspaceGlob::compile(QString pattern)
         if (part == "**") {
             glob.components.append(QRegularExpression {});
         } else {
-            QRegularExpression expression(QRegularExpression::wildcardToRegularExpression(part));
+            QRegularExpression expression(componentPattern(part));
             if (!expression.isValid()) {
                 return std::nullopt;
             }

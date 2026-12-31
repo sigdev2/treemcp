@@ -1,3 +1,4 @@
+#include "JsonRpc.hpp"
 #include "Session.hpp"
 #include "Workspace.hpp"
 
@@ -33,6 +34,20 @@ int main()
     // of overhead while detecting an envelope retained for each completed request.
     if (__sanitizer_get_current_allocated_bytes() > before + PAYLOAD_BYTES) {
         qCritical() << "Session ID history retained completed request data";
+        return 1;
+    }
+    QList<QJsonValue> queued;
+    const auto baseline = __sanitizer_get_current_allocated_bytes();
+    for (int i = 0; i < 8; ++i) {
+        const QJsonObject request { { "jsonrpc", "2.0" },
+                                    { "id", QString::number(i) },
+                                    { "method", "ping" },
+                                    { "params", params } };
+        const auto decoded = treemcp::JsonRpc::decode(QJsonDocument(request).toJson(QJsonDocument::Compact));
+        queued.append(std::get<treemcp::JsonRpc::Request>(decoded).id);
+    }
+    if (__sanitizer_get_current_allocated_bytes() > baseline + PAYLOAD_BYTES) {
+        qCritical() << "Queued request IDs retained discarded parameters";
         return 1;
     }
     return 0;

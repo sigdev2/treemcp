@@ -199,8 +199,8 @@ bool Collector::simpleCallee(TSNode node, QString& spelling, int depth)
         return true;
     }
     if (!ts_node_is_named(node) || type == "identifier" || type == "property_identifier" ||
-        type == "field_identifier" || type == "namespace_identifier" || type == "type_identifier" || type == "this" ||
-        type == "self" || type == "crate" || type == "super")
+        type == "private_property_identifier" || type == "field_identifier" || type == "namespace_identifier" ||
+        type == "type_identifier" || type == "this" || type == "self" || type == "crate" || type == "super")
     {
         const auto token = text(node);
         if (token.isEmpty()) {
@@ -240,7 +240,9 @@ QString Collector::spellingOf(TSNode node)
         type == "attribute"               ? "attribute"
             : type == "member_expression" ? "property"
                                           : "field");
-    if (typeOf(last) == "identifier" || typeOf(last) == "property_identifier" || typeOf(last) == "field_identifier") {
+    if (typeOf(last) == "identifier" || typeOf(last) == "property_identifier" || typeOf(last) == "field_identifier" ||
+        typeOf(last) == "private_property_identifier")
+    {
         return QStringLiteral("(expression).") + text(last);
     }
     return QStringLiteral("(expression)");
@@ -340,6 +342,7 @@ void Collector::invocation(TSNode node, qsizetype owner, qsizetype scope)
     auto target = field(node, "function");
     QString spelling;
     QString reason;
+    int parentheses = 0;
     if (type == "call") {
         const auto receiver = field(node, "receiver");
         spelling = callee(field(node, "method"));
@@ -347,10 +350,12 @@ void Collector::invocation(TSNode node, qsizetype owner, qsizetype scope)
             reason = "dynamic";
         }
         if (!ts_node_is_null(receiver)) {
-            if (typeOf(receiver) != "constant") {
+            const bool qualified = typeOf(receiver) == "scope_resolution";
+            const auto object =
+                qualified ? GrammarRules::qualifiedName(receiver, source, 1024, index.stop) : callee(receiver);
+            if ((typeOf(receiver) != "constant" && !qualified) || object.isEmpty()) {
                 reason = "dynamic";
             }
-            const auto object = callee(receiver);
             spelling.prepend((object.isEmpty() ? QStringLiteral("(expression)") : object) + ".");
         }
     } else if (
@@ -375,7 +380,35 @@ void Collector::invocation(TSNode node, qsizetype owner, qsizetype scope)
                 target = field(target, "function");
             }
         }
-        spelling = callee(target);
+        auto inner = target;
+        while (parentheses < MAX_DEPTH &&
+               (typeOf(inner) == "parenthesized_expression" ||
+                (index.language == "swift" && typeOf(inner) == "tuple_expression") ||
+                (index.language == "haskell" && typeOf(inner) == "parens")))
+        {
+            if (!ts_node_is_null(namedChild(inner, 1)) || hasToken(inner, ",")) {
+                break;
+            }
+            inner = firstNamed(inner);
+            ++parentheses;
+        }
+        if (parentheses &&
+            (typeOf(inner) == "identifier" || typeOf(inner) == "simple_identifier" || typeOf(inner) == "variable"))
+        {
+            spelling = QString(parentheses, '(') + text(inner) + QString(parentheses, ')');
+        } else {
+            parentheses = 0;
+            spelling = callee(target);
+        }
+        if (spelling.isEmpty() &&
+            (typeOf(target) == "navigation_expression" || typeOf(target) == "member_access_expression"))
+        {
+            const auto member = callee(namedChild(target, 1));
+            if (!member.isEmpty()) {
+                spelling = "(expression)." + member;
+                reason = "dynamic";
+            }
+        }
         if (typeOf(target) == "navigation_expression" && hasToken(target, "?.")) {
             reason = "dynamic";
         }
@@ -388,7 +421,7 @@ void Collector::invocation(TSNode node, qsizetype owner, qsizetype scope)
         index.full = true;
         return;
     }
-    index.sites.append({ owner, scope, spelling, sourceRange(node), reason });
+    index.sites.append({ owner, scope, spelling, sourceRange(node), reason, parentheses });
 }
 
 void Collector::inspect(TSNode node, qsizetype owner, qsizetype scope, int depth, bool applied)
@@ -447,6 +480,8 @@ void Collector::inspect(TSNode node, qsizetype owner, qsizetype scope, int depth
             return;
         }
         scope = childScope(scope);
+    } else if (type == "companion_object") {
+        kotlinCompanion(node);
     } else if (type == "namespace_use_declaration") {
         phpImports(node, scope);
         return;
@@ -461,15 +496,21 @@ void Collector::inspect(TSNode node, qsizetype owner, qsizetype scope, int depth
     } else {
         auto& bindings = index.scopes[scope];
         importBinding(node, bindings);
-        if (owner >= 0 &&
+        if (owner >= 0 && index.language == "swift" && type == "property_declaration") {
+            children(node, [&](TSNode child, std::string_view key) {
+                if (key == "name") {
+                    bind(bindings, text(field(child, "bound_identifier")));
+                }
+                return !index.full && !index.stop.requested();
+            });
+        } else if (
+            owner >= 0 &&
             (type == "variable_declarator" || type == "bind" || type == "property_declaration" ||
              (type == "variable_declaration" && index.language == "kotlin")))
         {
             auto name = field(node, "name");
             if (index.language == "kotlin") {
                 name = firstNamed(node, "identifier");
-            } else if (index.language == "swift") {
-                name = field(name, "bound_identifier");
             }
             bind(bindings, text(name));
         }
@@ -507,6 +548,7 @@ void Collector::walkFunction(TSNode node, const WalkContext& context)
     auto& outer = index.scopes[declaredIn];
     const bool namespaceExport = outer.namespaceScope && context.exported;
     function.declaredIn = declaredIn == file.scope || namespaceExport ? -1 : declaredIn;
+    function.rustModuleLength = context.rustModuleLength;
     function.internal |= index.script && (!context.exported || (namespaceExport && !outer.exported));
     if (index.language == "python" && !context.classMember) {
         bindPython(
@@ -533,7 +575,9 @@ void Collector::walkFunction(TSNode node, const WalkContext& context)
         }
     }
 
-    walk(it->body, { it->id, function.bodyScope, context.depth + 1 });
+    WalkContext body { it->id, function.bodyScope, context.depth + 1 };
+    body.rustModuleLength = context.rustModuleLength;
+    walk(it->body, body);
 }
 
 static bool isClass(std::string_view type)
@@ -547,18 +591,40 @@ void Collector::walkClass(TSNode node, const WalkContext& context)
     if (index.language == "python" && !context.classMember) {
         const auto name = text(field(node, "name"));
         bindPython(context.scope, name, { PythonKind::Class, ts_node_end_byte(node), context.conditional });
+    } else if (index.script && context.owner >= 0) {
+        const auto name = text(field(node, "name"));
+        if (!name.isEmpty() && index.charge(name.size())) {
+            index.scopes[context.scope].localClasses.insert(name);
+        }
     }
     const auto body = field(node, "body");
     if (!ts_node_is_null(body)) {
         WalkContext member { -1, context.scope, context.depth + 1 };
         member.classMember = true;
         member.exported = context.exported;
+        if (index.language == "java") {
+            if (!index.charge(0)) {
+                return;
+            }
+            // Fields shadow receiver names throughout the class. Methods still
+            // belong to the original package or local declaration scope.
+            member.declarationScope = context.bindingScope();
+            member.scope = childScope(context.scope);
+        }
         children(body, [&](TSNode item, std::string_view) {
             const auto childType = typeOf(item);
-            if (childType == "decorated_definition" || childType == "template_declaration" || isClass(childType) ||
-                childType == "interface_declaration" || childType == "record_declaration" ||
-                childType == "enum_declaration" || childType.starts_with("preproc_") ||
-                childType == "friend_declaration" || definitions.contains(item.id))
+            if (index.language == "java" && childType == "field_declaration") {
+                children(item, [&](TSNode child, std::string_view key) {
+                    if (key == "declarator") {
+                        names(field(child, "name"), index.scopes[member.scope]);
+                    }
+                    return !index.full && !index.stop.requested();
+                });
+            }
+            if ((index.language == "python" && ts_node_is_named(item)) || childType == "decorated_definition" ||
+                childType == "template_declaration" || isClass(childType) || childType == "interface_declaration" ||
+                childType == "record_declaration" || childType == "enum_declaration" ||
+                childType.starts_with("preproc_") || childType == "friend_declaration" || definitions.contains(item.id))
             {
                 walk(item, member);
             }
@@ -600,12 +666,15 @@ bool Collector::opensBlock(std::string_view type, qsizetype owner) const
          type == "for_in_statement");
     const bool goBlock = index.language == "go" &&
         (type == "for_statement" || type == "block" || type == "if_statement" ||
-         type == "expression_switch_statement" || type == "type_switch_statement");
+         type == "expression_switch_statement" || type == "type_switch_statement" || type == "expression_case" ||
+         type == "type_case" || type == "default_case" || type == "communication_case");
+    const bool javaBlock = index.language == "java" &&
+        (type == "block" || type == "for_statement" || type == "enhanced_for_statement" || type == "catch_clause");
     const bool nativeBlock = index.native && owner >= 0 &&
         (type == "compound_statement" || type == "for_statement" || type == "for_range_loop" ||
          type == "if_statement" || type == "switch_statement" || type == "while_statement" || type == "catch_clause");
 
-    return scriptBlock || goBlock || nativeBlock ||
+    return scriptBlock || goBlock || nativeBlock || javaBlock ||
         (index.language == "rust" && (type == "block" || type == "match_arm"));
 }
 
@@ -691,6 +760,19 @@ void Collector::walk(TSNode node, WalkContext context)
     if (isClass(type)) {
         walkClass(node, context);
         return;
+    }
+    if (context.classMember && index.language == "python") {
+        // Follow the same compound statements as the outline, without
+        // introducing class attributes into the enclosing lexical scope.
+        if (type == "decorated_definition" || type == "block" || type.ends_with("_statement") ||
+            type.ends_with("_clause"))
+        {
+            walkChildren(node, context, false);
+        }
+        return;
+    }
+    if (index.language == "rust" && type == "mod_item") {
+        context.rustModuleLength += text(field(node, "name")).size() + 2;
     }
     if (index.script && type == "internal_module") {
         walkNamespace(node, context);

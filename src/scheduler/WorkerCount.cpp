@@ -60,7 +60,8 @@ int withCpuQuota(int available, const QString& root, const QByteArray& membershi
             if (part.isEmpty() || part == "." || part == ".." || available == 1) {
                 break;
             }
-            directory += '/' + QString::fromUtf8(part);
+            // Preserve an initial U+FEFF in a component as part of its name.
+            directory += QString::fromUtf8('/' + part);
             available = applyQuota(available, directory);
         }
         break;

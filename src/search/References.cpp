@@ -57,7 +57,8 @@ bool binding(TSNode parent, TSNode outer, TSNode node, std::string_view key)
             owner == "formal_parameters" || owner == "required_parameter";
     }
     if (type == "type" || type == "expression_list") {
-        if ((typeOf(outer) == "type_alias_statement" || typeOf(outer) == "short_var_declaration") &&
+        if ((typeOf(outer) == "type_alias_statement" || typeOf(outer) == "short_var_declaration" ||
+             ((typeOf(outer) == "range_clause" || typeOf(outer) == "receive_statement") && hasToken(outer, ":="))) &&
             ts_node_eq(parent, field(outer, "left")))
         {
             return true;
@@ -107,6 +108,19 @@ QString role(TSNode node, std::span<const Ancestor> ancestors, std::string_view 
     for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it) {
         const auto parent = it->node;
         const auto type = typeOf(parent);
+        if (type == "infix") {
+            const auto next = it + 1;
+            if (next != ancestors.rend() && typeOf(next->node) == "function") {
+                return QStringLiteral("definition");
+            }
+            if (ts_node_eq(node, field(parent, "operator"))) {
+                return QStringLiteral("call");
+            }
+            break;
+        }
+        if (type == "prefix_id" && (typeOf(outer) == "function" || typeOf(outer) == "signature")) {
+            return QStringLiteral("definition");
+        }
         if (invocation(type)) {
             auto target = field(parent, "function");
             if (ts_node_is_null(target)) {
@@ -121,6 +135,8 @@ QString role(TSNode node, std::span<const Ancestor> ancestors, std::string_view 
             break;
         }
         if (type == "parenthesized_expression" || type == "navigation_suffix" || type == "generic_name" ||
+            type == "prefix_id" || type == "infix_id" || type == "parens" ||
+            (type == "tuple_expression" && ts_node_is_null(namedChild(parent, 1)) && !hasToken(parent, ",")) ||
             type == "template_function" || type == "template_method" ||
             (type == "generic_function" && ts_node_eq(node, field(parent, "function"))))
         {
@@ -131,7 +147,7 @@ QString role(TSNode node, std::span<const Ancestor> ancestors, std::string_view 
             type != "member_access_expression" && type != "nullsafe_member_access_expression" &&
             type != "selector_expression" && type != "navigation_expression" && type != "field_access" &&
             type != "qualified_identifier" && type != "scoped_identifier" && type != "qualified_name" &&
-            type != "qualified")
+            type != "relative_name" && type != "qualified")
         {
             break;
         }
@@ -156,6 +172,7 @@ References::References(const QJsonObject& options, const SearchStop& observer) :
 QString References::collect(TSNode root, const QByteArray& source, const QString& path)
 {
     std::vector<Occurrence> hits;
+    const bool haskell = plan.value("language") == "haskell";
     Ancestor ancestors[MAX_WALK_DEPTH + 1];
     const bool complete = walkCursor(root, stop, [&](TSNode node, int depth, const TSTreeCursor& cursor) {
         const auto kind = typeOf(node);
@@ -164,7 +181,9 @@ QString References::collect(TSNode root, const QByteArray& source, const QString
         }
         const bool imported = depth && ancestors[depth - 1].imported;
         const bool hasChildren = ts_node_named_child_count(node) > 0;
-        if (!depth || !identifier(kind) || (kind != "variable_name" && hasChildren)) {
+        if (!depth || (!identifier(kind) && !(haskell && kind == "operator")) ||
+            (kind != "variable_name" && hasChildren))
+        {
             ancestors[depth] = { node, imported || importNode(kind) };
             return hasChildren ? WalkStep::Descend : WalkStep::Skip;
         }
@@ -194,7 +213,7 @@ QString References::collect(TSNode root, const QByteArray& source, const QString
             decl.range.start_byte,
             [](const Occurrence& occurrence, uint32_t start) { return occurrence.range.start_byte < start; });
         for (; hit != hits.end() && hit->range.start_byte < decl.range.end_byte; ++hit) {
-            if (decl.kind != "impl" && hit->range.start_byte == decl.identifier.start_byte &&
+            if (decl.kind != "impl" && decl.kind != "test" && hit->range.start_byte == decl.identifier.start_byte &&
                 hit->range.end_byte == decl.identifier.end_byte)
             {
                 hit->role = QStringLiteral("definition");

@@ -232,7 +232,7 @@ Check depth, coverage and clipping before drawing conclusions.
 | C, C++ | Quoted includes relative to the including file. Angle brackets indicate system headers. Macro includes stay unresolved. |
 | Ruby, Zig | Literal `require_relative` (optional `.rb`) and relative `@import` of `.zig` files. Other literal requires and package imports stay external. |
 | Go, Haskell | A Go path selects a project-relative directory, with multiple files ambiguous. Haskell uses declared module names before any alias. |
-| Java, Kotlin, C#, PHP | Package or namespace names and qualified declarations. Java, Kotlin and C# lookup ignores whitespace and comments between dotted name components while preserving the original import spelling and range. Aliases retain the imported target spelling. PHP resolves a leading backslash from the global namespace and applies a grouped prefix to each clause. Multiple providers remain ambiguous. |
+| Java, Kotlin, C#, PHP | Package or namespace names and qualified declarations. Java, Kotlin and C# lookup ignores whitespace and comments between dotted name components while preserving the original import spelling and range. Aliases retain the imported target spelling. PHP resolves a leading backslash from the global namespace and applies a grouped prefix to each clause. PHP type, namespace and function lookup ignores ASCII case. Constant imports stay external. Multiple providers remain ambiguous. |
 | Rust | File-backed `mod` and simple local `use` paths. Both `sub.rs` and `sub/mod.rs` look under `sub/` for children. `self::` starts in the current module, each `super::` climbs one declared parent and `crate::` starts at the inferred crate root. Include the declaring `mod` chain through `lib.rs` or `main.rs` in scope. A standalone file declaring sibling modules can also serve as a root. For `use crate::a::b::f`, TreeMCP follows declared modules through `b` and treats a final non-module name as an item in that file. A missing intermediate module leaves the path unresolved. |
 | Swift | Import paths are external module names. A file name alone cannot identify a Swift build target. |
 
@@ -916,7 +916,7 @@ declarator ranges so each start is distinct.
 | Swift | Structs, classes, protocols and extensions own members. Initializers use `init`. Headers retain argument labels, type parameters and async markers. Protocol requirements without a body are prototypes. |
 | PHP | Namespaces, classes, traits and interfaces qualify members with dots. An unbraced namespace entry spans its header and owns later declarations until the next namespace. |
 | Haskell | The module selects a graph domain. Type signatures are prototypes. Consecutive equations with the same name form one function, from the first header through the last equation. The spelling and displayed header come from the first equation. Local functions use the enclosing function as owner. The limit is 4,096 equations per group. |
-| Zig | A container takes the name of its binding. A test block is a `test` entry and contributes no function or graph root. |
+| Zig | A container takes the name of its binding. A `test` entry keeps its identifier or string label when present. It contributes no function or graph root. |
 | C# | File-scoped and block namespaces qualify types. Each partial declaration and overload has its own range. Properties own accessors. Automatic accessors are prototypes. Local functions belong to their enclosing function. |
 
 Signatures compact whitespace between tokens and omit comments, docstrings,
@@ -1143,7 +1143,9 @@ In TypeScript and TSX, `import type` creates no callable bindings. In
 `import {type View, render} from './ui'`, only `render` can resolve through
 that import. An unresolved call may still appear while editing the file.
 In Go, receivers, named results and range variables introduce bindings.
-Java uses separate lookup for method names and receiver variables.
+Each switch or select clause has its own scope. In C++, a range variable
+becomes visible after the range expression. Java uses separate lookup for
+method names and receiver variables, including fields and loop variables.
 It does not infer types, evaluate build configuration or imports, choose
 overloads by argument types, or model control flow. Top-level execution,
 default arguments and anonymous callback bodies are outside the graph.
@@ -1153,12 +1155,12 @@ default arguments and anonymous callback bodies are outside the graph.
 | Python | Nested functions, file-level definitions, explicit class qualification, `import` and `from … import` with aliases. Absolute module names start at the project root. Relative imports start at the file's directory and stay unresolved if they go above the project root. The longest matching imported module prefix wins within a scope. Instance calls such as `self.run()` are dynamic. |
 | C | Direct identifiers across selected files. File-local static definitions take priority in their own file. Function pointers are indirect or shadowed. |
 | C++ | As for C, plus lexical class and namespace prefixes and explicit `::` qualification. Members of unnamed namespaces are visible in their enclosing namespace within the same file and keep `(anonymous)` in the reported name. Fields can hide free functions. Methods inside conditional directives are inspected across branches. Receiver calls and definitions marked `virtual` are dynamic. No preprocessing, header inclusion, inherited lookup or template instantiation. A virtual declaration elsewhere may be invisible. |
-| Rust | Nested functions, lexical modules, qualified functions in the same file and `modname::function` in a sibling `modname.rs`. `crate::` starts at the current file's top level. No crate loading, traits, `use` expansion or receiver dispatch. |
+| Rust | Nested functions, lexical modules, qualified functions in the same file and `modname::function` in a sibling `modname.rs`. Within the file, `self::` and `super::` select the current and parent module. `crate::` starts at the current file's top level. No crate loading, traits, `use` expansion or receiver dispatch. |
 | JavaScript, TypeScript, TSX | Lexical functions, variable-bound arrows, functions and generators, recursive calls by the expression's own name, qualified static methods and named imports from relative modules. Named imports match explicit named exports, including local export aliases. A default export alone supplies no named binding. Each grammar searches its own extensions. An explicit supported extension selects that exact file. Extensionless lookup preserves dots in names such as `lib.test`. If several files share a stem, calls stay ambiguous or unresolved even when just one file exports the name. No package resolution or re-export traversal. |
 | Go | Direct functions in the same directory and package. Receiver methods can be roots. Selector calls stay dynamic. |
 | Java | Lexical classes and explicit class qualification within one package. Follow static, private and final methods. Instance dispatch and external imports are outside the supported rules. |
 | Ruby | Direct calls in method bodies, including ordinary blocks, and constant-qualified singleton calls. Receiver variables and reflective sends stay dynamic. A bare identifier without call syntax is ambiguous with a local variable and is skipped. Loading order and mixins are unknown. |
-| Kotlin | Direct calls in the same package, explicit import aliases and object or companion paths. Nullable receiver dispatch and overload selection need type information. |
+| Kotlin | Direct calls in the same package, explicit import aliases and object or companion paths. For a companion named `Util`, both `Box.work()` and `Box.Util.work()` can identify the method. An unnamed companion accepts `Box.Companion.work()`. Nullable receiver dispatch and overload selection need type information. |
 | Swift | Direct names and dotted paths across selected files. Overloads stay ambiguous regardless of labels. No module loading, protocol dispatch or inferred receiver types. |
 | PHP | Direct functions and named static calls. Call resolution ignores ASCII case and preserves the spelling in the source. Root selectors remain case-sensitive. Function aliases are separate from class and namespace aliases, including in grouped imports. A leading backslash selects the global namespace. `namespace\` selects the current namespace. Both bypass aliases. Only an unqualified function without an import can fall back to the global namespace. Variable calls and instance dispatch stay unresolved. No autoloading or trait expansion. |
 | Haskell | Named applications, infix operators, lexical `let` and `where` bindings and qualified module imports. A chain of curried applications contributes one site. No type-class selection, evaluation or implicit Prelude lookup. |
@@ -1284,6 +1286,8 @@ large tree. Put independent patterns in separate batch items so that an item
 with a simple pattern can still return matches on the same file.
 
 Set `--workers N` (alias `--batch-workers`) to use 1–8 shared search workers.
+Supply each of `--workspace-root`, `--workers` and `--max-batch-queries` at
+most once per invocation. Both worker option names count toward the same limit.
 The default uses the logical CPUs available to the process at startup,
 including CPU affinity, with a minimum of one and a maximum of eight.
 On Linux, TreeMCP also checks visible cgroup v2 CPU quotas under

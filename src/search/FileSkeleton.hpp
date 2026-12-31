@@ -32,6 +32,8 @@ struct Declaration {
     qsizetype localOffset() const;
 };
 using DeclarationVisitor = std::function<bool(const Declaration&)>;
+// C and C++ parameters written as function declarations bind a function pointer.
+TSNode nativeBinding(TSNode declarator, bool parameter);
 // An optional filter runs before rendering the signature and never prunes children.
 // Returns the first extraction issue, or an empty string on success.
 QString visitDeclarations(

@@ -102,7 +102,8 @@ Declarator declarator(TSNode node)
         const auto type = typeOf(node);
         if (type == "identifier" || type == "field_identifier" || type == "type_identifier" ||
             type == "qualified_identifier" || type == "operator_name" || type == "destructor_name" ||
-            type == "template_function" || type == "template_method" || type == "operator_cast")
+            type == "template_function" || type == "template_method" || type == "operator_cast" ||
+            type == "structured_binding_declarator")
         {
             return { node, function || type == "operator_cast", parameters };
         }
@@ -326,6 +327,9 @@ private:
         if (ts_node_is_null(nameNode)) {
             spelling = name = QStringLiteral("(anonymous)");
         } else {
+            if (language == "ruby" && typeOf(nameNode) == "scope_resolution") {
+                local = field(nameNode, "name");
+            }
             for (int depth = 0; native && typeOf(local) == "qualified_identifier"; ++depth) {
                 if (depth >= MAX_DEPTH || stop.requested()) {
                     markIncomplete("Declaration depth limit reached");
@@ -359,6 +363,8 @@ private:
                 spelling.replace('\\', '.');
             } else if (language == "csharp" && decl.kind == "namespace") {
                 spelling = GrammarRules::qualifiedName(nameNode, source, MAX_NAME_BYTES, stop);
+            } else if (language == "ruby" && typeOf(nameNode) == "scope_resolution") {
+                spelling = normalizeQualification(std::move(spelling));
             }
             if (typeOf(local) == "operator_cast") {
                 identifier.end_byte = ts_node_end_byte(qualifiedText.last);
@@ -382,6 +388,9 @@ private:
             qualified.remove(0, 2);
         } else if (!parent.qualified.isEmpty()) {
             qualified.prepend(parent.qualified + separator);
+        }
+        if (language == "ruby") {
+            qualified.replace("::", ".");
         }
         // Each UTF-16 code unit produces at most three UTF-8 bytes.
         if (name.isEmpty() || qualified.isEmpty() ||
@@ -407,7 +416,7 @@ private:
             std::span<const TSNode> equations = std::span<const TSNode> {})
     {
         const bool container = kind == "class" || kind == "struct" || kind == "union" || kind == "interface" ||
-            ((language == "java" || useHeaders) && kind == "enum") ||
+            ((language == "java" || useHeaders) && kind == "enum") || kind == "opaque" ||
             (useHeaders && (kind == "extension" || kind == "trait" || kind == "field" || kind == "module"));
         auto extent = sourceRange(range);
         if (!equations.empty()) {
@@ -730,6 +739,16 @@ private:
         if (GrammarRules::closure(typeOf(node))) {
             return;
         }
+        if (language == "haskell" && typeOf(node) == "signature" && !ts_node_is_null(field(node, "names"))) {
+            const auto header = [&](Text& signature) { render(signature, node, ts_node_end_byte(node), maxSignature); };
+            children(field(node, "names"), [&](TSNode item, std::string_view key) {
+                if (key == "name") {
+                    add(parent, "prototype", typeOf(item) == "prefix_id" ? firstNamed(item) : item, node, header);
+                }
+                return !full && !stop.requested();
+            });
+            return;
+        }
         const auto decl = GrammarRules::header(language, node, source);
         const bool binding = decl.kind == "variable" || decl.kind == "import";
         if (decl.kind.isEmpty() || (binding && !bindings)) {
@@ -877,6 +896,12 @@ private:
 };
 
 } // namespace
+
+TSNode nativeBinding(TSNode node, bool parameter)
+{
+    const auto decl = declarator(node);
+    return !parameter && decl.function ? TSNode {} : decl.name;
+}
 
 qsizetype Declaration::localOffset() const
 {

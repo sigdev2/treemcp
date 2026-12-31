@@ -45,6 +45,7 @@ struct Bindings {
     QHash<QString, uint32_t> shadowed; // First byte where each binding hides an outer name.
     QHash<QString, QList<PythonBinding>> pythonNames;
     QHash<QString, Target> imports;
+    QSet<QString> localClasses;
 };
 
 struct PhpNamespace {
@@ -76,6 +77,7 @@ struct Function {
     QString testKind {};
     bool synthetic = false;
     QString originalLocal {};
+    qsizetype rustModuleLength = 0;
 
     // A conversion operator can contain scope separators in its local spelling.
     QStringView localName() const
@@ -116,6 +118,7 @@ struct Index {
     QList<File> files;
     QList<Function> functions;
     QList<std::pair<qsizetype, QString>> namespaceAliases;
+    QList<std::pair<qsizetype, QString>> companionAliases;
     QList<Site> sites;
     QSet<QString> fields;
     static constexpr qsizetype BUDGET = 8 * 1024 * 1024;

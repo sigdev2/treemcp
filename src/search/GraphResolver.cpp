@@ -24,6 +24,17 @@ struct Symbols {
 
     explicit Symbols(const Index& index)
     {
+        for (const auto& [id, alias] : index.companionAliases) {
+            if (index.stop.requested()) {
+                return;
+            }
+            const auto& fn = index.functions.at(id);
+            const auto& domain = index.files.at(fn.file).domain;
+            if (fn.declaredIn < 0) {
+                global[{ domain, alias }].append(id);
+                kotlinPaths[domain == "." ? alias : domain + "." + alias].append(id);
+            }
+        }
         for (const auto& [id, name] : index.namespaceAliases) {
             if (index.stop.requested()) {
                 return;
@@ -134,10 +145,6 @@ private:
         }
         if (site.candidates.isEmpty()) {
             site.candidates = symbols.global.value({ domain, name });
-        }
-        if (language == "kotlin" && site.candidates.isEmpty() && name.contains('.')) {
-            const auto split = name.lastIndexOf('.');
-            site.candidates = symbols.global.value({ domain, name.left(split) + ".companion" + name.mid(split) });
         }
     }
 
@@ -258,7 +265,17 @@ private:
         }
         if (id != file.scope) {
             if (!bindings.imports.contains(head)) {
-                site.candidates = symbols.nested.value({ id, spelling });
+                if (language == "java" && caller.declaredIn == id && caller.localOffset > bindings.namePrefix) {
+                    const auto owner = caller.name.mid(bindings.namePrefix, caller.localOffset - bindings.namePrefix);
+                    site.candidates = symbols.nested.value({ id, owner + spelling });
+                }
+                if (site.candidates.isEmpty()) {
+                    site.candidates = symbols.nested.value({ id, spelling });
+                }
+                if (site.candidates.isEmpty() && bindings.localClasses.contains(head)) {
+                    site.reason = "dynamic";
+                    return true;
+                }
                 if (bindings.namespaceScope && site.candidates.isEmpty()) {
                     lookup(file.domain, caller.name.left(bindings.namePrefix) + spelling);
                 }
@@ -302,9 +319,6 @@ private:
         }
         if (language == "kotlin") {
             site.candidates = symbols.kotlinPaths.value(name);
-            if (site.candidates.isEmpty() && name.contains('.')) {
-                site.candidates = symbols.kotlinPaths.value(name.insert(name.lastIndexOf('.'), ".companion"));
-            }
         } else if (index.script) {
             resolveScript(*imported, name, prefixLength);
         } else {
@@ -338,12 +352,36 @@ private:
 
     void resolveFile()
     {
+        if (language == "ruby" && site.spelling.startsWith("::")) {
+            lookup(file.domain, spelling);
+            return;
+        }
         if (spelling.startsWith("::")) {
             lookup(file.domain, spelling.mid(2));
             return;
         }
         if (language == "rust" && spelling.startsWith("crate::")) {
             lookup(file.domain, spelling.mid(7));
+            return;
+        }
+        if (language == "rust" && (spelling.startsWith("self::") || spelling.startsWith("super::"))) {
+            // Only module components count, even inside an impl or nested function.
+            auto module = caller.name.left(caller.rustModuleLength);
+            QStringView rest(spelling);
+            if (rest.startsWith(u"self::")) {
+                rest = rest.sliced(6);
+            } else {
+                while (rest.startsWith(u"super::")) {
+                    if (module.isEmpty()) {
+                        return;
+                    }
+                    module.chop(2);
+                    const auto split = module.lastIndexOf("::");
+                    module.truncate(split < 0 ? 0 : split + 2);
+                    rest = rest.sliced(7);
+                }
+            }
+            lookup(file.domain, module + rest.toString());
             return;
         }
         if (index.native || language == "java" || language == "rust" || index.useHeaders) {

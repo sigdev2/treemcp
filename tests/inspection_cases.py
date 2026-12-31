@@ -71,6 +71,20 @@ def check_roles(root, call):
           "token", ["call", "call", "member"])
     roles("py", "def run(): " + "(" * 160 + "token" + ")" * 160 + "(); token(token)",
           "token", ["call", "call", "value"])
+    roles("go", "package p\nfunc run(fs []func()){for _,token:=range fs {token()}; for _,token=range fs {}}",
+          "token", ["definition", "call", "value"])
+    roles("go", "package p\nfunc run(ch <-chan func()){select {case token:= <-ch: token()}}",
+          "token", ["definition", "call"])
+    roles("php", r"<?php namespace NS; function run(){ namespace\token(); \NS\token(); token(); }",
+          "token", ["call"] * 3, "NS.run")
+    for ext, src in [("swift", "func run() { (token)() }\n"), ("hs", "run a = (token) a\n")]:
+        roles(ext, src, "token", ["call"])
+    for op, decl, use in [("op", "x `op` y = x", "a `op` b"), ("%%", "(%%) x y = x", "a %% b")]:
+        source = decl + "\nrun a b = " + use + "\n"
+        write(root, "ops.hs", source)
+        hits = call(dict(operation="references", file="ops.hs", name=op))["evidence"]["references"]
+        assert [(r["role"], r["range"]) for r in hits] == [
+            ("definition", span(source, op)), ("call", span(source, op, 1))], hits
 
 
 def check_doc_markers(root, call):
@@ -97,6 +111,7 @@ def check_doc_markers(root, call):
          ["// Foo docs", "// Bar docs", "// Group"]),
         ("go", "package demo\n//go:noinline\nfunc run() {}\n", [None]),
         ("rb", "#!/usr/bin/ruby\ndef run; end\n", [None]),
+        ("hs", "-- | Operator\nop :: Int -> Int -> Int\nx `op` y = x\n", ["-- | Operator"] * 2),
     ]:
         file = "markers." + ext
         write(root, file, source)

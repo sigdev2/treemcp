@@ -140,6 +140,18 @@ def declaration_forms(root, call):
           "choose :: Int -> Int\nchoose 0 = 1\nchoose x | x > 0 = x\n         | otherwise = 0\n")
     assert names("sample.hs", "type") == ["X", "Key", "Age"]
     assert names("sample.hs", "function") == ["choose"]
+    write(root, "prototypes.hs", "foo, bar :: Int -> Int\nfoo x = x\nbar x = x\n")
+    prototypes = evidence("prototypes.hs", "outline")["entries"]
+    assert [(e["kind"], e["name"]) for e in prototypes] == [
+        ("prototype", "foo"), ("prototype", "bar"), ("function", "foo"), ("function", "bar")]
+    zig = 'const T = opaque { pub fn run() void {} };\ntest run {} test "sample" {} test {}'
+    write(root, "sample.zig", zig)
+    assert names("sample.zig", "method") == ["T.run"]
+    tests = evidence("sample.zig", "outline", explicitRanges=True)["entries"][-3:]
+    assert [item["name"] for item in tests] == ["run", '"sample"', "(anonymous)"]
+    assert tests[0]["nameRange"] == span(zig, "run", 1) and "nameRange" not in tests[-1]
+    refs = evidence("sample.zig", "references", name="run")["references"]
+    assert [r["role"] for r in refs] == ["definition", "value"]
     equations = "".join(f"run {n} = {n}\n" for n in range(4096))
     write(root, "many.hs", equations + "after x = x\n")
     counts = evidence("many.hs", "metrics")["totals"]
