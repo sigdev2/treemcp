@@ -446,7 +446,9 @@ def check_skill_upgrade(install, home, project):
     header = other / "SKILL.md"
     for invalid in (b'---\nname: structural-search\ndescription: TreeMCP\n---\nversion: "1.0.0"\n',
                     skill_body("1.0.0").replace(b'name: structural-search', b'name: another-skill'),
-                    skill_body("1.0.0").replace(b'version:', b'version: "1.1.0"\nversion:')):
+                    skill_body("1.0.0").replace(b'version:', b'version: "1.1.0"\nversion:'),
+                    *(skill_body("1.0.0").replace(b'\n---\n', b'\n' + field + b'\n---\n', 1)
+                      for field in (b'name: other-skill', b'description: Other', b'version : "3.0.0"'))):
         header.write_bytes(invalid)
         assert b"Keeping unrecognized" in install()
         assert header.read_bytes() == invalid

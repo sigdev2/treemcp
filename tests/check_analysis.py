@@ -82,7 +82,9 @@ func f(x any) {
        for lang in ("javascript", "typescript", "tsx")},
     "ruby": ("def f(x); x.each { |n| puts n if n }; unless x; a; end; end", dict(if_modifier=1, unless=1), 1),
     "kotlin": ("fun f(x: Int) = when(x) { 1 -> 2\n else -> 0 }", dict(when_entry=2), 1),
-    "swift": ("func f(_ x: Bool) { guard x else { return }; let g = { if x {} } }", dict(guard_statement=1), 1),
+    "swift": ("func f(_ x: Bool) { guard x else { return }; let g = { if x {} }\n"
+              "do { print(1) }\ndo { try read() } catch { print(error) }\n}",
+              dict(guard_statement=1, catch_block=1), 1),
     "php": ("<?php function f($x) { $g = function() { if (true) {} }; return $x ? 1 : 0; }",
             dict(conditional_expression=1), 1),
     "haskell": ("f 0 = 1\nf x | x > 0 = 2\n    | otherwise = 3\n", dict(guards=2), 1),
@@ -269,6 +271,10 @@ def check(binary, root, request):
         dict(startByte=0, captures=[dict(name="child", quantifier="one")], predicates=[], warnings=[]),
         dict(startByte=len(prefix.encode()), captures=[dict(name="wild", quantifier="one")],
              predicates=[], warnings=["leadingWildcard"])]
+    for child in ("(identifier)", "[(identifier) (integer)]", '"if"', "\f", "\v"):
+        compact, = validate(f"(_{child}) @n")["explanation"]["patterns"]
+        spaced, = validate(f"(_ {child}) @n")["explanation"]["patterns"]
+        assert compact == spaced and "leadingWildcard" in compact["warnings"], compact
     repeated, = validate("((identifier) @x)+")["explanation"]["patterns"]
     assert "repeatedCapture" in repeated["warnings"] and repeated["captures"][0]["quantifier"] == "oneOrMore"
     assert "multipleRoots" in validate("((identifier) (identifier))")["explanation"]["patterns"][0]["warnings"]

@@ -45,6 +45,8 @@ Unknown methods receive
 `-32601`, malformed parameters receive `-32602`, and tools called before the
 handshake completes receive `-32002`. The server issues no client requests.
 Unknown notifications and unsolicited well-formed responses are ignored.
+For `notifications/cancelled`, `params.requestId` follows the same integer
+and string limits as a request ID. Invalid cancellation IDs are ignored.
 
 ## Read-only tools
 

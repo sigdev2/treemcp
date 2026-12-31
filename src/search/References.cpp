@@ -121,7 +121,8 @@ QString role(TSNode node, std::span<const Ancestor> ancestors, std::string_view 
             break;
         }
         if (type == "parenthesized_expression" || type == "navigation_suffix" || type == "generic_name" ||
-            type == "template_function" || type == "template_method")
+            type == "template_function" || type == "template_method" ||
+            (type == "generic_function" && ts_node_eq(node, field(parent, "function"))))
         {
             node = parent;
             continue;

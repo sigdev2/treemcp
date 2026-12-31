@@ -249,7 +249,11 @@ QString Collector::spellingOf(TSNode node)
 void Collector::call(TSNode node, qsizetype owner, qsizetype scope)
 {
     const bool java = typeOf(node) == "method_invocation";
-    const auto function = field(node, java ? "name" : "function");
+    auto function = field(node, java ? "name" : "function");
+    // Rust's turbofish wraps the callee. Type arguments are not part of its lookup name.
+    if (typeOf(function) == "generic_function") {
+        function = field(function, "function");
+    }
     if (ts_node_is_null(function)) {
         walkIssue = QStringLiteral("Missing call target");
         return;
@@ -478,7 +482,7 @@ void Collector::inspect(TSNode node, qsizetype owner, qsizetype scope, int depth
             // An unbraced PHP namespace applies to the following siblings
             // through the next namespace declaration.
             if (typeOf(child) == "namespace_definition") {
-                const auto name = phpName(text(field(child, "name")));
+                const auto name = phpKey(phpName(text(field(child, "name"))));
                 if (!index.charge(name.size())) {
                     return false;
                 }
@@ -653,7 +657,10 @@ void Collector::walkChildren(TSNode node, WalkContext context, bool firstIterabl
             // var is function-scoped. Its initializer and captured
             // names still see the surrounding lexical block.
             next.declarationScope = varScope(context.scope, context.owner);
-        } else if (type == "variable_declarator" && callable(typeOf(child))) {
+        } else if (
+            index.script && (type == "variable_declarator" || scriptWrapper(type)) &&
+            (scriptFunctionValue(typeOf(child)) || scriptWrapper(typeOf(child))))
+        {
             next.declarationScope = context.bindingScope();
         }
 
@@ -677,7 +684,7 @@ void Collector::walk(TSNode node, WalkContext context)
     {
         return;
     }
-    if (callable(type)) {
+    if (callable(type) || (type == "field_declaration" && definitions.contains(node.id))) {
         walkFunction(node, context);
         return;
     }

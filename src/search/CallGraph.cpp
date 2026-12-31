@@ -4,6 +4,7 @@
 #include "GraphIndex.hpp"
 #include "LanguageRegistry.hpp"
 #include "Matches.hpp"
+#include "ModulePaths.hpp"
 #include "ScanMetadata.hpp"
 #include "SearchProfile.hpp"
 #include "Workspace.hpp"
@@ -176,7 +177,8 @@ private:
         QSet<QString> names;
         if (incoming) {
             for (auto id : frontier) {
-                names.insert(index.functions.at(id).localName().toString());
+                const auto name = index.functions.at(id).localName().toString();
+                names.insert(index.language == "php" ? ModulePaths::phpKey(name) : name);
             }
         }
         QSet<qsizetype> next;

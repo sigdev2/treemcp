@@ -3,6 +3,7 @@
 #include "Documentation.hpp"
 #include "GrammarRules.hpp"
 #include "Matches.hpp"
+#include "ModulePaths.hpp"
 #include "SingleFile.hpp"
 #include "Syntax.hpp"
 #include "TestDiscovery.hpp"
@@ -236,10 +237,9 @@ public:
             language(options.value("language").toString()),
             python(language == "python"),
             native(language == "cpp" || language == "c"),
+            script(ModulePaths::scriptLanguage(language)),
             useHeaders(GrammarRules::handles(language)),
-            testCallbacks(
-                (language == "javascript" || language == "typescript" || language == "tsx") &&
-                (options.value("operation") == "tests" || options.value("impact").toBool())),
+            testCallbacks(script && (options.value("operation") == "tests" || options.value("impact").toBool())),
             bindings(options.contains("kinds") || options.value("operation") == "source"),
             separator(native || language == "rust" ? "::" : "."),
             output(destination),
@@ -259,6 +259,7 @@ private:
     const QString language;
     const bool python;
     const bool native;
+    const bool script;
     const bool useHeaders;
     const bool testCallbacks;
     const bool bindings;
@@ -357,7 +358,7 @@ private:
             if (language == "php" && decl.kind == "namespace") {
                 spelling.replace('\\', '.');
             } else if (language == "csharp" && decl.kind == "namespace") {
-                spelling = GrammarRules::dottedName(nameNode, source, MAX_NAME_BYTES, stop);
+                spelling = GrammarRules::qualifiedName(nameNode, source, MAX_NAME_BYTES, stop);
             }
             if (typeOf(local) == "operator_cast") {
                 identifier.end_byte = ts_node_end_byte(qualifiedText.last);
@@ -529,6 +530,15 @@ private:
                 if (typeOf(node) == "type_definition") {
                     kind = QStringLiteral("alias");
                 } else if (decl.function) {
+                    // With a trailing semicolon the C++ grammar can parse an empty
+                    // inline method body as a field's braced initializer.
+                    const auto body = field(node, "default_value");
+                    if (language == "cpp" && !separateRanges && typeOf(node) == "field_declaration" &&
+                        typeOf(body) == "initializer_list" && ts_node_is_null(firstNamed(body)) && !hasToken(node, "="))
+                    {
+                        add(parent, "function", decl.name, outer, header, body, node, decl.parameters);
+                        return !full && !stop.requested();
+                    }
                     kind = QStringLiteral("prototype");
                 }
                 add(parent, kind, decl.name, separateRanges ? item : outer, header);
@@ -601,8 +611,12 @@ private:
                 walk(body, constant, depth + 1);
             }
             return;
-        } else if (type == "variable_declarator") {
-            const auto value = field(node, "value");
+        } else if (script && type == "variable_declarator") {
+            const auto value = scriptValue(field(node, "value"));
+            if (scriptWrapper(typeOf(value))) {
+                markIncomplete("Declaration depth limit reached");
+                return;
+            }
             if (scriptFunctionValue(typeOf(value)) && typeOf(field(node, "name")) == "identifier") {
                 const auto body = field(value, "body");
                 if (ts_node_is_null(body)) {

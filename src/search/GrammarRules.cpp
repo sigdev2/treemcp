@@ -54,10 +54,11 @@ Header kotlin(TSNode node)
     const auto type = typeOf(node);
     const auto name = field(node, "name");
     if (type == "class_declaration" || type == "object_declaration" || type == "companion_object") {
-        auto body = either(firstNamed(node, "class_body"), firstNamed(node, "enum_class_body"));
-        const auto kind = !ts_node_is_null(token(node, "interface")) ? "interface"
-            : typeOf(body) == "enum_class_body"                      ? "enum"
-                                                                     : "class";
+        const auto body = either(firstNamed(node, "class_body"), firstNamed(node, "enum_class_body"));
+        // Empty enums can have an ordinary class body or no body at all.
+        const auto modifier = firstNamed(firstNamed(node, "modifiers"), "class_modifier");
+        const bool enumeration = typeOf(body) == "enum_class_body" || hasToken(modifier, "enum");
+        const auto kind = hasToken(node, "interface") ? "interface" : enumeration ? "enum" : "class";
         return { kind, either(name, token(node, "companion")), body };
     }
     if (type == "function_declaration") {
@@ -231,10 +232,10 @@ JavaName javaName(TSNode declaration, QByteArrayView source, qsizetype limit, co
         }
         return !stop.requested();
     });
-    return { name, dottedName(name, source, limit, stop) };
+    return { name, qualifiedName(name, source, limit, stop) };
 }
 
-QString dottedName(TSNode name, QByteArrayView source, qsizetype limit, const SearchStop& stop)
+QString qualifiedName(TSNode name, QByteArrayView source, qsizetype limit, const SearchStop& stop)
 {
     if (ts_node_is_null(name)) {
         return {};
@@ -244,14 +245,18 @@ QString dottedName(TSNode name, QByteArrayView source, qsizetype limit, const Se
     QByteArray key;
     const bool complete = walkCursor(name, stop, [&](TSNode node, int, const TSTreeCursor&) {
         const auto type = typeOf(node);
-        if (type == "scoped_identifier" || type == "qualified_name" || type == "qualified_identifier") {
+        if (type == "scoped_identifier" || type == "qualified_name" || type == "qualified_identifier" ||
+            type == "use_wildcard")
+        {
             return WalkStep::Descend;
         }
         if (isComment(type)) {
             return WalkStep::Skip;
         }
         const auto token = bytes(node, source);
-        if ((type != "identifier" && type != ".") || token.isEmpty() || key.size() + token.size() > limit) {
+        const bool pathToken = type == "identifier" || type == "." || type == "::" || type == "crate" ||
+            type == "self" || type == "super" || type == "*";
+        if (!pathToken || token.isEmpty() || key.size() + token.size() > limit) {
             key.clear();
             return WalkStep::Stop;
         }

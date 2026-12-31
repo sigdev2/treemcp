@@ -14,6 +14,10 @@ import sys
 import tempfile
 
 
+def positive(value):
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
 def paired_metrics(report):
     reference, candidate = report["binaries"]
     if not all(binary.get("cliStartup") for binary in (reference, candidate)):
@@ -35,6 +39,14 @@ def paired_metrics(report):
             samples = config["samples"]
             if len(samples) != count or config["binary"] not in (0, 1):
                 raise ValueError(f"{case}: incomplete or unexpected configuration")
+            for sample in samples:
+                if not positive(sample["elapsedNs"]) or not positive(sample["peakResidentBytes"]):
+                    raise ValueError(f"{case}: invalid measurement")
+                if case == "mixed.tail":
+                    # The cancelled competing request has no recorded reply.
+                    replies = sample["replyNs"]
+                    if not isinstance(replies, list) or len(replies) != 2 or not all(map(positive, replies)):
+                        raise ValueError(f"{case}: invalid reply measurements")
             elapsed = [sample["elapsedNs"] for sample in samples]
             metrics = {"medianNs": statistics.median(elapsed)}
             if tail:
@@ -170,7 +182,7 @@ def main():
                 print("\n".join(failures))
                 return 1
             print(f"Passed {len(policy['limits'])} calibrated limits")
-    except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, KeyError, TypeError, IndexError, OverflowError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(2, f"{parser.prog}: {error}\n")
     return 0
 

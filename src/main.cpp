@@ -39,46 +39,39 @@
 
 namespace {
 
-// Qt 6.4 interprets a leading U+FEFF in a separate argument as a byte order
-// mark. Preserve literal text just as in --option=VALUE.
-QString restoreTextArguments(QStringList& args, const QStringList& options, [[maybe_unused]] char** argv)
+// Read the original arguments without Qt option processing. A value like
+// --qmljsdebugger must not consume the next flag. Keep literal U+FEFF too.
+QString readCommandLine(QStringList& args, [[maybe_unused]] int argc, [[maybe_unused]] char** argv)
 {
 #ifdef Q_OS_WIN
-    const QStringView command(GetCommandLineW());
-    if (!command.contains(QChar::ByteOrderMark) && !command.contains(QChar::ByteOrderSwapped)) {
-        return {};
-    }
     int count = 0;
     auto** wide = CommandLineToArgvW(GetCommandLineW(), &count);
     const auto cleanup = qScopeGuard([wide] { LocalFree(wide); });
-    if (wide == nullptr || count != args.size()) {
+    if (wide == nullptr || count == 0) {
         return QStringLiteral("Cannot read text arguments from the command line.");
     }
-#endif
-    for (qsizetype i = 1; i < args.size(); ++i) {
-        const bool separate = i > 1 && options.contains(args.at(i - 1));
-#ifdef Q_OS_WIN
-        if (separate) {
-            args[i] = QStringView(wide[i]).toString();
-        }
+    for (int i = 0; i < count; ++i) {
+        args.append(QStringView(wide[i]).toString());
+    }
+    return {};
 #else
-        const auto& arg = args.at(i);
-        if (!separate && !(arg.startsWith("--") && arg.contains('=') && options.contains(arg.section('=', 0, 0)))) {
-            continue;
-        }
+    QString error;
+    args.append(QString::fromLocal8Bit(argv[0]));
+    for (int i = 1; i < argc; ++i) {
         QStringDecoder decoder(
             QStringDecoder::Utf8,
             QStringDecoder::Flag::ConvertInitialBom | QStringDecoder::Flag::Stateless);
-        args[i] = decoder.decode(QByteArrayView(argv[i]));
+        QString value = decoder.decode(QByteArrayView(argv[i]));
         if (decoder.hasError()) {
             // NUL cannot occur in argv and fails validComponent. Let the parser
             // associate the value with its option, even when a name looks like a flag.
-            args[i].append(QChar::Null);
-            return QStringLiteral("Expected UTF-8 command-line arguments.");
+            value.append(QChar::Null);
+            error = QStringLiteral("Expected UTF-8 command-line arguments.");
         }
-#endif
+        args.append(std::move(value));
     }
-    return {};
+    return error;
+#endif
 }
 
 using treemcp::SearchCatalog::Value;
@@ -269,14 +262,13 @@ public:
 
 private:
     void addSearchOptions();
-    bool readInvocation([[maybe_unused]] int argc, [[maybe_unused]] char** argv);
+    bool readInvocation();
     bool readLimits();
     QSet<QString> ignoredDirectories() const;
     int invokeTool();
 
     QCommandLineParser arguments;
     QTextStream diagnostics { stderr };
-    QStringList textFlags { "--workspace-root" };
     QString mode;
     QString tool;
     QJsonObject request;
@@ -363,24 +355,22 @@ void CommandLine::addSearchOptions()
         QStringLiteral(
             "Find definitions, identifier references or syntax nodes, read source, measure or outline code, trace calls, find tests, review impact, map repositories or trace imports."),
         QStringLiteral("[search %1]").arg(treemcp::SearchCatalog::names().join('|')));
+    QSet<QString> registered;
     for (const auto& option : treemcp::SearchCatalog::options()) {
         // --kind is singular for source and repeatable for definitions.
-        if (textFlags.contains("--" + QString::fromLatin1(option.flag))) {
+        const auto flag = QString::fromLatin1(option.flag);
+        if (registered.contains(flag)) {
             continue;
         }
-        if (option.value == Value::Text || option.value == Value::List || option.value == Value::Item ||
-            option.value == Value::Change)
-        {
-            textFlags.append("--" + QString::fromLatin1(option.flag));
-        }
+        registered.insert(flag);
         arguments.addOption(QCommandLineOption(
-            QString::fromLatin1(option.flag),
+            flag,
             QString::fromLatin1(option.description),
             option.value == Value::Flag ? QString() : QString::fromLatin1(option.field)));
     }
 }
 
-bool CommandLine::readInvocation([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
+bool CommandLine::readInvocation()
 {
     const auto positional = arguments.positionalArguments();
     mode = positional.value(0);
@@ -407,17 +397,6 @@ bool CommandLine::readInvocation([[maybe_unused]] int argc, [[maybe_unused]] cha
         diagnostics << "Use --args once with call TOOL.\n";
         return false;
     }
-#ifndef Q_OS_WIN
-    if (call) {
-        // Qt converts Unix arguments to QString, replacing invalid UTF-8.
-        for (int i = 1; i < argc; ++i) {
-            if (!QByteArrayView(argv[i]).isValidUtf8()) {
-                diagnostics << "Expected UTF-8 command-line arguments.\n";
-                return false;
-            }
-        }
-    }
-#endif
     const QString workspaceModeValue = arguments.value(workspaceModeOption);
     if ((workspaceModeValue != "project" && workspaceModeValue != "multi-project") ||
         arguments.values(workspaceModeOption).size() != 1)
@@ -520,15 +499,18 @@ int CommandLine::run(QCoreApplication& application, int argc, char** argv)
     const auto directoryOptions = { &ignoreDirOption, &addIgnoreDirOption, &removeIgnoreDirOption };
     for (const auto* option : directoryOptions) {
         arguments.addOption(*option);
-        textFlags.append("--" + option->names().constFirst());
     }
     arguments.addOption(noDefaultIgnoreOption);
     arguments.addOption(workersOption);
     arguments.addOption(fileSizeOption);
     arguments.addOption(batchQueriesOption);
 
-    auto commandLine = application.arguments();
-    const auto textError = restoreTextArguments(commandLine, textFlags, argv);
+    QStringList commandLine;
+    const auto textError = readCommandLine(commandLine, argc, argv);
+    if (commandLine.isEmpty()) {
+        diagnostics << textError << '\n';
+        return 2;
+    }
     if (!arguments.parse(commandLine)) {
         diagnostics << arguments.errorText() << '\n';
         return 2;
@@ -552,7 +534,7 @@ int CommandLine::run(QCoreApplication& application, int argc, char** argv)
         diagnostics << textError << '\n';
         return 2;
     }
-    if (!readInvocation(argc, argv) || !readLimits()) {
+    if (!readInvocation() || !readLimits()) {
         return 2;
     }
     if (arguments.isSet(selfCheckOption)) {
@@ -581,7 +563,9 @@ int main(int argc, char* argv[])
         return 1;
     }
     treemcp::installParseBudget();
-    QCoreApplication application(argc, argv);
+    int qtArgc = 1;
+    char* qtArgv[] = { argv[0], nullptr };
+    QCoreApplication application(qtArgc, qtArgv);
     QCoreApplication::setApplicationName(QStringLiteral("treemcp"));
     QCoreApplication::setApplicationVersion(QString::fromLatin1(treemcp::VERSION));
 

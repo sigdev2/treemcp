@@ -121,6 +121,11 @@ def declaration_forms(root, call):
           "fun f() = 1\nfun f(n: Int) = n\nf()\n")
     assert names("sample.kts", "method") == ["Box.constructor", "App.go", "String?.trimIt"]
     assert names("sample.kts", "function")[-2:] == ["f", "f"]
+    write(root, "empty.kt", "public enum class Empty {}\nenum class Bare\nenum class Color { RED }\nclass Plain {}\n")
+    assert names("empty.kt", "type") == ["Empty", "Bare", "Color"]
+    assert names("empty.kt", "class") == ["Plain"]
+    assert [entry["kind"] for entry in evidence("empty.kt", "outline")["entries"]] == ["enum"] * 3 + ["class"]
+    assert evidence("empty.kt", "source", target="Bare", kind="type")["source"]["text"] == "enum class Bare"
     write(root, "sample.swift", "protocol P { func send(_ x: Int) }\nstruct Box { init(_ x: Int) {} }\n"
           "extension Box { func send<T>(_ x: T, to user: String) async {} \n func send(label x: Int) {} }\n")
     assert names("sample.swift", "type") == ["P", "Box"]
@@ -148,6 +153,19 @@ def declaration_forms(root, call):
           "public int X { get { return 0; } private set { } } public async Task run<T>() { await read(); } }")
     assert names("sample.cs", "class") == ["Api.User", "Api.Box"]
     assert names("sample.cs", "method") == ["Api.Box.Box", "Api.Box.X.get", "Api.Box.X.set", "Api.Box.run"]
+
+    write(root, "inline.cpp", "struct A { void f() { /* empty */ }; void g() {f();} void (*p)(){}; void h(); };")
+    assert names("inline.cpp", "method") == ["A::f", "A::g"]
+    assert names("inline.cpp", "variable") == ["A::p"]
+    assert evidence("inline.cpp", "metrics")["totals"]["functions"] == 2
+    assert "/* empty */" in evidence("inline.cpp", "source", target="A::f")["source"]["text"]
+    for ext in ("js", "ts", "tsx"):
+        file = "wrapped." + ext
+        write(root, file, "const f = (/* note */ ((x) => x)); const g = (function () { return f(1); });")
+        assert names(file, "function") == ["f", "g"]
+        assert evidence(file, "metrics")["totals"]["functions"] == 2
+        selection = evidence(file, "source", target="f", kind="function")["source"]
+        assert selection["text"] == "const f = (/* note */ ((x) => x));"
 
     write(root, "point.c", "typedef struct { int x; int y; } Point;\n")
     entries = evidence("point.c", "outline")["entries"]

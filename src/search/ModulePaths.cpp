@@ -63,6 +63,17 @@ QString phpName(QString path)
     return path.replace('\\', '.');
 }
 
+// PHP function and class names fold ASCII only. Keep original spelling for evidence.
+QString phpKey(QString name)
+{
+    for (auto& ch : name) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = ch.toLower();
+        }
+    }
+    return name;
+}
+
 QString pythonName(QString spelling)
 {
     // Only dotted_name and relative_import nodes reach here. Keep leading
@@ -98,6 +109,9 @@ std::optional<QString> pythonModule(const QString& file, QString path)
 
 QString relative(const QString& file, const QString& path)
 {
+    if (path.startsWith('/') || path.startsWith('\\') || (path.size() >= 2 && path.at(1) == ':')) {
+        return {};
+    }
     return QDir::cleanPath(directory(file) + path);
 }
 

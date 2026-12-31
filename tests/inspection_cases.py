@@ -64,6 +64,9 @@ def check_roles(root, call):
         ("go", "package demo\nfunc run() { token.get(); obj.token(); x := obj.token }\n"),
     ]:
         roles(ext, source, "token", ["value", "call", "member"], "C.run" if ext == "cs" else "run")
+    rust = "fn run() { token::<T>(); obj.token::<T>(); A::token::<T>(); }"
+    roles("rs", rust, "token", ["call"] * 3)
+    roles("rs", rust, "T", ["value"] * 3)
     roles("php", "<?php function run() { $obj->token(); $obj?->token(); $x = $obj->token; }",
           "token", ["call", "call", "member"])
     roles("py", "def run(): " + "(" * 160 + "token" + ")" * 160 + "(); token(token)",
@@ -87,6 +90,11 @@ def check_doc_markers(root, call):
                 "//!< trailing\nvoid plain() {}\n/*!< trailing */\nvoid raw() {}\n",
          ["//! Header\n//! More", "/*! Note */", None, None]),
         ("rs", '#[doc = "Summary"]\n#[inline]\nfn run() {}\n', ['#[doc = "Summary"]']),
+        ("rs", '#[doc  = "Info"]\nfn run() {}\n#[doc(hidden)]\nfn hidden() {}\n', ['#[doc  = "Info"]', None]),
+        ("cpp", '/// Attached\nextern "C" int run() {return 1;}\n/// Group\nextern "C" { void other() {} }\n',
+         ["/// Attached", None]),
+        ("go", "package demo\n// Group\ntype (\n // Foo docs\n Foo int\n // Bar docs\n Bar = bool\n Baz int\n)\n",
+         ["// Foo docs", "// Bar docs", "// Group"]),
         ("go", "package demo\n//go:noinline\nfunc run() {}\n", [None]),
         ("rb", "#!/usr/bin/ruby\ndef run; end\n", [None]),
     ]:
@@ -173,7 +181,7 @@ def check_inspection(root, call, flags, fixtures):
         doc = call(dict(operation="outline", file=file, documentation=True))["evidence"]["entries"][0]["documentation"]
         assert doc["status"] == "present" and doc["range"] == span(source, '"help"')
         call(dict(defs, missingDocs=True), "empty")
-    for value in ['"a" "b"', '"a", "b"', 'b"bytes"', 'f"value"']:
+    for value in ['"a" "b"', '"a", "b"', 'b"bytes"', 'f"value"', 't"{x}"', 'Tr"{x}"']:
         write(root, file, f"def missing():\n    ({value} # note\n    )\n")
         hit, = call(dict(defs, missingDocs=True))["evidence"]["items"][0]["matches"]
         assert hit["documentation"] == dict(status="missing")

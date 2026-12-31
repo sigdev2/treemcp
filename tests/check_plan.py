@@ -263,6 +263,12 @@ def check(binary, root, request):
         return json.loads(result.stdout)
 
     batch = call(both, "complete")
+    for literal in ("--qmljsdebugger", "-qmljsdebugger", "--qmljsdebugger=debug"):
+        argv = ["definitions", "--file", "missing.py"]
+        preview = search(*argv, "--name", literal, "--dry-run", "--details")
+        assert preview == search(*argv, "--name=" + literal, "--dry-run", "--details")
+        assert preview["status"] == "planned" and preview["plan"]["name"] == literal and preview["plan"]["details"]
+    search("definitions", "--qmljsdebugger=debug", "--file", "missing.py", "--dry-run", reject=True)
     duplicate = call(dict(both, include=["*.py"] * 64, exclude=["b.py"] * 2), "complete")
     assert duplicate["scanned"]["files"] == ["src/a.py"]
     for option, op, value, extra in (

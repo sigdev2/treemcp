@@ -77,6 +77,16 @@ class SoakChecks(unittest.TestCase):
                 self.assertEqual(sum(k.startswith("grammar.") for k in end["counts"]), 16)
                 for size in SIZES:
                     self.assertGreater(end["operations"][f"batch_search.{size}"]["count"], 0)
+                for name in ("grammar.cpp", "scan10000"):
+                    for first in (1, len(events) - 3):
+                        bad = events.copy()
+                        for index in range(first, len(events)):
+                            if "counts" in events[index]:
+                                counts = events[index]["counts"].copy()
+                                counts.pop(name, None)
+                                bad[index] = dict(events[index], counts=counts)
+                        with self.subTest(profile=profile, missing=name, first=first), self.assertRaises(ValueError):
+                            validate(bad, *args)
                 for op in ("definitions", "references", "outline", "source", "tests", "callers.impact",
                            "callees", "repository_map", "dependencies", "metrics", "node_at", "syntax_tree",
                            "query_validate", "languages", "release_workspace", "interactive", "recovery"):
@@ -89,6 +99,11 @@ class SoakChecks(unittest.TestCase):
                 bad = events.copy()
                 bad[index] = dict(bad[index], **changes)
                 with self.subTest(profile=profile, mutation=changes), self.assertRaises(ValueError):
+                    validate(bad, *args)
+            if len([event for event in events if event["event"] == "sample"]) > 1:
+                bad = events.copy()
+                bad[1] = dict(events[1], counts=dict(events[1]["counts"], batch=end["counts"]["batch"] + 1))
+                with self.assertRaisesRegex(ValueError, "cumulative counts"):
                     validate(bad, *args)
             for bad in (events[:-1], events[:-2] + [end], events[:1] + events[2:]):
                 with self.assertRaises(ValueError):

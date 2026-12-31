@@ -14,6 +14,7 @@ QString directoryKey(const QString& path);
 QString stem(QString path);
 QString pythonModuleKey(const QString& file);
 QString phpName(QString path);
+QString phpKey(QString name);
 QString pythonName(QString spelling);
 QString pythonPath(QString dottedName);
 // The empty path denotes the project root. nullopt means the origin is above it.

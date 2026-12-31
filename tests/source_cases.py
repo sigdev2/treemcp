@@ -169,6 +169,18 @@ def check_source(root, call, flags):
     assert huge["limitsReached"] == ["maxTextBytes", "outputBytes"]
     assert [r["status"] for r in rows] == ["clipped"] * 2 + ["skipped"] * 14
     assert all(r["clipped"] and not r["absenceSupported"] for r in rows)
+
+    # Leave room to parse the second file but not to display its error row.
+    write(root, "large.py", 'def f(): return "' + 'x' * 32768 + '"\n')
+    items = [dict(id=str(i), file="large.py", target="f") for i in range(6)]
+    row, = call(dict(group, items=items[:1], maxTextBytes=32000), "clipped")["evidence"]["results"]
+    del row["id"]  # IDs are outside the shared row budget.
+    overhead = len(json.dumps(row, separators=(",", ":")).encode()) - 32000
+    limit = (192 * 1024 - 64) // len(items) - overhead
+    items.append(dict(id="bad", file="bad.py", target="bad"))
+    full = call(dict(group, items=items, maxTextBytes=limit), "partial")
+    assert full["scanned"]["treeBuilds"] == 2 and full["hasSyntaxErrors"] and full["clipped"]
+    assert full["evidence"]["results"][-1]["status"] == "skipped" and "outputBytes" in full["limitsReached"]
     path.unlink()
     assert call(group, "partial")["evidence"]["results"][2]["status"] == "failed"
     write(root, "dense.py", "value = 0\n" * 4097 + "def last(): return 7\n")

@@ -8,6 +8,9 @@ import sys
 
 from soak_metrics import MIB
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+from soak_workload import FIXTURES, SIZES, WEIGHTS
+
 
 def validate(events, profile, seconds, revision):
     start, *body, end = events
@@ -44,6 +47,14 @@ def validate(events, profile, seconds, revision):
             raise ValueError("Warm-up baseline changed")
         if row["operations"]["round"]["count"] != row["rounds"] - rounds:
             raise ValueError("Round count mismatch")
+        for key in ("scenarios", "counts"):
+            current = row[key]
+            previous = samples[-1][key] if samples else {}
+            if (any(type(value) is not int or value < 0 for value in current.values()) or
+                    any(current.get(name, -1) < value for name, value in previous.items())):
+                raise ValueError(f"Invalid cumulative {key}")
+        if sum(row["scenarios"].values()) != row["rounds"]:
+            raise ValueError("Scenario count mismatch")
         observed.update({name: stats["count"] for name, stats in row["operations"].items()})
         samples.append(row)
         rounds, elapsed, pid, last_id, peak = (row[k] for k in ("rounds", "seconds", "pid", "lastId", "peakBytes"))
@@ -55,12 +66,23 @@ def validate(events, profile, seconds, revision):
             observed != {name: stats["count"] for name, stats in end["operations"].items()}):
         raise ValueError("Incomplete duration, sessions or final counters")
     counts = Counter(end["counts"])
+    scenarios = end["scenarios"]
+    expected = {"classic"} if profile == "classic" else set(WEIGHTS)
+    if scenarios.keys() != expected or not all(scenarios.values()):
+        raise ValueError("Missing or unexpected scenarios")
     classic = end["scenarios"]["classic"]
     if (counts["batch"] + counts["overload"] != 2 * classic or counts["editSearch"] != classic or
             counts["cancelled"] + counts["completedBeforeCancel"] != classic or
             not counts["overload"] or not counts["cancelled"]):
         raise ValueError("Concurrent search counters disagree")
     if profile != "classic":
+        # Each scan rotates sizes. Every three symbol rounds visit each grammar once.
+        for key, series, period in (("scan", SIZES, len(SIZES)), ("symbols", FIXTURES, 3)):
+            cycles, extra = divmod(scenarios[key], period)
+            for i, item in enumerate(series):
+                name = f"scan{item}" if key == "scan" else f"grammar.{item}"
+                if not counts[name] or counts[name] != cycles + (i % period < extra):
+                    raise ValueError(f"Missing or inconsistent coverage for {name}")
         recovery = end["scenarios"]["recovery"]
         if (not counts["graphCancelled"] or counts["graphCancelled"] + counts["graphCompletedBeforeCancel"] != recovery
                 or counts["deadline"] != recovery or counts["recovered"] != recovery):

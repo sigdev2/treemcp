@@ -259,7 +259,7 @@ void Collector::phpImports(TSNode node, qsizetype scope)
             const auto local = alias.isEmpty() ? path.section('.', -1) : alias;
             if (!local.isEmpty() && !path.isEmpty() && index.charge(local.size() + path.size())) {
                 auto& table = functions || hasToken(clause, "function") ? names.functions : names.types;
-                table.insert(local, path);
+                table.insert(phpKey(local), phpKey(path));
             }
         }
         return !index.full && !index.stop.requested();
@@ -269,7 +269,7 @@ void Collector::phpImports(TSNode node, qsizetype scope)
 void Collector::importBinding(TSNode node, Bindings& bindings)
 {
     const auto dottedName = [&](TSNode part) {
-        const auto key = GrammarRules::dottedName(part, source, 1024, index.stop);
+        const auto key = GrammarRules::qualifiedName(part, source, 1024, index.stop);
         return key.isEmpty() ? text(part) : key;
     };
     const auto type = typeOf(node);
@@ -370,8 +370,8 @@ void Collector::recordBindings(TSNode node, const WalkContext& context)
             return !index.full && !index.stop.requested();
         });
     } else if (type == "variable_declarator" || type == "named_expression") {
-        const auto value = typeOf(field(node, "value"));
-        if (!scriptFunctionValue(value)) {
+        const auto value = index.script ? scriptValue(field(node, "value")) : TSNode {};
+        if (!scriptFunctionValue(typeOf(value))) {
             names(field(node, "name"), bindings);
         }
     } else if (index.native && type == "catch_clause") {

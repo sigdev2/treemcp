@@ -112,6 +112,15 @@ def main(root):
 
     candidate = root / "candidate.json"
     report["binaries"][1]["sha256"] = "candidate"
+    # A single bad observation can disappear in a median, p95 or maximum.
+    sample = configs[0]["samples"][1]
+    for key, bad in (("elapsedNs", -1), ("peakResidentBytes", 0), ("peakResidentBytes", float("nan")),
+                     ("replyNs", [200, -1]), ("replyNs", [1]), ("replyNs", [True, 100])):
+        original = sample[key]
+        sample[key] = bad
+        candidate.write_text(json.dumps(report))
+        assert "invalid" in run(2, "check", policy, candidate)
+        sample[key] = original
     # Two outliers lie above nearest-rank p95. Three affect it.
     for sample in configs[0]["samples"][:2]:
         sample["replyNs"] = [200, 180]

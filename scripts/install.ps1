@@ -120,13 +120,15 @@ function Get-TreeMcpSkillVersion([string]$Directory) {
         } elseif ($line -ceq '---') {
             if ($name -and $description -and $value) { return $value }
             return
-        } elseif ($line -ceq 'name: structural-search') {
+        } elseif (!$name -and $line -ceq 'name: structural-search') {
             $name = $true
-        } elseif ($line -clike 'description:*TreeMCP*') {
+        } elseif (!$description -and $line -clike 'description: *TreeMCP*') {
             $description = $true
         } elseif ($line -clike 'version:*') {
             if ($value -or $line -cnotmatch '^version:\s+(["'']?)([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})\1\s*$') { return }
             $value = $Matches[2]
+        } elseif ($line -cmatch '^\s*["'']?(name|description|version)["'']?\s*:') {
+            return
         }
     }
 }

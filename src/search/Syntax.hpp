@@ -154,5 +154,19 @@ inline TSNode firstNamed(TSNode node, std::string_view type = {})
     return namedChild(node, 0, type);
 }
 
+inline bool scriptWrapper(std::string_view type)
+{
+    return type == "parenthesized_expression" || type == "as_expression" || type == "satisfies_expression" ||
+        type == "non_null_expression";
+}
+
+inline TSNode scriptValue(TSNode node)
+{
+    for (int i = 0; i < MAX_WALK_DEPTH && scriptWrapper(typeOf(node)); ++i) {
+        node = firstNamed(node);
+    }
+    return node;
+}
+
 } // namespace treemcp::Syntax
 #endif // TREEMCP_SYNTAX_HPP

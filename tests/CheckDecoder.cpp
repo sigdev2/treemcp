@@ -67,6 +67,17 @@ bool checkBounds()
         return reply && reply->value("id") == expectedId && reply->value("error").toObject().value("code") == -32600;
     };
     const QByteArray id = QString(512, QChar(0xe9)).toUtf8();
+    const auto cancel = [](const QByteArray& target) {
+        return decode(R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":)" + target + "}}");
+    };
+    if (!std::holds_alternative<Request>(cancel("-9223372036854775808")) ||
+        !std::holds_alternative<Request>(cancel('"' + id + '"')) ||
+        !std::holds_alternative<std::monostate>(cancel("-9223372036854775809")) ||
+        !std::holds_alternative<std::monostate>(cancel("1.0")) ||
+        !std::holds_alternative<std::monostate>(cancel('"' + id + "x\"")))
+    {
+        return false;
+    }
     const auto stringId = decode(request('"' + id + '"', "{}"));
     const auto* accepted = std::get_if<Request>(&stringId);
     if (!accepted || accepted->id.toString().toUtf8() != id ||

@@ -182,20 +182,19 @@ private:
         if (typeOf(part) == "use_as_clause") {
             part = field(part, "path");
         }
-        const auto path = text(part);
+        const auto path = qualifiedName(part);
         if (path.isEmpty()) {
             return;
         }
         const bool local =
             declaration || path.startsWith("crate::") || path.startsWith("self::") || path.startsWith("super::");
-        // The full use path is already retained as the source spelling.
-        // Interpret its qualifiers once the parent modules are known.
-        add(part, declaration ? "mod" : "use", declaration ? path : QString(), !local);
+        // Resolve qualifiers after collecting parents. Keep the source spelling for evidence.
+        add(part, declaration ? "mod" : "use", local ? path : QString(), !local);
     }
 
-    QString dottedName(TSNode part)
+    QString qualifiedName(TSNode part)
     {
-        const auto key = GrammarRules::dottedName(part, source, MAX_SPELLING, index.stop);
+        const auto key = GrammarRules::qualifiedName(part, source, MAX_SPELLING, index.stop);
         return key.isEmpty() ? text(part) : key;
     }
 
@@ -204,7 +203,7 @@ private:
         const bool usingDirective = typeOf(node) == "using_directive";
         const auto part =
             usingDirective && !ts_node_is_null(field(node, "name")) ? namedChild(node, 1) : firstNamed(node);
-        auto name = language == "php" ? text(part) : dottedName(part);
+        auto name = language == "php" ? text(part) : qualifiedName(part);
         if (language == "php") {
             const auto group = ts_node_parent(node);
             if (typeOf(group) == "namespace_use_group") {
@@ -253,7 +252,7 @@ private:
         {
             if (language == "kotlin" || language == "csharp" || language == "php") {
                 file.domain =
-                    language == "php" ? text(field(node, "name")).replace('\\', '.') : dottedName(firstNamed(node));
+                    language == "php" ? text(field(node, "name")).replace('\\', '.') : qualifiedName(firstNamed(node));
                 if (!file.domain.isEmpty()) {
                     index.provide(language + ":" + file.domain);
                 }

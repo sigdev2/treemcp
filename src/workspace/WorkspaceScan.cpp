@@ -311,14 +311,8 @@ private:
 
         bool shouldOpen(const Selection& selection)
         {
-            if (name.startsWith('.') || (kind == NodeKind::Directory && ignoreDirectory)) {
-                return false;
-            }
-            if (parts.size() > MAX_PATH_DEPTH || pathBytes.size() > MAX_PATH_BYTES) {
-                scan.report(path, QStringLiteral("Workspace path limit exceeded"), failure());
-                return false;
-            }
-            if (kind == NodeKind::Excluded) {
+            if (kind == NodeKind::Excluded || name.startsWith('.') || (kind == NodeKind::Directory && ignoreDirectory))
+            {
                 return false;
             }
             bool skip;
@@ -330,7 +324,14 @@ private:
                 skip = excluded(true) && excluded(false);
             }
             scan.stopped = scan.options.stop && scan.options.stop();
-            return !scan.stopped && !skip;
+            if (scan.stopped || skip) {
+                return false;
+            }
+            if (parts.size() > MAX_PATH_DEPTH || pathBytes.size() > MAX_PATH_BYTES) {
+                scan.report(path, QStringLiteral("Workspace path limit exceeded"), failure());
+                return false;
+            }
+            return true;
         }
     };
 

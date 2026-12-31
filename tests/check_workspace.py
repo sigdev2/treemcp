@@ -548,6 +548,11 @@ def check_scope_boundaries(executable, root):
     deep = parent + "d/deep.py"
     for path in [edge, deep, "top.py", "sub/top.py", "sub/nested/top.py"]:
         write(root, path, "value")
+    # Excluded entries beyond the depth limit must not add diagnostics.
+    junction_or_link(root / "sub", (root / deep).parent / "link")
+    write(root, parent + "d/wrong.txt", "other")
+    write(root, parent + "d/.ignore", "ignored.py\n")
+    write(root, parent + "d/ignored.py", "ignored")
     with wire_session(executable, root, default_root=True) as (_, _, request):
         languages = project_search(request, "languages")["languages"]
         reply = request("tools/call", dict(name="structural_search", arguments=dict(
@@ -634,6 +639,9 @@ def check_scope_boundaries(executable, root):
         partial = call(paths=["d"])
         assert partial["incomplete"] and captures(partial) == [(edge, "value")], partial
         assert partial["diagnostics"] == [dict(path=deep, message="Workspace path limit exceeded")], partial
+        for tool, extra in (("structural_search", {}), ("batch_search", {"queries": [python_query]})):
+            filtered = call(tool, paths=["d"], exclude=["deep.py"], **extra)
+            assert not filtered["diagnostics"] and not filtered["incomplete"], filtered
 
         # 255 UTF-16 units precede the supplementary character in each missing path.
         folder = "a" * 64

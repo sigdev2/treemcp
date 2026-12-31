@@ -512,12 +512,12 @@ status before drawing conclusions about missing documentation.
 
 | Grammar | Attachment rule |
 | --- | --- |
-| Python | The first statement in the class or function body must be a single string literal. Comments and decorators may precede it. Parentheses and raw strings work. Bytes, f-strings, concatenations and later literals do not qualify. |
-| C, C++ | Leading `///`, `//!`, `/**` or `/*!`, including before a template header. Trailing `<` forms are excluded. |
+| Python | The first statement in the class or function body must be a single string literal. Comments and decorators may precede it. Parentheses and raw strings work. Bytes, f-strings, t-strings, concatenations and later literals do not qualify. |
+| C, C++ | Leading `///`, `//!`, `/**` or `/*!`, including before a template header or a single `extern "C"` declaration. Trailing `<` forms are excluded. |
 | Rust | Outer `///`, `/**` or a leading `#[doc = "Summary"]` attribute. Other outer attributes may intervene. |
 | JavaScript, TypeScript, TSX | A leading `/**` block before the declaration, export or decorators. |
 | Java, Kotlin, PHP | A leading `/**` block before the declaration and its annotations or attributes. |
-| Go | A leading `//` group or `/*` block. A `//go:` directive is excluded. |
+| Go | A leading `//` group or `/*` block. In grouped type declarations a type's own comment takes precedence over the group comment. A `//go:` directive is excluded. |
 | Ruby | Leading `#` lines, excluding a shebang. |
 | Swift, C# | Leading `///` or `/**` before attributes. |
 | Haskell | A leading Haddock `-- |` or `{-|` comment, including before a matching simple signature. |
@@ -1095,6 +1095,7 @@ may overlap. Imports only select among definitions in the scanned files.
   range. The zero-based `caller` and `callee` indices in `edges` always point
   in the direction of the call. `spelling` names the expression being called.
   Insignificant whitespace and comments between name components are omitted.
+  For Rust, `f::<T>()` has the callee spelling `f`.
   The edge's `range` spans the call including arguments in the caller's file.
 - Each level visits the root file first, then other files in depth-first
   order with case-sensitive UTF-16 filename sorting. Sites within a file
@@ -1159,7 +1160,7 @@ default arguments and anonymous callback bodies are outside the graph.
 | Ruby | Direct calls in method bodies, including ordinary blocks, and constant-qualified singleton calls. Receiver variables and reflective sends stay dynamic. A bare identifier without call syntax is ambiguous with a local variable and is skipped. Loading order and mixins are unknown. |
 | Kotlin | Direct calls in the same package, explicit import aliases and object or companion paths. Nullable receiver dispatch and overload selection need type information. |
 | Swift | Direct names and dotted paths across selected files. Overloads stay ambiguous regardless of labels. No module loading, protocol dispatch or inferred receiver types. |
-| PHP | Direct functions and named static calls. Function aliases are separate from class and namespace aliases, including in grouped imports. A leading backslash selects the global namespace. `namespace\` selects the current namespace. Both bypass aliases. Only an unqualified function without an import can fall back to the global namespace. Variable calls and instance dispatch stay unresolved. No autoloading or trait expansion. |
+| PHP | Direct functions and named static calls. Call resolution ignores ASCII case and preserves the spelling in the source. Root selectors remain case-sensitive. Function aliases are separate from class and namespace aliases, including in grouped imports. A leading backslash selects the global namespace. `namespace\` selects the current namespace. Both bypass aliases. Only an unqualified function without an import can fall back to the global namespace. Variable calls and instance dispatch stay unresolved. No autoloading or trait expansion. |
 | Haskell | Named applications, infix operators, lexical `let` and `where` bindings and qualified module imports. A chain of curried applications contributes one site. No type-class selection, evaluation or implicit Prelude lookup. |
 | Zig | Direct calls, container members and literal relative `.zig` imports. Built-ins and test bodies create no direct edges. Function values can shadow names. No evaluation of `comptime`. |
 | C# | Direct calls, using aliases, local functions and dotted type paths across partial declarations. No overload selection by type, inheritance search or virtual dispatch. |

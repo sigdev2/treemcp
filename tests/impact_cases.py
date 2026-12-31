@@ -113,14 +113,14 @@ def check_detection_boundaries(root, call):
          "func (s Suite) TestMethod() { leaf() }\n",
          [("Test", "name"), ("Test_Main", "name")], ["Testing", "Suite.TestMethod"]),
         ("suite.go", "package demo\nfunc leaf() {}\nfunc TestMain(t *testing.T) { leaf() }\n", [], ["TestMain"]),
-        ("suite.rs", "fn leaf() {}\n#[tokio::test]\n// comment\n#[ignore]\nasync fn check() { leaf(); }\n"
+        ("suite.rs", "fn leaf() {}\n#[tokio :: /* note */ test]\n// comment\n#[ignore]\nasync fn check() { leaf(); }\n"
          "#[cfg(test)]\nfn ordinary() { leaf(); }\nfn plain() { leaf(); }",
          [("check", "attribute")], ["ordinary", "plain"]),
         ("Suite.cs", 'class Suite { static void leaf() {}\n[Xunit.TheoryAttribute] void valid() { leaf(); }\n'
          '[TestCase(1)] void also(int x) { leaf(); }\n[Label("Test")] void invalid() { leaf(); } }',
          [("Suite.valid", "attribute"), ("Suite.also", "attribute")], ["Suite.invalid"]),
         ("Suite.java", 'class Suite { static void leaf() {}\n'
-         '@org.junit.jupiter.params.ParameterizedTest void valid() { leaf(); }\n'
+         '@org.junit.jupiter.params. /* note */ ParameterizedTest void valid() { leaf(); }\n'
          '@Label("Test") void invalid() { leaf(); } }', [("Suite.valid", "annotation")], ["Suite.invalid"]),
         ("suite.cpp", "void leaf() {}\nTEST_F(Fixture, Run) { leaf(); }\nTEST_P(Fixture, Other) { leaf(); }\n"
          "OTHER(Fixture, Fake) { leaf(); }", [("TEST_F", "macro"), ("TEST_P", "macro")], ["OTHER"]),
@@ -132,7 +132,7 @@ def check_detection_boundaries(root, call):
         ("suite.rb", 'def leaf; end\ncontext "ctx" do\n specify "good" do\n leaf()\n end\n'
          ' it "parameter" do |x|\n leaf()\n end\n it "bad#{label}" do\n leaf()\n end\nend\n'
          'def test_one; leaf(); end\n', [('specify "good"', "callback"), ("test_one", "name")], []),
-        ("suite.js", 'function leaf() {}\nsuite("s", () => { test("ok", function() { leaf(); }); });\n'
+        ("suite.js", 'function leaf() {}\nsuite("s", () => { test("ok", (function() { leaf(); })); });\n'
          'test(variable, () => leaf()); test("named", helper);', [('test "ok"', "callback")], []),
     ]
     for name, source, expected, ordinary in cases:

@@ -1,7 +1,7 @@
 # Build from source
 
 Run the commands from the checkout root. Use CMake 3.22+, C++20
-compiler, and Qt Core development files 6.4.1+. Install Python 3 **before
+compiler, and Qt Core development files 6.4.1+. Install Python 3.10+ **before
 configuring** to include the Python-driven CTest suites. Compilation itself
 works offline with the vendored parsers.
 The local installer test uses Windows PowerShell 5.1 with .NET Framework

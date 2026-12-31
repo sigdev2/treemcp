@@ -39,13 +39,15 @@ skill_version() {
             [[ $name == yes && $description == yes && -n $value ]] || return 1
             printf '%s\n' "$value"
             return 0
-        elif [[ $line == 'name: structural-search' ]]; then
+        elif [[ $line == 'name: structural-search' && $name == no ]]; then
             name=yes
-        elif [[ $line == description:*TreeMCP* ]]; then
+        elif [[ $line == 'description: '*TreeMCP* && $description == no ]]; then
             description=yes
         elif [[ $line == version:* ]]; then
             [[ -z $value && $line =~ $pattern ]] || return 1
             value=${BASH_REMATCH[2]}
+        elif [[ $line =~ ^[[:blank:]]*[\"\']?(name|description|version)[\"\']?[[:blank:]]*: ]]; then
+            return 1
         fi
     done < "$file"
     return 1

@@ -27,14 +27,15 @@ bool decision(std::string_view type, const QString& language)
     }
     return type == "if_statement" || type == "elif_clause" || type == "if_expression" || type == "for_statement" ||
         type == "for_in_statement" || type == "enhanced_for_statement" || type == "for_range_loop" ||
-        type == "for_expression" || type == "while_statement" || type == "while_expression" || type == "do_statement" ||
-        type == "loop_expression" || type == "conditional_expression" || type == "ternary_expression" ||
-        type == "catch_clause" || type == "except_clause" || type == "match_arm" || type == "case_clause" ||
-        type == "expression_case" || type == "type_case" || type == "switch_case" || type == "switch_label" ||
-        type == "case_statement" || type == "catch_block" || type == "catch_expression" || type == "when_entry" ||
-        type == "guard_statement" || type == "switch_entry" || type == "repeat_while_statement" ||
-        type == "do_while_statement" || type == "foreach_statement" || type == "else_if_clause" ||
-        type == "match_conditional_expression" || type == "switch_section" || type == "switch_expression_arm";
+        type == "for_expression" || type == "while_statement" || type == "while_expression" ||
+        (type == "do_statement" && language != "swift") || type == "loop_expression" ||
+        type == "conditional_expression" || type == "ternary_expression" || type == "catch_clause" ||
+        type == "except_clause" || type == "match_arm" || type == "case_clause" || type == "expression_case" ||
+        type == "type_case" || type == "switch_case" || type == "switch_label" || type == "case_statement" ||
+        type == "catch_block" || type == "catch_expression" || type == "when_entry" || type == "guard_statement" ||
+        type == "switch_entry" || type == "repeat_while_statement" || type == "do_while_statement" ||
+        type == "foreach_statement" || type == "else_if_clause" || type == "match_conditional_expression" ||
+        type == "switch_section" || type == "switch_expression_arm";
 }
 
 } // namespace

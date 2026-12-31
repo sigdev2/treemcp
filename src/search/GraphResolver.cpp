@@ -49,7 +49,10 @@ struct Symbols {
             if (fn.declaredIn >= 0) {
                 // Strip the enclosing lexical scope. A local class still owns its methods.
                 nested[{ fn.declaredIn, fn.name.mid(index.scopes.at(fn.declaredIn).namePrefix) }].append(i);
-            } else if (fn.singleton || (index.language == "php" && fn.instanceOnly)) {
+            } else if (index.language == "php") {
+                auto& table = fn.singleton || fn.instanceOnly ? classMethods : global;
+                table[{ file.domain, ModulePaths::phpKey(fn.name) }].append(i);
+            } else if (fn.singleton) {
                 classMethods[{ file.domain, fn.name }].append(i);
             } else if (fn.internal) {
                 local[{ file.path, fn.name }].append(i);

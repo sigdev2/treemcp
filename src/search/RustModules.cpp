@@ -61,7 +61,7 @@ public:
         if (item.kind == "mod") {
             return find(domain(id), item.lookup);
         }
-        auto path = QStringView(item.spelling);
+        auto path = QStringView(item.lookup);
         if (path.startsWith(u"crate::")) {
             id = crateRoot(id);
             path = path.sliced(7);
@@ -75,7 +75,7 @@ public:
         }
         // Only a final item may belong to the preceding module. An absent
         // declared child is a missing file, even at the end of the path.
-        bool entered = false;
+        bool entered = id >= 0 && id != item.source;
         while (id >= 0 && !index.stop.requested()) {
             const auto split = path.indexOf(u"::");
             const auto name = (split < 0 ? path : path.left(split)).toString();

@@ -74,6 +74,10 @@ public:
 
     void source(const Parse& parse, const QList<QJsonObject>& values)
     {
+        // Syntax errors belong to the shared tree even if the first row cannot fit.
+        const bool syntax = values.constFirst().value("hasSyntaxErrors").toBool();
+        hasSyntaxErrors |= syntax;
+        partial |= syntax;
         for (qsizetype i = 0; i < values.size(); ++i) {
             const auto& row = values.at(i);
             const auto bytes = QJsonDocument(row).toJson(QJsonDocument::Compact).size();
@@ -84,7 +88,6 @@ public:
             remaining -= bytes;
             const auto status = row.value("status");
             partial |= status != "complete" && status != "clipped";
-            hasSyntaxErrors |= row.value("hasSyntaxErrors").toBool();
             clipped |= row.value("clipped").toBool();
             for (const auto limit : row.value("limitsReached").toArray()) {
                 if (!reached.contains(limit)) {

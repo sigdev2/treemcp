@@ -30,7 +30,7 @@ struct JavaName {
 
 bool handles(const QString& language);
 bool closure(std::string_view type);
-QString dottedName(TSNode name, QByteArrayView source, qsizetype limit, const SearchStop& stop);
+QString qualifiedName(TSNode name, QByteArrayView source, qsizetype limit, const SearchStop& stop);
 JavaName javaName(TSNode declaration, QByteArrayView source, qsizetype limit, const SearchStop& stop);
 TSNode equationName(TSNode node);
 TSNode importName(const QString& language, TSNode node, QByteArrayView source);

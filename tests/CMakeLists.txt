@@ -72,7 +72,7 @@ add_test(NAME workspace.entry-replacement COMMAND check-entry-replacement)
 
 set(protocol_tests scheduler.workers scheduler.thread-start search.query-compile bootstrap.runtime bootstrap.cli bootstrap.broken-grammar protocol.decoder protocol.stdio search.stdio
     workspace.ignore-pattern workspace.entry-replacement scheduler.publication)
-find_package(Python3 COMPONENTS Interpreter)
+find_package(Python3 3.10 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME docs.examples COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/scripts/check_docs.py" "$<TARGET_FILE:treemcp>")

@@ -149,6 +149,12 @@ Decoded decode(QByteArrayView frame)
     if (!method.isString()) {
         return error(id, -32600, QStringLiteral("Expected a method string"));
     }
+    // An out-of-range number converted to double can round to a live request ID.
+    if (id.isUndefined() && method == QStringLiteral("notifications/cancelled") &&
+        !validId(yyjson_obj_get(yyjson_obj_get(root, "params"), "requestId")))
+    {
+        return std::monostate {};
+    }
     return Request { id, method.toString(), object.value("params") };
 }
 

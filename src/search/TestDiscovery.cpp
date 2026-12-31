@@ -1,6 +1,7 @@
 #include "TestDiscovery.hpp"
 
 #include "FileSkeleton.hpp"
+#include "GrammarRules.hpp"
 #include "SearchStop.hpp"
 #include "Syntax.hpp"
 
@@ -30,7 +31,8 @@ bool marked(TSNode node, const QString& language, QByteArrayView source, const S
                 name = firstNamed(name);
             }
         }
-        auto marker = text(name, source).section('.', -1).section('\\', -1);
+        const auto key = GrammarRules::qualifiedName(name, source, 1024, stop);
+        auto marker = (key.isEmpty() ? text(name, source) : key).section('.', -1).section('\\', -1);
         if (language == "rust") {
             return marker.section("::", -1) == "test";
         }
@@ -121,7 +123,7 @@ Callback callback(TSNode call, bool script, QByteArrayView source)
     if (typeOf(label) != "string") {
         return {};
     }
-    const auto fn = script ? namedChild(field(call, "arguments"), 1) : field(call, "block");
+    const auto fn = script ? scriptValue(namedChild(field(call, "arguments"), 1)) : field(call, "block");
     if (script && !scriptFunctionValue(typeOf(fn))) {
         return {};
     }

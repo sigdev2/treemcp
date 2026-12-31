@@ -238,6 +238,20 @@ def check_php_imports(root, call):
 
 
 def check_rust_parents(root, call):
+    entry, parent, child = "uses/lib.rs", "uses/a.rs", "uses/a/b.rs"
+    write(root, entry, "pub mod a; pub fn root() {}")
+    write(root, parent, "pub mod b; pub fn work() {}")
+    paths = ["super::work", "super::super::root", "crate :: root", "crate::/*note*/a::work"]
+    source = "\n".join(f"use {path} as item{i};" for i, path in enumerate(paths))
+    write(root, child, source)
+    args = dict(operation="dependencies", scope="uses", file=child)
+    sites = call(args)["evidence"]["imports"]
+    assert [site["spelling"] for site in sites] == paths
+    assert [site["range"] for site in sites] == [span(source, path) for path in paths]
+    assert [site["destination"] for site in sites] == [parent, entry, entry, parent]
+    reverse = call(dict(args, file=entry, direction="reverse"))["evidence"]["imports"]
+    assert reverse == sites[1:3]
+
     for base, module in [("nested-flat", "a.rs"), ("nested-dir", "a/mod.rs")]:
         entry = base + "/main.rs"
         caller = base + "/c.rs"
@@ -336,13 +350,13 @@ def check_resolution(root, call):
         ("app.php", r"<?php use Lib\{Box as B, Thing};",
          {"Box.php": "<?php namespace Lib; class Box {}", "Thing.php": "<?php namespace Lib; class Thing {}"},
          [("Box", "Box.php"), ("Thing", "Thing.php")]),
-        ("app.cpp", '#include "lib.h"\n#include <lib.h>\n#include HEADER\n', {"lib.h": ""},
-         [('"lib.h"', "lib.h"), ("<lib.h>", "external"), ("HEADER", "unresolved")]),
+        ("app.cpp", '#include "lib.h"\n#include <lib.h>\n#include HEADER\n#include "/lib.h"\n', {"lib.h": ""},
+         [('"lib.h"', "lib.h"), ("<lib.h>", "external"), ("HEADER", "unresolved"), ('"/lib.h"', "unresolved")]),
         ("app.swift", "import Lib\n", {"Lib.swift": "struct Lib {}"}, [("Lib", "external")]),
-        ("app.rb", "require_relative 'lib.rb'\nrequire 'lib'\n", {"lib.rb": ""},
-         [("'lib.rb'", "lib.rb"), ("'lib'", "external")]),
-        ("app.zig", 'const lib = @import("lib.zig");\nconst std = @import("std");\n', {"lib.zig": "", "std.zig": ""},
-         [('"lib.zig"', "lib.zig"), ('"std"', "external")]),
+        ("app.rb", "require_relative 'lib.rb'\nrequire 'lib'\nrequire_relative '/lib.rb'\n", {"lib.rb": ""},
+         [("'lib.rb'", "lib.rb"), ("'lib'", "external"), ("'/lib.rb'", "unresolved")]),
+        ("app.zig", 'const lib = @import("lib.zig");\nconst std = @import("std");\nconst other = @import("/lib.zig");\n',
+         {"lib.zig": "", "std.zig": ""}, [('"lib.zig"', "lib.zig"), ('"std"', "external"), ('"/lib.zig"', "unresolved")]),
     ]
     for name, source, providers, expected in cases:
         file = "cases/" + name

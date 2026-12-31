@@ -40,7 +40,7 @@ bool leadingWildcard(QByteArrayView pattern)
         } else if (ch == '(' || ch == ' ' || (ch >= '\t' && ch <= '\r')) {
             pattern = pattern.sliced(1);
         } else {
-            return ch == '_' && (pattern.size() == 1 || QByteArrayView(") \t\r\n@+*?;").contains(pattern[1]));
+            return ch == '_' && (pattern.size() == 1 || QByteArrayView(")([\" \t\r\n\f\v@+*?;").contains(pattern[1]));
         }
     }
     return false;

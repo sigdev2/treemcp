@@ -78,7 +78,8 @@ TSNode anchor(TSNode node)
         const auto kind = typeOf(parent);
         if (kind != "export_statement" && kind != "lexical_declaration" && kind != "variable_declaration" &&
             kind != "declaration" && kind != "type_declaration" && kind != "field_declaration" &&
-            kind != "template_declaration" && kind != "type_definition" && kind != "init_declarator")
+            kind != "template_declaration" && kind != "type_definition" && kind != "init_declarator" &&
+            kind != "linkage_specification")
         {
             break;
         }
@@ -101,8 +102,8 @@ TSRange leading(TSNode node, const QString& language, QByteArrayView source, con
         const auto kind = typeOf(prev);
         const auto bytes = text(prev, source);
         const bool attribute = kind == "attribute_item" || kind == "annotation" || kind == "decorator";
-        const bool rustDoc = language == "rust" && kind == "attribute_item" &&
-            (bytes.startsWith("#[doc =") || bytes.startsWith("#[doc="));
+        const auto rustAttribute = language == "rust" && kind == "attribute_item" ? firstNamed(prev) : TSNode {};
+        const bool rustDoc = text(firstNamed(rustAttribute), source) == "doc" && hasToken(rustAttribute, "=");
         if (!range.end_byte && !rustDoc &&
             (attribute ||
              (language == "haskell" && kind == "signature" && typeOf(node) == "function" &&
@@ -159,17 +160,25 @@ bool Documentation::include(
             const auto literal = docstring(body);
             if (!ts_node_is_null(literal)) {
                 const auto prefix = text(firstNamed(literal, "string_start"), source);
-                if (!prefix.contains('f') && !prefix.contains('F') && !prefix.contains('b') && !prefix.contains('B')) {
+                if (!prefix.contains('f') && !prefix.contains('F') && !prefix.contains('b') && !prefix.contains('B') &&
+                    !prefix.contains('t') && !prefix.contains('T'))
+                {
                     range = sourceRange(literal);
                 }
             }
         } else {
             const auto owner = anchor(node);
-            if (!ts_node_eq(owner, previousAnchor)) {
-                previousAnchor = owner;
-                previousRange = leading(owner, language, source, stop);
+            // Inside a Go type group, a spec's own comment overrides the group comment.
+            if (language == "go" && (typeOf(node) == "type_spec" || typeOf(node) == "type_alias")) {
+                range = leading(node, language, source, stop);
             }
-            range = previousRange;
+            if (!range.end_byte) {
+                if (!ts_node_eq(owner, previousAnchor)) {
+                    previousAnchor = owner;
+                    previousRange = leading(owner, language, source, stop);
+                }
+                range = previousRange;
+            }
         }
     }
     const bool present = range.end_byte != 0;

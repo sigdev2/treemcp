@@ -451,6 +451,20 @@ def declaration_scopes(root, call):
     def shadowed(result):
         assert not result["edges"] and [s["reason"] for s in result["unresolved"]] == ["shadowed"], result
 
+    write(root, "inline.cpp", "struct A { void f() {}; void run() { f(); } };")
+    assert callees(graph("inline.cpp", "A::run")) == callees(graph("inline.cpp", "A::f", "callers")) == [("f", "A::f")]
+    write(root, "zig/main.zig", 'const lib = @import("/lib.zig"); pub fn run() void { lib.leaf(); }')
+    write(root, "zig/lib.zig", "pub fn leaf() void {}")
+    foreign = graph("zig/main.zig", scope="zig")
+    assert not foreign["edges"] and foreign["unresolved"]
+    for ext in ("js", "ts", "tsx"):
+        file = "wrapped." + ext
+        suffix = "" if ext == "js" else " satisfies Function"
+        write(root, file, "const f = ((x) => x)" + suffix + "; function run(){ return f(1); }")
+        assert callees(graph(file)) == callees(graph(file, "f", "callers")) == [("f", "f")]
+        write(root, file, "function run(){ if (ready) { var f = ((function() {})); } f(); }")
+        assert callees(graph(file)) == [("f", "run.f")]
+
     write(root, "guard.cpp", "void leaf(){}\nstruct C {\n#if 1\n#if 0\n#elif 0\n#else\n"
                              " void run(){leaf();}\n#endif\n#endif\n};\n")
     for target, operation in (("C::run", "callees"), ("leaf", "callers")):
@@ -490,6 +504,13 @@ def declaration_scopes(root, call):
     assert callees(graph("anon.cpp", scope=scope)) == [("leaf", "leaf")]
     write(root, "crate.rs", "fn leaf() {} mod inner {fn leaf() {} pub fn run() {crate::leaf(); leaf();}}")
     assert callees(graph("crate.rs", "inner::run")) == [("crate::leaf", "leaf"), ("leaf", "inner::leaf")]
+    write(root, "generic.rs", "fn leaf<T>() {} fn run() { leaf::<i32>(); crate::leaf::<u8>(); obj.leaf::<u8>(); }")
+    expected = [("leaf", "leaf"), ("crate::leaf", "leaf")]
+    generic = graph("generic.rs")
+    assert callees(generic) == callees(graph("generic.rs", "leaf", "callers")) == expected
+    assert [s["reason"] for s in generic["unresolved"]] == ["dynamic"]
+    write(root, "generic.rs", "fn leaf<T>() {} fn run(leaf: F) { leaf::<u8>(); }")
+    shadowed(graph("generic.rs"))
     write(root, "pair.rs", "struct Pair;\nimpl Pair { fn left() { read(); } }\n"
                            "impl Pair { fn right() { write(); } }\nfn read() {} fn write() {}\n")
     assert callees(graph("pair.rs", "Pair::left")) == [("read", "read")]
@@ -669,6 +690,16 @@ def php_namespaces(root, call):
     file = "php-names/client.php"
     lib = "php-names/library.php"
     args = dict(file=file, target="run", scope="php-names")
+    write(root, lib, r"<?php namespace Lib { function work() {} class Box { static function go() {} } } "
+          r"namespace { function F() {} function runit() {} }")
+    source = (r"<?php namespace App; use function LIB\Work as runIt; use lib\BOX as B; "
+              r"function f(){} function run(){ F(); runit(); b::GO(); }")
+    write(root, file, source)
+    edges(call(args), ["App.run", "App.f", "Lib.work", "Lib.Box.go"],
+          [(0, 1, "F", span(source, "F()")), (0, 2, "runit", span(source, "runit()")),
+           (0, 3, "b::GO", span(source, "b::GO()"))])
+    edges(call(dict(args, operation="callers", target="App.f")), ["App.f", "App.run"],
+          [(1, 0, "F", span(source, "F()"))])
     write(root, lib, r"<?php namespace Lib; function work() {} class Box { static function go() {} }")
     source = (r"<?php namespace Client\Nested; function run(){ Lib\work(); \Lib\work(); Lib\Box::go(); } "
               r"namespace Client; function work() {}")
