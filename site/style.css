@@ -39,6 +39,11 @@ h1 + p + p a:first-child {
 h1 + p + p a:first-child:hover { background: #005539; }
 h2 { scroll-margin-top: 1rem; font-size: 1.75rem; margin: 2.6rem 0 1rem; letter-spacing: -.04em; }
 h2::before { content: ""; display: inline-block; height: .8em; width: .19em; background: #00ae72; margin-right: .44em; }
+h3 { margin: 1.8rem 0 .5rem; }
+details { margin: .6rem 0; border: 1px solid var(--line); border-radius: .65rem; }
+summary { padding: .7rem 1rem; color: var(--green); cursor: pointer; }
+summary:hover { background: var(--tint); border-radius: .65rem; }
+details pre { margin: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
 ul { padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; list-style: none; }
 li { padding: 1.2rem; background: var(--tint); border-radius: .8rem; }
 li strong { display: block; margin-bottom: .45rem; }
@@ -47,7 +52,7 @@ pre { padding: 1.15rem 1.35rem; overflow-x: auto; background: var(--ink); color:
 pre code { background: none; padding: 0; }
 blockquote { margin: 1rem 0; padding: .8rem 1.2rem; background: var(--tint); border-left: 3px solid var(--green); }
 blockquote p { margin: 0; }
-table { width: 100%; border-collapse: collapse; }
+table { width: 100%; border-collapse: collapse; margin: 1rem 0 1.5rem; }
 th, td { text-align: left; padding: .85rem 1rem; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { background: var(--tint); }
 td:first-child { width: 34%; }
@@ -64,6 +69,7 @@ footer { padding: 1.3rem 0 2.4rem; margin-top: 2.5rem; border-top: 1px solid var
   h1 + p + p a:first-child { display: block; margin: .6rem auto; max-width: 21rem; font-size: 1rem; }
   ul { grid-template-columns: 1fr; }
   pre { padding: 1rem; }
+  pre code { white-space: pre-wrap; }
   th, td { padding: .65rem .4rem; font-size: .94rem; }
 }
 @media (max-width: 23rem) {

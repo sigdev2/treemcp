@@ -2,9 +2,9 @@
 
 ## Use an installer
 
-Check [the v2.0.0 release](https://github.com/sigdev2/treemcp/releases?q=tag%3Av2.0.0)
-first. If it is empty or lacks `SHA256SUMS.sig`, [build from source](#build-from-source).
-For an existing installation, [check the current path](#paths-and-updates) before updating.
+Use the signed [v2.0.0 release](https://github.com/sigdev2/treemcp/releases/tag/v2.0.0).
+If `SHA256SUMS.sig` is missing, [build from source](#build-from-source).
+Before updating, [check the current path](#paths-and-updates).
 
 Copy the whole command for your shell. It downloads the installer for this
 version into a temporary file, verifies its SHA-256 before running it and
@@ -140,7 +140,7 @@ cannot detect revoked keys.
 ## Manual installation
 
 Download the archive for your platform, `SHA256SUMS` and `SHA256SUMS.sig`
-from [the v2.0.0 release](https://github.com/sigdev2/treemcp/releases?q=tag%3Av2.0.0).
+from [the v2.0.0 release](https://github.com/sigdev2/treemcp/releases/tag/v2.0.0).
 [Verify the archive](#verify-downloaded-packages). If PowerShell scripts are blocked,
 use [Bash or WSL to verify the signature and all six hashes](../development/publication.md#check-all-release-assets)
 or compare `Get-FileHash` with the independently authenticated SHA-256
@@ -164,9 +164,8 @@ For a full check of both platforms and the workflow signature see
 
 ## Build from source
 
-Install the [build prerequisites](../development/build.md). Before the
-release, build from the checkout containing this guide. Once the tag is
-available, you can get the exact release source with
+Install the [build prerequisites](../development/build.md) and check out
+the release tag.
 
 ```sh
 git clone --branch v2.0.0 --single-branch https://github.com/sigdev2/treemcp.git

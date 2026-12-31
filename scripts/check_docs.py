@@ -74,6 +74,15 @@ def check_links(root, *, package_version=None):
 
 
 def check_examples(root, binary, project):
+    # The README repeats the verified installers and OpenCode launch commands.
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    for guide, shells in (("install.md", ("powershell", "bash")), ("opencode.md", ("powershell", "sh"))):
+        text = (root / "docs/user" / guide).read_text(encoding="utf-8")
+        for shell in shells:
+            block, = re.findall(rf"^```{shell}\n.*?^```$", text, re.M | re.S)
+            if block not in readme:
+                raise ValueError(f"Update the README {shell} command to match {guide}")
+
     shutil.copytree(root / "tests/fixtures/opencode", project)
     for path, source in {
         "lib/cache.h": "class Cache { public: static void clear() {} };",

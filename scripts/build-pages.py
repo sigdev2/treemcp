@@ -30,10 +30,7 @@ def site_revision():
 def render():
     revision = site_revision()
     markdown = MarkdownIt("commonmark").enable("table")
-    title, _, content = (ROOT / "README.md").read_text(encoding="utf-8").partition("\n")
-    if title != "# TreeMCP":
-        raise ValueError("README title must match the site logo")
-    tokens = markdown.parse(content)
+    tokens = markdown.parse((ROOT / "README.md").read_text(encoding="utf-8"))
     for index, token in enumerate(tokens):
         if token.type == "heading_open":
             title = tokens[index + 1].content.lower()
