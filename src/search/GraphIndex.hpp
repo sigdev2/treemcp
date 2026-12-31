@@ -8,6 +8,8 @@
 #include <QSet>
 #include <tree_sitter/api.h>
 
+#include <utility>
+
 namespace treemcp::Graph {
 
 inline constexpr int MAX_DEPTH = 96;
@@ -16,9 +18,23 @@ struct Target {
     QString domain; // An empty domain binds the name without a known destination.
     QString name;
     bool inferExtension = false;
+};
+
+enum class PythonKind {
+    Function,
+    Class,
+    Import,
+    Unknown
+};
+
+struct PythonBinding {
+    PythonKind kind;
+    uint32_t start;
     bool conditional = false;
-    // Unaliased Python imports share a root binding. Replacing it drops all its module paths.
-    QHash<QString, QString> pythonModules {};
+    QString domain {};
+    QString name {};
+    // Sibling imports share their root. Each module becomes visible at its first import.
+    QHash<QString, uint32_t> modules {};
 };
 
 struct Bindings {
@@ -27,7 +43,7 @@ struct Bindings {
     bool namespaceScope = false;
     bool exported = false;
     QHash<QString, uint32_t> shadowed; // First byte where each binding hides an outer name.
-    QSet<QString> pythonClasses;
+    QHash<QString, QList<PythonBinding>> pythonNames;
     QHash<QString, Target> imports;
 };
 
@@ -99,6 +115,7 @@ struct Index {
     QHash<qsizetype, PhpNamespace> phpNamespaces;
     QList<File> files;
     QList<Function> functions;
+    QList<std::pair<qsizetype, QString>> namespaceAliases;
     QList<Site> sites;
     QSet<QString> fields;
     static constexpr qsizetype BUDGET = 8 * 1024 * 1024;

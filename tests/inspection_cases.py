@@ -167,6 +167,16 @@ def check_inspection(root, call, flags, fixtures):
     ok, = [e for e in limited["evidence"]["entries"] if e["qualifiedName"] == "Api.ok"]
     assert ok["documentation"] == dict(status="present", summary='"""', summaryTruncated=True,
                                         range=span(source, '"""\u03c0\r\nsecond"""'), summaryRange=span(source, '"""', 2))
+    for literal in ['("help" # note\n    )', '( # note\n        ("help") # more\n    )', '("help") # note']:
+        source = f"def good():\n    {literal}\n    pass\n"
+        write(root, file, source)
+        doc = call(dict(operation="outline", file=file, documentation=True))["evidence"]["entries"][0]["documentation"]
+        assert doc["status"] == "present" and doc["range"] == span(source, '"help"')
+        call(dict(defs, missingDocs=True), "empty")
+    for value in ['"a" "b"', '"a", "b"', 'b"bytes"', 'f"value"']:
+        write(root, file, f"def missing():\n    ({value} # note\n    )\n")
+        hit, = call(dict(defs, missingDocs=True))["evidence"]["items"][0]["matches"]
+        assert hit["documentation"] == dict(status="missing")
     write(root, file, "def good(): pass\nif (\n")
     partial = call(dict(defs, documentation=True), "partial")
     assert partial["evidence"]["items"][0]["matches"][0]["documentation"]["status"] == "incomplete"

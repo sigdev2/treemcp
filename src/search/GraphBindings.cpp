@@ -4,6 +4,8 @@
 #include "ModulePaths.hpp"
 #include "Syntax.hpp"
 
+#include <utility>
+
 namespace treemcp::Graph {
 
 using namespace Syntax;
@@ -23,29 +25,50 @@ void Collector::bind(Bindings& scope, const QString& name, const Target& target,
     }
 }
 
-void Collector::bindPythonImport(Bindings& bindings, const QString& local, const Target& target, const QString& module)
+void Collector::bindPython(qsizetype scope, const QString& local, PythonBinding binding, const QString& module)
 {
-    if (local.isEmpty() || !index.charge(local.size() + target.domain.size() + target.name.size())) {
+    auto& names = index.scopes[scope].pythonNames;
+    const bool top = scope == file.scope;
+    // The global symbol table already indexes module functions. Only record
+    // an additional binding when a conditional definition conflicts with one.
+    if (top && binding.kind == PythonKind::Function) {
+        if (!binding.conditional) {
+            names.remove(local);
+            return;
+        }
+        if (!names.contains(local)) {
+            return;
+        }
+    }
+    if (local.isEmpty() || !index.charge(local.size() + binding.domain.size() + binding.name.size())) {
         return;
     }
-    const bool hadClass = bindings.pythonClasses.remove(local);
-    auto current = bindings.imports.find(local);
-    if (current != bindings.imports.end() && current->domain == target.domain && current->name == target.name) {
-        // Sibling submodules and a plain import of their package share the same binding.
-        current->conditional &= target.conditional;
-    } else if (target.conditional && (hadClass || current != bindings.imports.end())) {
-        // Keep the conflict on this binding so a later unconditional import can replace it.
-        bindings.imports.insert(local, Target {});
-        return;
+    auto& history = names[local];
+    const auto start = binding.start;
+    const bool same = !history.isEmpty() && history.last().kind == binding.kind &&
+        history.last().domain == binding.domain && history.last().name == binding.name;
+    if (same) {
+        history.last().conditional &= binding.conditional;
     } else {
-        current = bindings.imports.insert(local, target);
+        if (binding.conditional && (!history.isEmpty() || binding.kind == PythonKind::Class)) {
+            binding = { PythonKind::Unknown, start };
+        }
+        // Functions read module globals at execution time. Only local names
+        // need a history in source order.
+        if (top) {
+            history.clear();
+        }
+        history.append(std::move(binding));
     }
-    if (!module.isEmpty() && index.charge(2 * module.size())) {
-        current->pythonModules.insert(module, pythonPath(module));
+    auto& current = history.last();
+    if (!module.isEmpty() && current.kind == PythonKind::Import && !current.modules.contains(module) &&
+        index.charge(module.size()))
+    {
+        current.modules.insert(module, start);
     }
 }
 
-void Collector::pythonImport(TSNode node, Bindings& bindings, bool conditional)
+void Collector::pythonImport(TSNode node, qsizetype scope, bool conditional)
 {
     const auto origin = field(node, "module_name");
     const bool from = !ts_node_is_null(origin);
@@ -57,8 +80,7 @@ void Collector::pythonImport(TSNode node, Bindings& bindings, bool conditional)
         const bool aliased = typeOf(child) == "aliased_import";
         const auto name = pythonName(text(aliased ? field(child, "name") : child));
         const auto local = aliased ? text(field(child, "alias")) : name.section('.', 0, 0);
-        Target target;
-        target.conditional = conditional;
+        PythonBinding target { PythonKind::Import, ts_node_end_byte(child), conditional };
         QString module;
         if (!from) {
             target.domain = aliased ? pythonPath(name) : local;
@@ -74,7 +96,7 @@ void Collector::pythonImport(TSNode node, Bindings& bindings, bool conditional)
             }
         }
         // An out-of-project import still binds its local spelling.
-        bindPythonImport(bindings, local, target, module);
+        bindPython(scope, local, std::move(target), module);
         return !index.full && !index.stop.requested();
     });
 }
@@ -246,9 +268,13 @@ void Collector::phpImports(TSNode node, qsizetype scope)
 
 void Collector::importBinding(TSNode node, Bindings& bindings)
 {
+    const auto dottedName = [&](TSNode part) {
+        const auto key = GrammarRules::dottedName(part, source, 1024, index.stop);
+        return key.isEmpty() ? text(part) : key;
+    };
     const auto type = typeOf(node);
     if (type == "package_header" && index.language == "kotlin") {
-        file.domain = text(firstNamed(node, "qualified_identifier"));
+        file.domain = dottedName(firstNamed(node, "qualified_identifier"));
     } else if (type == "header" && index.language == "haskell") {
         file.domain = text(field(node, "module"));
     } else if (type == "import" && index.language == "haskell") {
@@ -256,7 +282,7 @@ void Collector::importBinding(TSNode node, Bindings& bindings)
         const auto alias = text(field(node, "alias"));
         bind(bindings, alias.isEmpty() ? moduleName : alias, { moduleName, {} });
     } else if (type == "import" && index.language == "kotlin" && !hasToken(node, "*")) {
-        const auto path = text(firstNamed(node, "qualified_identifier"));
+        const auto path = dottedName(firstNamed(node, "qualified_identifier"));
         const auto name = path.section('.', -1);
         const auto alias = text(firstNamed(node, "identifier"));
         bind(bindings, alias.isEmpty() ? name : alias, { ".", path });
@@ -264,7 +290,7 @@ void Collector::importBinding(TSNode node, Bindings& bindings)
         const auto alias = field(node, "name");
         if (!ts_node_is_null(alias)) {
             const auto target = namedChild(node, 1);
-            bind(bindings, text(alias), { file.domain, text(target) });
+            bind(bindings, text(alias), { file.domain, dottedName(target) });
         }
     } else if (type == "variable_declaration" && index.language == "zig") {
         const auto name = text(firstNamed(node, "identifier"));
@@ -299,21 +325,6 @@ void Collector::namesInPattern(TSNode node, qsizetype scope, int depth)
     }
 }
 
-void Collector::bindPythonFunction(Bindings& outer, const QString& name, bool conditional)
-{
-    if (outer.pythonClasses.remove(name) && conditional) {
-        bind(outer, name);
-    }
-    auto imported = outer.imports.find(name);
-    if (imported != outer.imports.end()) {
-        if (conditional) {
-            imported->conditional = true;
-        } else {
-            outer.imports.erase(imported);
-        }
-    }
-}
-
 void Collector::recordBindings(TSNode node, const WalkContext& context)
 {
     const auto type = typeOf(node);
@@ -327,7 +338,7 @@ void Collector::recordBindings(TSNode node, const WalkContext& context)
             walkIssue = QStringLiteral("Cannot identify Java package within graph limits");
         }
     } else if (index.language == "python" && (type == "import_from_statement" || type == "import_statement")) {
-        pythonImport(node, bindings, context.conditional);
+        pythonImport(node, bindingScope, context.conditional);
     } else if (index.script && type == "import_statement") {
         scriptImport(node, bindings);
     } else if (index.script && type == "for_in_statement" && hasToken(node, "var")) {

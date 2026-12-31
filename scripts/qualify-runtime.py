@@ -286,6 +286,11 @@ def check(runs):
                 assert s["digest"] == digests.setdefault(key, s["digest"]), key
             times[s["case"]].append(s["ms"])
             assert s["peak"] < 2560*MIB and s["ms"] < 15000, (key, s["peak"], s["ms"])
+            if s["case"] == "dense":
+                # All refusals have arrived. Allow two input buffers per worker
+                # and the recovery margin, even on the first measured cycle.
+                limit = (128 + 2*r["workers"]*r["cap"])*MIB
+                assert s["rss"] <= limit, (key, r["workers"], s["rss"], limit)
         steady = [s for s in r["samples"] if s["case"] == "recovery"]
         assert steady[-1]["handles"] <= steady[0]["handles"] + 4
         assert steady[-1]["rss"] <= steady[0]["rss"] + 128*MIB

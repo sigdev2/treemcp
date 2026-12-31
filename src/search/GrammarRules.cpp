@@ -231,14 +231,20 @@ JavaName javaName(TSNode declaration, QByteArrayView source, qsizetype limit, co
         }
         return !stop.requested();
     });
+    return { name, dottedName(name, source, limit, stop) };
+}
+
+QString dottedName(TSNode name, QByteArrayView source, qsizetype limit, const SearchStop& stop)
+{
     if (ts_node_is_null(name)) {
         return {};
     }
-    // Keep the original node for evidence. Only the identifiers and dots count toward the lookup key.
+    // Preserve tokens (including spaces inside Kotlin backticks) and ignore
+    // layout between them. Keep the original node for spelling and ranges.
     QByteArray key;
     const bool complete = walkCursor(name, stop, [&](TSNode node, int, const TSTreeCursor&) {
         const auto type = typeOf(node);
-        if (type == "scoped_identifier") {
+        if (type == "scoped_identifier" || type == "qualified_name" || type == "qualified_identifier") {
             return WalkStep::Descend;
         }
         if (isComment(type)) {
@@ -252,7 +258,7 @@ JavaName javaName(TSNode declaration, QByteArrayView source, qsizetype limit, co
         key.append(token);
         return WalkStep::Skip;
     });
-    return { name, complete ? QString::fromUtf8(key) : QString() };
+    return complete ? QString::fromUtf8(key) : QString();
 }
 
 TSNode equationName(TSNode node)

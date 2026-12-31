@@ -35,8 +35,12 @@ auto firstRange(const SearchMatch& match)
 struct MatchOrder {
     bool operator()(const SearchMatch& left, const SearchMatch& right) const
     {
-        const auto lhs = std::tuple { left.pathBytes, firstRange(left), left.pattern };
-        const auto rhs = std::tuple { right.pathBytes, firstRange(right), right.pattern };
+        const auto pathOrder = left.pathBytes.compare(right.pathBytes);
+        if (pathOrder) {
+            return pathOrder < 0;
+        }
+        const auto lhs = std::pair { firstRange(left), left.pattern };
+        const auto rhs = std::pair { firstRange(right), right.pattern };
         if (lhs != rhs) {
             return lhs < rhs;
         }
@@ -228,11 +232,63 @@ struct Batch {
         }
     }
 
+    // A file job reuses the storage across queries. Only flush and cutoff
+    // updates touch shared results, both under the batch mutex.
+    struct MatchBuffer {
+        Batch& batch;
+        QVarLengthArray<SearchMatch, 4> entries {};
+        qsizetype bytes = 0;
+        std::optional<Prefix> cutoff {};
+
+        bool pastCutoff(Item* item, const QByteArray& path, const TSQueryMatch& match) const
+        {
+            if (!cutoff) {
+                return false;
+            }
+            std::pair<uint32_t, uint32_t> range {};
+            if (match.capture_count) {
+                const auto node = match.captures[0].node;
+                range = { ts_node_start_byte(node), ts_node_end_byte(node) };
+            }
+            // Equal prefixes still need the full ordered-capture comparison.
+            return std::tie(item, path, range, match.pattern_index) > *cutoff;
+        }
+
+        void flush(Item& item)
+        {
+            for (auto& entry : entries) {
+                batch.collect(item, std::move(entry));
+            }
+            entries.clear();
+            bytes = 0;
+        }
+
+        void append(Item& item, SearchMatch entry)
+        {
+            const auto size = batch.bufferMatches == 1 ? 0 : matchBytes(entry);
+            const bool direct = batch.bufferMatches == 1 || size > BUFFER_BYTES;
+            if (direct || static_cast<size_t>(entries.size()) == batch.bufferMatches || size > BUFFER_BYTES - bytes) {
+                SearchProfile::Timer wait(SearchProfile::Phase::CollectLock);
+                std::lock_guard lock(batch.mutex);
+                wait.finish();
+                flush(item);
+                if (direct) {
+                    batch.collect(item, std::move(entry));
+                }
+                cutoff = batch.cutoffFor(item);
+            }
+            if (!direct) {
+                entries.push_back(std::move(entry));
+                bytes += size;
+            }
+        }
+    };
+
     void searchFile(const QString& path, const QByteArray& source)
     {
         const QByteArray pathBytes = path.toUtf8();
         Cursor cursor { nullptr, ts_query_cursor_delete };
-        QVarLengthArray<SearchMatch, 4> buffered;
+        MatchBuffer buffer { *this };
         bool countedFile = false;
         for (const auto& [grammar, queries] : groups) {
             if (stop.requested()) {
@@ -252,11 +308,11 @@ struct Batch {
                 }
                 continue;
             }
-            std::optional<Prefix> cutoff;
+            const TSNode root = ts_tree_root_node(tree.get());
             {
                 std::lock_guard lock(mutex);
                 ++builds;
-                cutoff = cutoffFor(*queries.front());
+                buffer.cutoff = cutoffFor(*queries.front());
                 if (!countedFile) {
                     ++parsed;
                     countedFile = true;
@@ -267,66 +323,31 @@ struct Batch {
                 if (stop.requested()) {
                     return;
                 }
-                const TSNode root = ts_tree_root_node(tree.get());
                 bool incomplete = false;
                 bool skipped = false;
-                qsizetype bufferedBytes = 0;
-                const auto flush = [&] {
-                    for (auto& entry : buffered) {
-                        collect(*item, std::move(entry));
-                    }
-                    buffered.clear();
-                    bufferedBytes = 0;
-                };
                 const auto error = visitMatches(
                     root,
                     source,
                     item->compiled,
                     [&](const TSQueryMatch& match, bool) {
                         const SearchProfile::Timer collectTime(SearchProfile::Phase::Collect);
-                        if (cutoff) {
-                            std::pair<uint32_t, uint32_t> range {};
-                            if (match.capture_count) {
-                                const auto node = match.captures[0].node;
-                                range = { ts_node_start_byte(node), ts_node_end_byte(node) };
-                            }
-                            // Equal prefixes still need the full ordered-capture comparison.
-                            if (std::tie(item, pathBytes, range, match.pattern_index) > *cutoff) {
-                                skipped = true;
-                                return true;
-                            }
-                        }
-                        SearchProfile::count(SearchProfile::Phase::BatchCopy);
-                        auto entry = copyMatch(match, item->compiled.query.get(), source, path, pathBytes);
-                        const auto bytes = bufferMatches == 1 ? 0 : matchBytes(entry);
-                        const bool direct = bufferMatches == 1 || bytes > BUFFER_BYTES;
-                        if (direct || static_cast<size_t>(buffered.size()) == bufferMatches ||
-                            bytes > BUFFER_BYTES - bufferedBytes)
-                        {
-                            SearchProfile::Timer wait(SearchProfile::Phase::CollectLock);
-                            std::lock_guard lock(mutex);
-                            wait.finish();
-                            flush();
-                            if (direct) {
-                                collect(*item, std::move(entry));
-                            }
-                            cutoff = cutoffFor(*item);
-                        }
-                        if (!direct) {
-                            buffered.push_back(std::move(entry));
-                            bufferedBytes += bytes;
+                        if (buffer.pastCutoff(item, pathBytes, match)) {
+                            skipped = true;
+                        } else {
+                            SearchProfile::count(SearchProfile::Phase::BatchCopy);
+                            buffer.append(*item, copyMatch(match, item->compiled.query.get(), source, path, pathBytes));
                         }
                         return true;
                     },
                     incomplete,
                     stop,
                     &cursor);
-                SearchProfile::Timer wait(SearchProfile::Phase::CollectLock, !buffered.empty());
+                SearchProfile::Timer wait(SearchProfile::Phase::CollectLock, !buffer.entries.empty());
                 std::lock_guard lock(mutex);
                 wait.finish();
-                if (!buffered.empty()) {
+                if (!buffer.entries.empty()) {
                     const SearchProfile::Timer collectTime(SearchProfile::Phase::Collect);
-                    flush();
+                    buffer.flush(*item);
                 }
                 ++executions;
                 item->truncated |= skipped;
@@ -336,7 +357,7 @@ struct Batch {
                     diagnostic(path, error);
                 }
                 if (i + 1 < queries.size()) {
-                    cutoff = cutoffFor(*queries[i + 1]);
+                    buffer.cutoff = cutoffFor(*queries[i + 1]);
                 }
             }
         }

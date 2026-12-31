@@ -4,6 +4,8 @@
 
 #include <QSet>
 
+#include <utility>
+
 namespace treemcp::ModuleImports {
 namespace {
 
@@ -28,6 +30,7 @@ public:
             if (item.kind != "mod") {
                 continue;
             }
+            declarations.insert({ item.source, item.lookup });
             const auto& file = index.files.at(item.source);
             const auto child = find(file.domain, item.lookup);
             if (child >= 0) {
@@ -70,18 +73,33 @@ public:
                 path = path.sliced(7);
             }
         }
-        const auto split = path.indexOf(u"::");
-        const auto name = split < 0 ? path : path.left(split);
-        if (id < 0 || name.isEmpty() || name.contains('{') || name == u"super") {
-            return -1;
+        // Only a final item may belong to the preceding module. An absent
+        // declared child is a missing file, even at the end of the path.
+        bool entered = false;
+        while (id >= 0 && !index.stop.requested()) {
+            const auto split = path.indexOf(u"::");
+            const auto name = (split < 0 ? path : path.left(split)).toString();
+            if (name.isEmpty() || name.contains('{') || name == "super") {
+                return -1;
+            }
+            if (!declarations.contains({ id, name })) {
+                return entered && split < 0 ? id : -1;
+            }
+            id = find(domain(id), name);
+            if (split < 0) {
+                return id;
+            }
+            entered = true;
+            path = path.sliced(split + 2);
         }
-        return find(domain(id), name.toString());
+        return id;
     }
 
 private:
     const Index& index;
     QList<qsizetype> parents;
     QList<qsizetype> roots;
+    QSet<std::pair<qsizetype, QString>> declarations;
 
     QString domain(qsizetype id) const
     {

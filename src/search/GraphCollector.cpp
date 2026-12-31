@@ -17,6 +17,29 @@ using namespace ModulePaths;
 constexpr qsizetype MAX_FUNCTIONS = 16384;
 constexpr qsizetype MAX_SITES = 65536;
 
+// An unnamed namespace introduces an implicit using directive in its parent.
+// Keep the original qualified name for selectors and evidence.
+static bool addNamespaceAliases(Index& index, const Declaration& declaration)
+{
+    const auto scopes = declaration.unnamedNamespaces;
+    if (scopes.empty()) {
+        return true;
+    }
+    constexpr auto PREFIX = QStringView(u"(anonymous)::");
+    auto alias = declaration.qualified;
+    for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+        if (*it >= alias.size() || !QStringView(alias).sliced(*it).startsWith(PREFIX)) {
+            break;
+        }
+        alias.remove(*it, PREFIX.size());
+        if (!index.charge(alias.size())) {
+            return false;
+        }
+        index.namespaceAliases.append({ index.functions.size() - 1, alias });
+    }
+    return true;
+}
+
 QString Collector::run(TSNode root)
 {
     const auto issue =
@@ -93,7 +116,7 @@ QString Collector::run(TSNode root)
             function.instanceOnly = (index.language == "ruby" && typeOf(node) == "method" && member) ||
                 (index.language == "php" && member && !fixed);
             function.singleton = typeOf(node) == "singleton_method" || (index.language == "php" && member && fixed);
-            return true;
+            return addNamespaceAliases(index, declaration);
         });
     if (!index.full) {
         walk(root, { -1, file.scope, 0 });
@@ -482,7 +505,10 @@ void Collector::walkFunction(TSNode node, const WalkContext& context)
     function.declaredIn = declaredIn == file.scope || namespaceExport ? -1 : declaredIn;
     function.internal |= index.script && (!context.exported || (namespaceExport && !outer.exported));
     if (index.language == "python" && !context.classMember) {
-        bindPythonFunction(outer, function.name.mid(outer.namePrefix), context.conditional);
+        bindPython(
+            declaredIn,
+            function.name.mid(outer.namePrefix),
+            { PythonKind::Function, ts_node_end_byte(node), context.conditional });
     }
     function.bodyScope = childScope(context.scope);
     index.scopes[function.bodyScope].namePrefix = function.name.size() + index.separator.size();
@@ -516,13 +542,7 @@ void Collector::walkClass(TSNode node, const WalkContext& context)
 {
     if (index.language == "python" && !context.classMember) {
         const auto name = text(field(node, "name"));
-        auto& outer = index.scopes[context.scope];
-        if (context.conditional) {
-            bind(outer, name);
-        } else if (!name.isEmpty() && index.charge(name.size())) {
-            outer.imports.remove(name);
-            outer.pythonClasses.insert(name);
-        }
+        bindPython(context.scope, name, { PythonKind::Class, ts_node_end_byte(node), context.conditional });
     }
     const auto body = field(node, "body");
     if (!ts_node_is_null(body)) {

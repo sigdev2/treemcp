@@ -391,7 +391,10 @@ cumulative requests during each parse, including the full new size on
 reallocation. At 192 MiB, stop at the next parser checkpoint and discard
 even a tree returned before the next checkpoint. Reset the per-thread
 counter on every exit. This cooperative allowance excludes Qt objects,
-allocator overhead and allocations outside the parser hooks. Use OS
+allocator overhead and allocations outside the parser hooks. On glibc,
+after a budget refusal destroys the tree and parser, call `malloc_trim(0)`
+to return unused pages in worker arenas. This can add latency to rejected
+parses. The allocator determines how much memory it can release. Use OS
 limits for a hard process ceiling.
 
 For inputs up to 4 KiB a thread can reuse one parser. The pinned runtime

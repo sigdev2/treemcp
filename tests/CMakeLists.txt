@@ -222,6 +222,8 @@ if(Python3_Interpreter_FOUND)
     endif()
     if(TREEMCP_ENABLE_TSAN)
         set_tests_properties(batch.correctness PROPERTIES TIMEOUT 90)
+        # An explicit graph run also starts the TSan runtime for every CLI comparison.
+        set_tests_properties(search.graph PROPERTIES TIMEOUT 120)
     endif()
     set_tests_properties(workspace.source-limits PROPERTIES TIMEOUT 300)
     set_tests_properties(batch.corpus PROPERTIES TIMEOUT 600)

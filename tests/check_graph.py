@@ -470,6 +470,24 @@ def declaration_scopes(root, call):
 
     write(root, "anon.cpp", "namespace {void leaf(){} void run(){leaf();}}")
     assert callees(graph("anon.cpp", "(anonymous)::run")) == [("leaf", "(anonymous)::leaf")]
+    write(root, "anon.cpp", "namespace {void leaf(){}} void run(){leaf();}")
+    write(root, "other.cpp", "void leaf(){} void run(){leaf();}")
+    scope = ["anon.cpp", "other.cpp"]
+    for result in (graph("anon.cpp"), graph("anon.cpp", scope=scope),
+                   graph("anon.cpp", "leaf", "callers", scope=scope)):
+        assert callees(result) == [("leaf", "(anonymous)::leaf")]
+        assert all(node["path"] == "anon.cpp" for node in result["nodes"])
+    assert callees(graph("other.cpp", scope=scope)) == [("leaf", "leaf")]
+    write(root, "anon.cpp", "namespace n { namespace { namespace {void leaf(){}} void inside(){leaf();} } "
+          "void run(){leaf();} } void outside(){n::leaf(); leaf();}")
+    nested = "n::(anonymous)::(anonymous)::leaf"
+    for target in ("n::run", "inside"):
+        assert callees(graph("anon.cpp", target)) == [("leaf", nested)]
+    assert callees(graph("anon.cpp", "outside", scope=scope)) == [("n::leaf", nested), ("leaf", "leaf")]
+    write(root, "anon.cpp", "namespace {void leaf(){}} void leaf(){} void run(){leaf();}")
+    assert graph("anon.cpp")["ambiguous"]
+    write(root, "anon.cpp", "struct {void leaf(){}} obj; void run(){leaf();}")
+    assert callees(graph("anon.cpp", scope=scope)) == [("leaf", "leaf")]
     write(root, "crate.rs", "fn leaf() {} mod inner {fn leaf() {} pub fn run() {crate::leaf(); leaf();}}")
     assert callees(graph("crate.rs", "inner::run")) == [("crate::leaf", "leaf"), ("leaf", "inner::leaf")]
     write(root, "pair.rs", "struct Pair;\nimpl Pair { fn left() { read(); } }\n"
@@ -744,7 +762,79 @@ def python_rebinding(root, call):
     assert not graph["edges"] and graph["unresolved"], graph
 
 
+def python_local_imports(root, call):
+    file, one, two = "test_imports.py", "one.py", "two.py"
+    for provider in (one, two):
+        write(root, provider, "def f(): pass\n")
+    args = dict(file=file, scope=[file, one, two], target="test_example")
+
+    def targets(data):
+        return [(data["nodes"][e["callee"]]["path"], e["range"]["startRow"]) for e in data["edges"]]
+
+    for statement, expr in [("import {} as mod", "mod.f()"), ("from {} import f as go", "go()")]:
+        body = "".join(f"    {statement.format(name)}\n    {expr}\n" for name in ["one", "two", "one"])
+        write(root, file, "def test_example():\n" + body)
+        data = call(args)["evidence"]
+        assert targets(data) == [(one, 2), (two, 4), (one, 6)], data
+        for provider, rows in [(one, [2, 6]), (two, [4])]:
+            incoming = dict(args, file=provider, operation="callers", target="f")
+            assert targets(call(incoming)["evidence"]) == [(provider, row) for row in rows]
+            tests = call(dict(incoming, operation="tests"))["evidence"]
+            test, = tests["tests"]
+            assert tests["nodes"][test["node"]]["qualifiedName"] == "test_example"
+
+    # A later module import is visible at execution time. A later local import
+    # makes the name local, but cannot resolve calls before that import.
+    write(root, file, "def test_example(): mod.f()\nimport one as mod\n")
+    assert targets(call(args)["evidence"]) == [(one, 0)]
+    write(root, file, "import one as mod\ndef test_example():\n    mod.f()\n    import two as mod\n    mod.f()\n")
+    data = call(args)["evidence"]
+    assert targets(data) == [(two, 4)] and len(data["unresolved"]) == 1
+    write(root, file, "def test_example():\n    import one as mod\n    mod.f()\n    def inner(): mod.f()\n"
+          "    if flag: import two as mod\n    mod.f()\n    import two as mod\n    mod.f()\n")
+    data = call(args)["evidence"]
+    assert targets(data) == [(one, 2), (two, 7)] and len(data["unresolved"]) == 1
+    closure = call(dict(args, target="inner"))["evidence"]
+    assert not closure["edges"] and closure["unresolved"][0]["reason"] == "dynamic"
+    write(root, file, "def test_example():\n    from one import f\n    f()\n    def f(): pass\n    f()\n"
+          "    from two import f\n    f()\n")
+    assert targets(call(args)["evidence"]) == [(one, 2), (file, 4), (two, 6)]
+    write(root, file, "def test_example():\n    import one as mod\n    mod.f()\n    class mod:\n"
+          "        @staticmethod\n        def f(): pass\n    mod.f()\n    import two as mod\n    mod.f()\n")
+    assert targets(call(args)["evidence"]) == [(one, 2), (file, 6), (two, 8)]
+    write(root, file, "def test_example():\n    import pkg\n    pkg.sub.work()\n    import pkg.sub\n"
+          "    pkg.sub.work()\n    import pkg.alt\n    pkg.sub.work()\n    pkg.alt.other()\n")
+    write(root, "pkg/sub.py", "def work(): pass\n")
+    write(root, "pkg/alt.py", "def other(): pass\n")
+    data = call(dict(args, scope=[file, "pkg/sub.py", "pkg/alt.py"]))["evidence"]
+    assert targets(data) == [("pkg/sub.py", 4), ("pkg/sub.py", 6), ("pkg/alt.py", 7)]
+    assert len(data["unresolved"]) == 1
+
+
 def module_keys(root, call):
+    for ext, provider, consumer, target, qualified, paths in [
+        ("cs", "namespace Api /* package */ . Lib; public class Box { public static void Go(){} }",
+         "using T = %s; class Main { static void Run(){ T.Go(); } }", "Main.Run", "Api.Lib.Box.Go",
+         ["Api.Lib.Box", "Api . Lib . Box", "Api /* note */ . Lib. /* name */ Box"]),
+        ("kt", "package demo . api\nfun foo() = 1\n", "import %s\nfun run() = foo()\n", "run", "foo",
+         ["demo.api.foo", "demo . api . foo", "demo /* note */ . api . foo"]),
+        ("kt", "package demo.`my api`\nfun `my fn`() = 1\n", "import %s as go\nfun run() = go()\n",
+         "run", "`my fn`", ["demo . `my api` . `my fn`"]),
+    ]:
+        file, other = "dotted/main." + ext, "dotted/lib." + ext
+        write(root, other, provider)
+        for path in paths:
+            source = consumer % path
+            write(root, file, source)
+            args = dict(file=file, scope=[file, other])
+            site, = call(dict(args, operation="dependencies"))["evidence"]["imports"]
+            assert site["spelling"] == path and site["range"] == span(source, path), site
+            assert site.get("destination") == other, site
+            graph = call(dict(args, target=target))["evidence"]
+            edge, = graph["edges"]
+            node = graph["nodes"][edge["callee"]]
+            assert node["path"] == other and node["qualifiedName"] == qualified, graph
+
     for ext, source, provider, name, spelling in [
         ("rs", "mod __init__; fn run(){ __init__::other(); }", "pub fn other(){}", "__init__", "__init__::other"),
         ("zig", 'const lib = @import("lib.zig"); pub fn run() void { lib.leaf(); }',
@@ -979,6 +1069,10 @@ def budgets(root, call):
     write(root, "many.py", "def start():\n" + ("    " + "x"*700 + "()\n")*5500)
     bounded = call(args, "partial")
     assert bounded["limitsReached"] == ["index"] and bounded == call(args, "partial")
+    # Local import history shares the graph budget even with just one alias and no calls.
+    imports = "".join("    import " + "x"*700 + str(i) + " as mod\n" for i in range(5300))
+    write(root, "many.py", "def start():\n" + imports)
+    assert call(args, "partial")["limitsReached"] == ["index"]
     write(root, "many.py", "def start(): f()\n" + "def f(): pass\n"*9)
     overloads = call(args, "clipped")
     assert overloads["evidence"]["ambiguous"][0]["candidatesTruncated"]
@@ -1022,6 +1116,7 @@ def check(program, root, request, sizes):
     php_namespaces(root, call)
     python_import_boundary(root, call)
     python_rebinding(root, call)
+    python_local_imports(root, call)
     module_keys(root, call)
     initializer_visibility(root, call)
     conversion_operator(root, call)

@@ -267,7 +267,10 @@ a narrow trace, graph fan-out, outlines, a paused reader, competing
 coordinators and 18 simultaneous singles against 14 MiB of tool output.
 Measure short-call latency four times per cycle. In the size series
 require correct outlines at each cap and controlled diagnostic failures
-on dense files. The profiled size series waits 150 ms before cancellation
+on dense files. Once all dense parse refusals arrive, the size trial checks
+resident memory against 128 MiB plus twice the file cap per worker. This
+allows for input buffers and catches arenas that retain most parser pages
+from the first cycle onward. The profiled size series waits 150 ms before cancellation
 to include in-flight parsing. Use the independent boundary and retry
 tests in [runtime acceptance](testing.md#runtime-limits-and-isolation).
 

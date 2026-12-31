@@ -67,10 +67,9 @@ private:
     void inspect(TSNode node, qsizetype owner, qsizetype scope, int depth, bool applied = false);
 
     void recordBindings(TSNode node, const WalkContext& context);
-    void bindPythonFunction(Bindings& outer, const QString& name, bool conditional);
+    void bindPython(qsizetype scope, const QString& local, PythonBinding binding, const QString& module = {});
     void bind(Bindings& scope, const QString& name, const Target& target = Target {}, uint32_t start = 0);
-    void pythonImport(TSNode node, Bindings& bindings, bool conditional);
-    void bindPythonImport(Bindings& bindings, const QString& local, const Target& target, const QString& module);
+    void pythonImport(TSNode node, qsizetype scope, bool conditional);
     void scriptExports(TSNode node);
     void scriptImport(TSNode node, Bindings& bindings);
     qsizetype varScope(qsizetype scope, qsizetype owner) const;

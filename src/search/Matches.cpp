@@ -9,6 +9,10 @@
 #include <cstdlib>
 #include <limits>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 namespace treemcp {
 namespace {
 
@@ -69,6 +73,13 @@ ParsedTree parseTree(const QByteArray& source, const TSLanguage* language, const
     remaining = &available;
     const auto finish = qScopeGuard([&] {
         remaining = nullptr;
+#if defined(__GLIBC__)
+        // A budget abort frees a large parser stack in a worker arena.
+        // Return its unused pages after the parser and tree have been destroyed.
+        if (!available) {
+            malloc_trim(0);
+        }
+#endif
 #ifdef TREEMCP_SEARCH_PROFILE
         SearchProfile::bufferBytes("parseAllocationBytes", static_cast<qsizetype>(PARSE_BUDGET - available));
 #endif

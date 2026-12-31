@@ -247,28 +247,33 @@ private:
         }
     }
 
-    bool process(
-        Directory& parent,
-        const QStringList& parts,
-        const Selection& selection,
-        const IgnoreRules& rules,
-        std::optional<NodeKind> kind,
-        bool direct = false)
-    {
+    // Reuse the same exclusion decisions before and after opening an entry.
+    // An unknown kind may need both decisions, a known file usually needs only one.
+    struct EntryFilter {
+        Scan& scan;
+        const QStringList& parts;
+        const IgnoreRules& rules;
+        std::optional<NodeKind> kind;
         const QString& name = parts.back();
-        const bool ignoreDirectory = !scope.singleFile && workspace.ignoredDirectories.contains(name);
         const QString path = parts.join('/');
         const QByteArray pathBytes = path.toUtf8();
+        const bool ignoreDirectory = !scan.scope.singleFile && scan.workspace.ignoredDirectories.contains(name);
         bool globFailed = false;
-        const auto matches = [&](const QList<WorkspaceGlob>& patterns, bool directory, bool onFailure) {
+        std::optional<bool> fileExcluded {};
+        std::optional<bool> directoryExcluded {};
+
+        ScanFailure failure() const
+        {
+            return kind == NodeKind::File ? ScanFailure::File : ScanFailure::Scope;
+        }
+
+        bool matches(const QList<WorkspaceGlob>& patterns, bool directory, bool onFailure)
+        {
             for (const auto& glob : patterns) {
                 const auto result = glob.matches(parts, directory);
                 if (!result) {
                     if (!globFailed) {
-                        report(
-                            path,
-                            QStringLiteral("Cannot match workspace glob"),
-                            kind == NodeKind::File ? ScanFailure::File : ScanFailure::Scope);
+                        scan.report(path, QStringLiteral("Cannot match workspace glob"), failure());
                         globFailed = true;
                     }
                     return onFailure;
@@ -278,129 +283,154 @@ private:
                 }
             }
             return false;
-        };
-        const auto excluded = [&](bool dir) {
-            const SearchProfile::Timer filter(SearchProfile::Phase::Filter);
-            return matches(globs->exclude, dir, true) || rules.excludes(pathBytes, dir, options.stop);
-        };
-        std::optional<bool> fileExcluded;
-        std::optional<bool> directoryExcluded;
-        const auto excludeFile = [&] {
-            if (!fileExcluded) {
-                fileExcluded = excluded(false);
+        }
+
+        bool excluded(bool directory)
+        {
+            auto& cached = directory ? directoryExcluded : fileExcluded;
+            if (!cached) {
+                const SearchProfile::Timer filter(SearchProfile::Phase::Filter);
+                cached = (directory && ignoreDirectory) || matches(scan.globs->exclude, directory, true) ||
+                    rules.excludes(pathBytes, directory, scan.options.stop);
             }
-            return *fileExcluded;
-        };
-        const auto excludeDirectory = [&] {
-            if (!directoryExcluded) {
-                directoryExcluded = ignoreDirectory || excluded(true);
-            }
-            return *directoryExcluded;
-        };
-        const auto eligibleFile = [&] {
+            return *cached;
+        }
+
+        bool eligibleFile()
+        {
             const SearchProfile::Timer filter(SearchProfile::Phase::Filter);
-            return (scope.extensions.isEmpty() ||
+            const auto& extensions = scan.scope.extensions;
+            const auto& include = scan.globs->include;
+            return (extensions.isEmpty() ||
                     std::any_of(
-                        scope.extensions.begin(),
-                        scope.extensions.end(),
+                        extensions.begin(),
+                        extensions.end(),
                         [&](const QString& suffix) { return name.endsWith(suffix); })) &&
-                (globs->include.isEmpty() || matches(globs->include, false, false));
-        };
-        const auto shouldOpen = [&] {
+                (include.isEmpty() || matches(include, false, false));
+        }
+
+        bool shouldOpen(const Selection& selection)
+        {
             if (name.startsWith('.') || (kind == NodeKind::Directory && ignoreDirectory)) {
                 return false;
             }
             if (parts.size() > MAX_PATH_DEPTH || pathBytes.size() > MAX_PATH_BYTES) {
-                report(
-                    path,
-                    QStringLiteral("Workspace path limit exceeded"),
-                    kind == NodeKind::File ? ScanFailure::File : ScanFailure::Scope);
+                scan.report(path, QStringLiteral("Workspace path limit exceeded"), failure());
                 return false;
             }
             if (kind == NodeKind::Excluded) {
                 return false;
             }
-            const bool skip = kind == NodeKind::Directory ? excludeDirectory()
-                : kind == NodeKind::File && selection.all ? !eligibleFile() || excludeFile()
-                                                          : excludeDirectory() && excludeFile();
-            stopped = options.stop && options.stop();
-            return !stopped && !skip;
-        };
-        if (!direct && !shouldOpen()) {
+            bool skip;
+            if (kind == NodeKind::Directory) {
+                skip = excluded(true);
+            } else if (kind == NodeKind::File && selection.all) {
+                skip = !eligibleFile() || excluded(false);
+            } else {
+                skip = excluded(true) && excluded(false);
+            }
+            scan.stopped = scan.options.stop && scan.options.stop();
+            return !scan.stopped && !skip;
+        }
+    };
+
+    bool process(
+        Directory& parent,
+        const QStringList& parts,
+        const Selection& selection,
+        const IgnoreRules& rules,
+        std::optional<NodeKind> kind,
+        bool direct = false)
+    {
+        EntryFilter entry { *this, parts, rules, kind };
+        if (!direct && !entry.shouldOpen(selection)) {
             return true;
         }
         SearchProfile::Timer open(SearchProfile::Phase::Open);
         std::optional<SearchProfile::Timer> dataOpen;
         auto node = direct ? parent->child(
-                                 name,
+                                 entry.name,
                                  [&](NodeKind observed) {
                                      open.finish();
-                                     kind = observed;
-                                     if (!shouldOpen()) {
+                                     entry.kind = observed;
+                                     if (!entry.shouldOpen(selection)) {
                                          return false;
                                      }
                                      dataOpen.emplace(SearchProfile::Phase::Open);
                                      return true;
                                  })
-                           : parent->child(name, &handles);
+                           : parent->child(entry.name, &handles);
         open.finish();
         dataOpen.reset();
-        if (direct && node.kind() == NodeKind::Unknown) {
-            return false;
-        }
         if (direct) {
+            if (node.kind() == NodeKind::Unknown) {
+                return false;
+            }
             if (options.stop && options.stop()) {
                 stopped = true;
                 return true;
             }
-            if (!kind && node.kind() == NodeKind::Missing) {
-                report(path, QStringLiteral("Workspace path not found"), ScanFailure::Scope);
+            if (!entry.kind && node.kind() == NodeKind::Missing) {
+                report(entry.path, QStringLiteral("Workspace path not found"), ScanFailure::Scope);
                 return true;
             }
-            if (name.startsWith('.') || (!kind && node.kind() != NodeKind::Excluded && !shouldOpen())) {
+            if (entry.name.startsWith('.') ||
+                (!entry.kind && node.kind() != NodeKind::Excluded && !entry.shouldOpen(selection)))
+            {
                 return true;
             }
         }
+        visitOpened(parent, entry, selection, std::move(node), direct);
+        return true;
+    }
+
+    void visitOpened(
+        Directory& parent,
+        EntryFilter& entry,
+        const Selection& selection,
+        WorkspaceNode&& node,
+        [[maybe_unused]] bool direct)
+    {
         if (node.kind() == NodeKind::Directory) {
-            if (!(scope.singleFile && selection.all) && !excludeDirectory()) {
-#ifndef Q_OS_WIN
-                const auto identity = node.directoryIdentity();
-                if (!identity) {
-                    report(path, QStringLiteral("Cannot verify workspace directory"), ScanFailure::Scope);
-                    return true;
-                }
-                lineage[static_cast<size_t>(parts.size() - 1)] = *identity;
-                if (direct || bufferDirectory(parts.size() - 1)) {
-                    parent.reset();
-                }
-#endif
-                walk(std::make_shared<WorkspaceNode>(std::move(node)), parts, selection, rules);
+            if ((scope.singleFile && selection.all) || entry.excluded(true)) {
+                return;
             }
-            return true;
+#ifndef Q_OS_WIN
+            const auto identity = node.directoryIdentity();
+            if (!identity) {
+                report(entry.path, QStringLiteral("Cannot verify workspace directory"), ScanFailure::Scope);
+                return;
+            }
+            lineage[static_cast<size_t>(entry.parts.size() - 1)] = *identity;
+            if (direct || bufferDirectory(entry.parts.size() - 1)) {
+                parent.reset();
+            }
+#endif
+            walk(std::make_shared<WorkspaceNode>(std::move(node)), entry.parts, selection, entry.rules);
+            return;
         }
         if (node.kind() == NodeKind::Excluded) {
-            return true;
+            return;
         }
         if (node.kind() != NodeKind::File || !selection.all) {
             report(
-                path,
+                entry.path,
                 node.kind() == NodeKind::Exhausted ? descriptorLimitMessage()
                                                    : QStringLiteral("Cannot open selected workspace entry"),
-                kind == NodeKind::File ? ScanFailure::File : ScanFailure::Scope);
-            return true;
+                entry.failure());
+            return;
         }
-        if (kind != NodeKind::File && (!eligibleFile() || excludeFile())) {
-            return true;
+        if (entry.kind != NodeKind::File && (!entry.eligibleFile() || entry.excluded(false))) {
+            return;
         }
         if (files == options.maxFiles) {
-            report(path, QStringLiteral("Workspace file limit exceeded"), ScanFailure::FileLimit);
+            report(entry.path, QStringLiteral("Workspace file limit exceeded"), ScanFailure::FileLimit);
             stopped = true;
-            return true;
+            return;
         }
         ++files;
         SearchProfile::count(SearchProfile::Phase::Selected);
-        stopped = !visit(path, { parent, name, std::move(node), workspace.maxFileBytes });
-        return true;
+        stopped = !visit(entry.path, { parent, entry.name, std::move(node), workspace.maxFileBytes });
     }
 };
 

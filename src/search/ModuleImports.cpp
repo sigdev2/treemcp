@@ -193,12 +193,18 @@ private:
         add(part, declaration ? "mod" : "use", declaration ? path : QString(), !local);
     }
 
+    QString dottedName(TSNode part)
+    {
+        const auto key = GrammarRules::dottedName(part, source, MAX_SPELLING, index.stop);
+        return key.isEmpty() ? text(part) : key;
+    }
+
     void namedImport(TSNode node)
     {
         const bool usingDirective = typeOf(node) == "using_directive";
         const auto part =
             usingDirective && !ts_node_is_null(field(node, "name")) ? namedChild(node, 1) : firstNamed(node);
-        auto name = text(part);
+        auto name = language == "php" ? text(part) : dottedName(part);
         if (language == "php") {
             const auto group = ts_node_parent(node);
             if (typeOf(group) == "namespace_use_group") {
@@ -246,7 +252,8 @@ private:
             type == "file_scoped_namespace_declaration")
         {
             if (language == "kotlin" || language == "csharp" || language == "php") {
-                file.domain = text(language == "php" ? field(node, "name") : firstNamed(node)).replace('\\', '.');
+                file.domain =
+                    language == "php" ? text(field(node, "name")).replace('\\', '.') : dottedName(firstNamed(node));
                 if (!file.domain.isEmpty()) {
                     index.provide(language + ":" + file.domain);
                 }

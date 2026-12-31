@@ -22,10 +22,11 @@ struct Declaration {
     bool clipped;
     bool member;
     TSNode body;
-    TSNode function;                      // Inner callable, without decorators or a variable binding.
-    TSNode parameters;                    // Parameter list of the native function declarator.
-    std::span<const TSNode> equations {}; // Consecutive Haskell equations, including the first.
-    TSNode node {};                       // Syntax node for the reported range, including any wrapper.
+    TSNode function;                                 // Inner callable, without decorators or a variable binding.
+    TSNode parameters;                               // Parameter list of the native function declarator.
+    std::span<const TSNode> equations {};            // Consecutive Haskell equations, including the first.
+    TSNode node {};                                  // Syntax node for the reported range, including any wrapper.
+    std::span<const qsizetype> unnamedNamespaces {}; // Offsets in qualified, excluding unnamed types.
 
     // Offset of the local name in the normalized qualified spelling (UTF-16).
     qsizetype localOffset() const;

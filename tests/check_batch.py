@@ -236,6 +236,20 @@ def check_item_limits(executable, root):
 
 
 def check_retention(executable, root):
+    # Exercise a partial buffer, an exact fill and a flush followed by a
+    # remainder on the same file. A cutoff must not leak into the next query.
+    counts = (15, 16, 17, 33)
+    for count in counts:
+        write(root, f"buffers/{count}.py", "name = 1\n"*count)
+    with session(executable, root, "--workers", "4") as call:
+        specs = [query("first", "(identifier) @n", maxMatches=16), query("second", "(integer) @i", maxMatches=100)]
+        data = batch(call, specs, paths=["buffers"], maxTotalMatches=100)
+        first, second = data["items"]
+        assert not data["incomplete"] and first["truncated"] and not second["truncated"]
+        expected = [(f"buffers/{n}.py", row) for n in counts for row in range(n)]
+        for item, limit in [(first, 16), (second, len(expected))]:
+            assert [(m["path"], m["captures"][0]["range"]["startRow"]) for m in item["matches"]] == expected[:limit]
+
     # The definition's match can finish after the body fills the buffer. Its
     # first range ties the function name's identifier, but its pattern sorts first.
     write(root, "late.py", "def winner():\n" + "    x = y\n" * 100 + "    return x\n")

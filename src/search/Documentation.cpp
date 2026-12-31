@@ -19,11 +19,11 @@ QByteArrayView text(TSNode node, QByteArrayView source)
 TSNode docstring(TSNode body)
 {
     const auto statement = firstNamed(body);
-    if (typeOf(statement) != "expression_statement" || ts_node_named_child_count(statement) != 1) {
+    if (typeOf(statement) != "expression_statement" || !ts_node_is_null(namedChild(statement, 1))) {
         return {};
     }
     auto value = firstNamed(statement);
-    while (typeOf(value) == "parenthesized_expression" && ts_node_named_child_count(value) == 1) {
+    while (typeOf(value) == "parenthesized_expression" && ts_node_is_null(namedChild(value, 1))) {
         value = firstNamed(value);
     }
     return typeOf(value) == "string" ? value : TSNode {};

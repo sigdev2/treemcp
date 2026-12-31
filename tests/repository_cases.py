@@ -238,6 +238,26 @@ def check_php_imports(root, call):
 
 
 def check_rust_parents(root, call):
+    for base, module in [("nested-flat", "a.rs"), ("nested-dir", "a/mod.rs")]:
+        entry = base + "/main.rs"
+        caller = base + "/c.rs"
+        child = base + "/a/b.rs"
+        write(root, entry, "mod a; mod c;")
+        write(root, base + "/" + module, "pub mod b; pub mod missing;")
+        write(root, child, "pub fn f() {}")
+        write(root, base + "/a/other.rs", "pub fn f() {}")
+        write(root, caller, "use crate::a::b::f; use super::a::b as nested; use crate::a::missing; "
+              "use crate::a::other::f; use crate::a::b::missing::f;")
+        args = dict(operation="dependencies", scope=base, file=caller, depth=1)
+        sites = call(args)["evidence"]["imports"]
+        assert [s.get("destination") for s in sites] == [child, child, None, None, None], sites
+        assert all(s["resolution"] == "unresolved" for s in sites[2:])
+        for opts in [dict(destination=child), dict(file=child, direction="reverse", destination=caller)]:
+            assert call(dict(args, **opts))["evidence"]["pathFound"]
+        write(root, base + "/a/b/mod.rs", "pub fn f() {}")
+        sites = call(args)["evidence"]["imports"]
+        assert [s["resolution"] for s in sites[:2]] == ["ambiguous", "ambiguous"]
+
     for entry in ("app.rs", "lib.rs"):
         base = "crate-" + entry[:-3]
         write(root, base + "/" + entry, "mod sub; mod util;")

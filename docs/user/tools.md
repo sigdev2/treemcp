@@ -232,8 +232,8 @@ Check depth, coverage and clipping before drawing conclusions.
 | C, C++ | Quoted includes relative to the including file. Angle brackets indicate system headers. Macro includes stay unresolved. |
 | Ruby, Zig | Literal `require_relative` (optional `.rb`) and relative `@import` of `.zig` files. Other literal requires and package imports stay external. |
 | Go, Haskell | A Go path selects a project-relative directory, with multiple files ambiguous. Haskell uses declared module names before any alias. |
-| Java, Kotlin, C#, PHP | Package or namespace names and qualified declarations. Java lookup ignores whitespace and comments between name components while preserving the original import spelling and range. Aliases retain the imported target spelling. PHP resolves a leading backslash from the global namespace and applies a grouped prefix to each clause. Multiple providers remain ambiguous. |
-| Rust | File-backed `mod` and simple local `use` paths. Both `sub.rs` and `sub/mod.rs` look under `sub/` for children. `self::` starts in the current module, each `super::` climbs one declared parent and `crate::` starts at the inferred crate root. Include the declaring `mod` chain through `lib.rs` or `main.rs` in scope. A standalone file declaring sibling modules can also serve as a root. A missing parent leaves the corresponding path unresolved. |
+| Java, Kotlin, C#, PHP | Package or namespace names and qualified declarations. Java, Kotlin and C# lookup ignores whitespace and comments between dotted name components while preserving the original import spelling and range. Aliases retain the imported target spelling. PHP resolves a leading backslash from the global namespace and applies a grouped prefix to each clause. Multiple providers remain ambiguous. |
+| Rust | File-backed `mod` and simple local `use` paths. Both `sub.rs` and `sub/mod.rs` look under `sub/` for children. `self::` starts in the current module, each `super::` climbs one declared parent and `crate::` starts at the inferred crate root. Include the declaring `mod` chain through `lib.rs` or `main.rs` in scope. A standalone file declaring sibling modules can also serve as a root. For `use crate::a::b::f`, TreeMCP follows declared modules through `b` and treats a final non-module name as an item in that file. A missing intermediate module leaves the path unresolved. |
 | Swift | Import paths are external module names. A file name alone cannot identify a Swift build target. |
 
 TreeMCP reads syntax only. It never invokes Git, builds, package managers
@@ -1041,7 +1041,9 @@ send the equivalent object on stdin. Add `projectRoot` for MCP.
   Specify `language` when the list alone leaves the choice ambiguous.
 - For a changed range supply `startByte` and exclusive `endByte` in the
   current file. Both must be UTF-8 boundaries. A nonempty interval maps
-  to the smallest indexed callable enclosing the entire interval. Split
+  to the smallest indexed callable enclosing the entire interval.
+  Synthetic test callbacks and Zig test blocks can appear as callers.
+  They cannot serve as change roots by name, offset or range. Split
   edits that cross declarations. For a deletion, set `deleted: true` on
   the old selector or interval to prevent matching replacement code.
 - `evidence.changes` follows input order. A `mapped` result identifies a
@@ -1132,7 +1134,10 @@ In Python, `import pkg.a` and `import pkg.b` share the name `pkg`.
 A later `from other import pkg` or `def pkg` in the same scope replaces
 that binding and its imported paths. If two imports conflict because
 one is conditional, the call stays unresolved. A subsequent
-unconditional import can settle the name.
+unconditional import can settle the name. Calls in a function body use
+the local import in effect at the call's source position. Module globals
+use the final binding. If an enclosing function rebinds a captured name,
+calls through that name in a closure stay unresolved.
 In TypeScript and TSX, `import type` creates no callable bindings. In
 `import {type View, render} from './ui'`, only `render` can resolve through
 that import. An unresolved call may still appear while editing the file.
@@ -1146,7 +1151,7 @@ default arguments and anonymous callback bodies are outside the graph.
 | --- | --- |
 | Python | Nested functions, file-level definitions, explicit class qualification, `import` and `from … import` with aliases. Absolute module names start at the project root. Relative imports start at the file's directory and stay unresolved if they go above the project root. The longest matching imported module prefix wins within a scope. Instance calls such as `self.run()` are dynamic. |
 | C | Direct identifiers across selected files. File-local static definitions take priority in their own file. Function pointers are indirect or shadowed. |
-| C++ | As for C, plus lexical class and namespace prefixes and explicit `::` qualification. Fields can hide free functions. Methods inside conditional directives are inspected across branches. Receiver calls and definitions marked `virtual` are dynamic. No preprocessing, header inclusion, inherited lookup or template instantiation. A virtual declaration elsewhere may be invisible. |
+| C++ | As for C, plus lexical class and namespace prefixes and explicit `::` qualification. Members of unnamed namespaces are visible in their enclosing namespace within the same file and keep `(anonymous)` in the reported name. Fields can hide free functions. Methods inside conditional directives are inspected across branches. Receiver calls and definitions marked `virtual` are dynamic. No preprocessing, header inclusion, inherited lookup or template instantiation. A virtual declaration elsewhere may be invisible. |
 | Rust | Nested functions, lexical modules, qualified functions in the same file and `modname::function` in a sibling `modname.rs`. `crate::` starts at the current file's top level. No crate loading, traits, `use` expansion or receiver dispatch. |
 | JavaScript, TypeScript, TSX | Lexical functions, variable-bound arrows, functions and generators, recursive calls by the expression's own name, qualified static methods and named imports from relative modules. Named imports match explicit named exports, including local export aliases. A default export alone supplies no named binding. Each grammar searches its own extensions. An explicit supported extension selects that exact file. Extensionless lookup preserves dots in names such as `lib.test`. If several files share a stem, calls stay ambiguous or unresolved even when just one file exports the name. No package resolution or re-export traversal. |
 | Go | Direct functions in the same directory and package. Receiver methods can be roots. Selector calls stay dynamic. |

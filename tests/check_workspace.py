@@ -714,6 +714,10 @@ def check_filters(call, root, outside):
     scope = {"paths": [".", "src", "src/skip_keep.py"], "include": ["**/*.p[y]"], "exclude": ["**/vendor/"]}
     result = call(**scope)
     assert [p for p, _ in captures(result)] == expected and not result["incomplete"], result
+    # An exact selector and a directory listing must agree on globs and nested ignore rules.
+    for path in ("src/reinclude/ok.py", "src/reinclude/bad.py", "src/vendor/filtered.py", "src/local.py"):
+        direct = call(**dict(scope, paths=[path]))
+        assert not direct["incomplete"] and captures(direct) == [hit for hit in captures(result) if hit[0] == path]
     limited = call(**scope, maxMatches=1)
     assert len(limited["matches"]) == 1 and limited["truncated"]
     write(root, "src/.gitignore", "*.py\n")

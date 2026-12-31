@@ -2,6 +2,8 @@
 
 #include "ModulePaths.hpp"
 
+#include <algorithm>
+#include <iterator>
 #include <utility>
 
 namespace treemcp::Graph {
@@ -22,6 +24,13 @@ struct Symbols {
 
     explicit Symbols(const Index& index)
     {
+        for (const auto& [id, name] : index.namespaceAliases) {
+            if (index.stop.requested()) {
+                return;
+            }
+            const auto& fn = index.functions.at(id);
+            local[{ index.files.at(fn.file).path, name }].append(id);
+        }
         if (index.script) {
             for (const auto& file : index.files) {
                 scriptPaths.insert(file.path, &file);
@@ -46,6 +55,13 @@ struct Symbols {
                 local[{ file.path, fn.name }].append(i);
             } else {
                 global[{ file.domain, fn.name }].append(i);
+                if (!index.namespaceAliases.isEmpty()) {
+                    // Same-file declarations can compete with an implicit using directive.
+                    auto visible = local.find({ file.path, fn.name });
+                    if (visible != local.end()) {
+                        visible->append(i);
+                    }
+                }
                 if (index.script) {
                     byStem[{ file.scriptStem, fn.name }].append(i);
                 } else if (index.language == "kotlin") {
@@ -161,56 +177,70 @@ private:
     bool resolvePython(const Bindings& bindings, qsizetype id)
     {
         const bool top = id == file.scope;
-        const auto hasFunction = [&] {
-            return top ? symbols.global.contains({ file.domain, head }) : symbols.nested.contains({ id, head });
-        };
-        if (bindings.pythonClasses.contains(head)) {
-            if (!dotted) {
-                site.reason = "shadowed";
-            } else if (top) {
-                lookup(file.domain, spelling);
-            } else {
-                site.candidates = symbols.nested.value({ id, spelling });
-            }
-            return true;
-        }
-        const auto imported = bindings.imports.constFind(head);
-        if (imported == bindings.imports.cend()) {
+        const auto history = bindings.pythonNames.constFind(head);
+        if (history == bindings.pythonNames.cend()) {
             if (top) {
                 lookup(file.domain, spelling);
-                return true;
             }
-            site.candidates = symbols.nested.value({ id, spelling });
-            return !site.candidates.isEmpty() || (dotted && hasFunction());
+            return top;
         }
-        if (imported->domain.isEmpty() || (imported->conditional && hasFunction())) {
+        // A closure can run before or after its enclosing function rebinds a name.
+        const bool local = id == caller.bodyScope;
+        const auto position = local ? site.range.start_byte : UINT32_MAX;
+        const auto after = std::upper_bound(
+            history->cbegin(),
+            history->cend(),
+            position,
+            [](uint32_t byte, const PythonBinding& binding) { return byte < binding.start; });
+        if (after == history->cbegin() || (!local && !top && history->size() > 1)) {
             site.reason = dotted ? "dynamic" : "shadowed";
             return true;
         }
+        const auto& binding = *std::prev(after);
+        if (binding.kind == PythonKind::Unknown || (binding.kind == PythonKind::Class && !dotted) ||
+            (binding.kind == PythonKind::Import && binding.domain.isEmpty()) ||
+            (top && binding.conditional && symbols.global.contains({ file.domain, head })))
+        {
+            site.reason = dotted ? "dynamic" : "shadowed";
+        } else if (binding.kind == PythonKind::Import) {
+            resolvePythonImport(binding, position);
+        } else if (top) {
+            lookup(file.domain, spelling);
+        } else {
+            site.candidates = symbols.nested.value({ id, spelling });
+        }
+        return true;
+    }
+
+    void resolvePythonImport(const PythonBinding& imported, uint32_t position)
+    {
         // Search dotted paths only within the current binding of the root name.
-        const auto& modules = imported->pythonModules;
+        const auto& modules = imported.modules;
         if (!modules.isEmpty()) {
-            if (modules.contains(spelling)) {
+            const auto visible = [&](const QString& name) {
+                const auto it = modules.constFind(name);
+                return it != modules.cend() && *it <= position;
+            };
+            if (visible(spelling)) {
                 site.reason = "dynamic";
-                return true;
+                return;
             }
             for (auto split = spelling.lastIndexOf('.'); split > head.size();
                  split = spelling.lastIndexOf('.', split - 1))
             {
-                const auto module = modules.constFind(spelling.left(split));
-                if (module != modules.cend()) {
-                    lookup(*module, spelling.mid(split + 1));
-                    return true;
+                const auto module = spelling.left(split);
+                if (visible(module)) {
+                    lookup(ModulePaths::pythonPath(module), spelling.mid(split + 1));
+                    return;
                 }
             }
         }
         const auto suffix = spelling.mid(head.size());
-        lookup(imported->domain, imported->name.isEmpty() ? suffix.mid(1) : imported->name + suffix);
+        lookup(imported.domain, imported.name.isEmpty() ? suffix.mid(1) : imported.name + suffix);
         // "from pkg import sub" may name a submodule instead of a class.
-        if (dotted && site.candidates.isEmpty() && !imported->name.isEmpty()) {
-            lookup(imported->domain + "/" + imported->name, suffix.mid(1));
+        if (dotted && site.candidates.isEmpty() && !imported.name.isEmpty()) {
+            lookup(imported.domain + "/" + imported.name, suffix.mid(1));
         }
-        return true;
     }
 
     bool resolveScope(qsizetype id)

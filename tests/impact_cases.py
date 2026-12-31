@@ -74,9 +74,17 @@ def frameworks(root, call):
         site = span(source, call_text, 0 if file.endswith((".c", ".rb")) else 1)
         assert evidence["edges"] == [dict(caller=1, callee=0, spelling="leaf", range=site)], (file, evidence)
         if file.endswith(".zig"):
-            write(root, path, "fn leaf() void {}\ntest leaf { leaf(); }\ntest { leaf(); }\n")
+            source = "fn leaf() void {}\ntest leaf { leaf(); }\ntest { leaf(); }\n"
+            write(root, path, source)
             blocks = verify_paths(call(args))
             assert [blocks["nodes"][t["node"]]["qualifiedName"] for t in blocks["tests"]] == ["test leaf", "test"]
+            start = source.index("test leaf")
+            changes = [dict(file=path, startByte=start), dict(file=path, startByte=start, endByte=start + 4),
+                       dict(file=path, startByte=0)]
+            result = call(dict(operation="callers", scope=path, impact=True, changes=changes), "partial")
+            mapped = verify_paths(result)
+            assert mapped["changes"] == [dict(status="stale"), dict(status="unmapped"), dict(status="mapped", node=0)]
+            assert mapped["nodes"] == blocks["nodes"]
         if file.endswith(".kt"):
             write(root, path, "fun leaf() {}\nclass Suite {\n@org.junit.jupiter.api.RepeatedTest(2)\n"
                   "fun verify() { leaf() }\n@Other(\"Test\")\nfun unrelated() { leaf() }\n}\n")

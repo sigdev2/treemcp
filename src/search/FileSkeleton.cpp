@@ -265,6 +265,7 @@ private:
     const QString separator;
     const DeclarationOutput output;
     const int maxSignature;
+    std::vector<qsizetype> unnamedNamespaces;
     bool full = false;
     QString issue;
 
@@ -355,6 +356,8 @@ private:
             spelling = QString::fromUtf8(qualifiedText.bytes);
             if (language == "php" && decl.kind == "namespace") {
                 spelling.replace('\\', '.');
+            } else if (language == "csharp" && decl.kind == "namespace") {
+                spelling = GrammarRules::dottedName(nameNode, source, MAX_NAME_BYTES, stop);
             }
             if (typeOf(local) == "operator_cast") {
                 identifier.end_byte = ts_node_end_byte(qualifiedText.last);
@@ -415,6 +418,7 @@ private:
         if (!identify(decl, parent, nameNode)) {
             return {};
         }
+        decl.unnamedNamespaces = unnamedNamespaces;
         const bool named = !ts_node_is_null(nameNode);
         const auto* stream = std::get_if<DeclarationStream>(&output);
         auto scope = stream
@@ -471,7 +475,11 @@ private:
         if (!scope || ts_node_is_null(body)) {
             return;
         }
-        if ((kind != "enum" || language == "java") && (!native || kind != "function")) {
+        if (language == "cpp" && kind == "namespace" && ts_node_is_null(name)) {
+            unnamedNamespaces.push_back(parent.qualified.isEmpty() ? 0 : parent.qualified.size() + separator.size());
+            walk(body, *scope, depth + 1);
+            unnamedNamespaces.pop_back();
+        } else if ((kind != "enum" || language == "java") && (!native || kind != "function")) {
             walk(body, *scope, depth + 1);
         }
     }

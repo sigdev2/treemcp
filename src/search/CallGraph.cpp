@@ -34,7 +34,11 @@ Change mapRange(const QJsonObject& change, const Graph::Index& index, qsizetype 
     Change best { range ? "unmapped" : "stale" };
     auto width = UINT32_MAX;
     for (auto i = begin; i < index.functions.size() && !index.stop.requested(); ++i) {
-        const auto& span = index.functions.at(i).range;
+        const auto& fn = index.functions.at(i);
+        if (fn.synthetic) {
+            continue;
+        }
+        const auto& span = fn.range;
         const bool match = range
             ? span.start_byte <= static_cast<uint32_t>(start) && span.end_byte >= static_cast<uint32_t>(end)
             : span.start_byte == static_cast<uint32_t>(start);
