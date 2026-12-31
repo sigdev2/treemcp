@@ -61,6 +61,11 @@ jobs:
 
       - name: Use the source timestamp for build and package metadata
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - name: Update the bundled Ubuntu runtime before building
+        if: matrix.preset == 'linux-release'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --only-upgrade libstdc++6 libgcc-s1 libglib2.0-0 libpcre3 libzstd1 zlib1g
       - name: Verify and extract reference archives
         run: |
           sha256sum --check --strict packaging/toolchain.sha256
@@ -140,7 +145,7 @@ jobs:
       - name: Run seeded ASan/UBSan fuzz targets
         if: matrix.preset == 'linux-fuzz'
         run: |
-          python -B scripts/fuzz-smoke.py build/linux-fuzz build/ci/fuzz \
+          python -B scripts/fuzz-smoke.py build/linux-fuzz "$RUNNER_TEMP/fuzz" \
             --seconds ${{ github.event_name == 'schedule' && '900' || '15' }}
       - name: Check search soak profiles and evidence
         if: matrix.preset == 'linux-release'
@@ -165,11 +170,17 @@ jobs:
       - name: Check pinned MCP SDK and Git ignore fixtures
         if: endsWith(matrix.preset, '-release')
         run: |
-          python -m pip install mcp==1.26.0
-          python -m pip show mcp > build/ci/sdk-version.txt
+          python -m venv build/sdk
+          sdk=build/sdk/bin/python
           program="build/$PRESET/treemcp"
-          if [[ "$RUNNER_OS" == Windows ]]; then program="build/windows-installed/bin/treemcp.exe"; fi
-          python tests/check_sdk.py "$program" 2>&1 | tee build/ci/sdk.log
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            sdk=build/sdk/Scripts/python.exe
+            program="build/windows-installed/bin/treemcp.exe"
+          fi
+          "$sdk" -m pip install --require-hashes --only-binary=:all: -r packaging/mcp-ci-requirements.txt
+          "$sdk" -m pip check
+          "$sdk" -c 'from importlib.metadata import version; print(version("mcp"))' > build/ci/sdk-version.txt
+          "$sdk" tests/check_sdk.py "$program" 2>&1 | tee build/ci/sdk.log
           python tests/check_ignore.py "$program" --git 2>&1 | tee build/ci/ignore.log
       - name: Package the audited release candidate
         if: endsWith(matrix.preset, '-release')
@@ -234,14 +245,21 @@ jobs:
             build/${{ matrix.preset }}/packages/*.tar.gz
             build/${{ matrix.preset }}/packages/*.cdx.json
           if-no-files-found: error
-      - name: Save build and test evidence
+      - name: Record the public test summary
+        if: always()
+        run: |
+          mkdir -p build/ci
+          printf '%s %s %s\n' "$GITHUB_SHA" "$PRESET" "${{ job.status }}" > build/ci/status.txt
+      - name: Save public test summaries only
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-${{ matrix.preset }}
           path: |
-            build/ci/
-            build/${{ matrix.preset }}/Testing/Temporary/LastTest.log
+            build/ci/status.txt
+            build/ci/environment.txt
+            build/ci/sdk-version.txt
+            build/ci/soak-*.md
 
   package-smoke:
     if: github.event_name != 'schedule'

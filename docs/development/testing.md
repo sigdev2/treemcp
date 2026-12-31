@@ -13,7 +13,7 @@ ASan/UBSan, TSan and fuzz jobs. CI checks formatting with clang-format 15.
 | --- | --- | --- |
 | Freshness and persistence | All tools operate in read-only directories. Planned searches verify the root directly. Custom file queries use the ID issued by `check_workspace`. Repeated calls see edits and deletions. The process writes only protocol output and native synchronization events during the trace, starts no child and opens no socket. Request allocations are freed after the reply is released. | `workspace.read-only`, Release process traces, Linux ASan `search.request-cleanup` and `protocol.session-memory` |
 | Project selection | Compare project MCP, multi-project MCP and one-shot CLI with a nested working directory and known captures. Check project-relative ignores, disallowed paths, cross-session IDs, release during search, cancellation, EOF, directory replacement and races for the last registry slot. | `workspace.stdio`, `scheduler.stdio`, `scheduler.stdio-gates`, `search.cli` and SDK schema checks |
-| Wire protocol | Handshake and schemas match the pin. Correlate 1,000 interleaved IDs. Recover from malformed input, cancel queued and running work, suppress unpublished replies and shut down with work outstanding. | `protocol.decoder`, `protocol.stdio`, `scheduler.stdio`, `scheduler.publication`, `search.cli`, SDK 1.26.0 |
+| Wire protocol | Handshake and schemas match the pin. Correlate 1,000 interleaved IDs. Recover from malformed input, cancel queued and running work, suppress unpublished replies and shut down with work outstanding. | `protocol.decoder`, `protocol.stdio`, `scheduler.stdio`, `scheduler.publication`, `search.cli`, SDK 1.30.0 |
 | Filesystem boundary | Reject escaping paths and swapped links/junctions. Validate opened handles, retry one changed read, check ignore rules, hidden/binary files, overlapping paths and traversal bounds. | `workspace.stdio`, `workspace.entry-replacement`, `workspace.changed-read`, `workspace.ignore`, Git fixture comparison, Linux `workspace.traversal-limits` |
 | Batch results | Compare 16 queries over 1,000 files and two over 10,000 with independent singles and known captures. Verify one read per unique file and one parse per file/grammar, even with overlapping paths. Invalid request structures fail before reads and invalid items leave valid items usable. | `batch.corpus`, `batch.correctness`, Linux `batch.shared-work` |
 | File skeletons | Compare both transports to hand-labelled declarations, parent indices, signatures and UTF-8 ranges across all sixteen grammars. Verify nesting, overloads, body omission, freshness and independent output, extraction and syntax flags. | `search.skeleton`, [token measurements](#file-skeleton-token-cost) |
@@ -28,9 +28,10 @@ Before tagging, require the [local performance checks](search-performance.md#che
 for the same commit on both calibrated platforms. Hosted CI runs the
 threshold script tests. The machine-specific measurements stay local.
 
-Each CI artifact `ci-<preset>` records the revision and toolchain, inventory,
-CTest JUnit results (`ci/results.xml`) and test logs. Release jobs also retain
-SDK and Git comparisons, loaded libraries, trace verdicts and native logs.
+Each public `ci-<preset>` artifact contains the revision, preset and job
+status, plus the toolchain, SDK version and Markdown soak summaries when
+available. Keep raw test logs, JUnit output, traces and sanitizer inputs
+out of the upload list. Run the same preset locally for detailed diagnostics.
 Record dated candidate and published-archive results separately. [Release evidence](release-evidence.md)
 
 ## Reproduce individual checks
@@ -58,7 +59,7 @@ production executable with a disconnected reader, stalled EOF and saturation.
 
 | Check | Prerequisites and command |
 | --- | --- |
-| SDK | Install `mcp==1.26.0` in a development environment. Run `python tests/check_sdk.py <binary>`. |
+| SDK | In a fresh x86-64 CPython 3.12 environment on Windows or Ubuntu 22.04, run `python -m pip install --require-hashes --only-binary=:all: -r packaging/mcp-ci-requirements.txt`, then `python -m pip check` and `python tests/check_sdk.py <binary>`. |
 | UNC project selection | On Windows, set `TREEMCP_UNC_TEST_DIR` to a writable directory on a configured UNC share before running `workspace.stdio`. |
 | Ignore behavior | Run `python -B tests/check_ignore.py <binary> --git`. The committed fixtures also run offline in CTest. |
 | Process trace | Run `python -B tests/check_process_trace.py <binary> <new-output-dir>`. Linux needs strace and setpriv for root. Windows needs `--nttrace <path-to-NtTrace64.exe>` and the matching NtTrace.cfg beside it. [NtTrace 1.1](https://github.com/rogerorr/NtTrace/releases/tag/v1.1) |
@@ -446,7 +447,7 @@ routing errors.
 
 - **ASan/UBSan:** use the `linux-asan` configure, build and test presets. The vendored parsers are instrumented.
 - **TSan:** use `linux-tsan` with Qt Core 6.12.1 built under Clang 15 TSan so Qt synchronization is visible. Supply the instrumented build in `CMAKE_PREFIX_PATH` and the ordinary kit in `QT_HOST_PATH`. Use the CI fork-based Qt process launcher and run `setarch "$(uname -m)" -R ctest --preset linux-tsan` for the LLVM shadow mapping.
-- **Fuzzing:** configure and build `linux-fuzz` with Clang 15, then run `python3 -B scripts/fuzz-smoke.py build/linux-fuzz build/fuzz-smoke`. CI exercises RPC, workspace and query targets for 15 seconds per change or 900 seconds on the weekly schedule. Save a failing input, minimize it and add it under `tests/fuzz/regressions/<rpc|workspace|query>/` for replay.
+- **Fuzzing** uses the `linux-fuzz` preset with Clang 15. Run `python3 -B scripts/fuzz-smoke.py build/linux-fuzz build/fuzz-smoke` locally. CI exercises RPC, workspace and query targets for 15 seconds per change or 900 seconds on the weekly schedule. The runner keeps logs, inputs and failures in its temporary directory. Retain local diagnostics privately during investigation. Add reviewed synthetic regression cases under `tests/fuzz/regressions/<rpc|workspace|query>/` for replay.
   The query corpus uses examples from `search.queries` for all sixteen grammars.
   Each new seed contains the language ID, query and UTF-8 source separated
   by NUL bytes. The harness also reads the original one-byte grammar selector.

@@ -9,8 +9,10 @@ import re
 import subprocess
 import sys
 from threading import Timer
+from urllib.parse import quote
 
 from check_docs import check_links
+from ubuntu_runtime import check_libstdcxx
 
 
 CHECKOUT = Path(__file__).resolve().parents[1]
@@ -59,6 +61,24 @@ def check_contents(doc, windows):
         raise ValueError(f"Unexpected files: {sorted(actual - expected)}, missing: {sorted(expected - actual)}")
 
 
+def check_cpp_runtime(runtime, components, graph):
+    # Follow the executable's actual SONAME to the provider in this archive.
+    alias = "lib/libstdc++.so.6"
+    if alias not in graph["bin/treemcp"]:
+        raise ValueError("Missing libstdc++ dependency")
+    target, = graph[alias]
+    record = runtime[target]
+    version = record.get("version")
+    check_libstdcxx(version)
+    purl = f"pkg:deb/ubuntu/libstdc++6@{quote(version, safe='')}?arch=amd64"
+    component = components[target]
+    versions = [p["value"] for p in component["properties"] if p["name"] == "treemcp:provider-version"]
+    if (record["component"] != "libstdc++6" or record.get("purl") != purl or component.get("purl") != purl
+            or versions != [version] or components[alias]["hashes"] != component["hashes"]
+            or component["hashes"] != [{"alg": "SHA-256", "content": record["sha256"]}]):
+        raise ValueError("Inconsistent libstdc++ provider or inventory")
+
+
 def check_inventory(root, archive):
     bom = json.loads(archive.with_name(archive.name + ".cdx.json").read_bytes())
     if (bom["bomFormat"], bom["specVersion"]) != ("CycloneDX", "1.5"):
@@ -87,6 +107,8 @@ def check_inventory(root, archive):
             if actual[("bin/" if windows else "lib/") + name] != digest:
                 raise ValueError(f"Incorrect reference runtime {name}")
     runtime = json.loads((root / "share/doc/treemcp/runtime/libraries.json").read_bytes())
+    if not windows:
+        check_cpp_runtime(runtime, components, graph)
     expected = {f"{qt}#{entry['name']}": entry for entry in runtime[qt]["embedded"]}
     if expected.keys() != {key for key in graph[qt] if components[key]["type"] == "library"}:
         raise ValueError("Embedded Qt components differ from the package inventory")

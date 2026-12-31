@@ -20,7 +20,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     }
     const auto glob = treemcp::WorkspaceGlob::compile(QString::fromUtf8(pattern));
     const treemcp::IgnorePattern ignore(pattern);
-    const auto basename = path.sliced(path.lastIndexOf('/') + 1);
+    const auto basename = treemcp::pathBasename(path);
     for (const bool directory : { false, true }) {
         if (glob) {
             glob->matches(parts, directory);

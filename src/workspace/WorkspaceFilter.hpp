@@ -9,6 +9,8 @@
 
 namespace treemcp {
 
+QByteArrayView pathBasename(QByteArrayView path);
+
 class WorkspaceGlob {
 public:
     static std::optional<WorkspaceGlob> compile(QString pattern);

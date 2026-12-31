@@ -7,12 +7,45 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import subprocess
+import sys
 import tempfile
 from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+
+def ubuntu_runtime():
+    from ubuntu_runtime import check_libstdcxx
+
+    check = runpy.run_path(str(ROOT / "scripts/check-package.py"))["check_cpp_runtime"]
+    alias = "lib/libstdc++.so.6"
+    target = alias + ".0.30"
+    graph = {"bin/treemcp": [alias], alias: [target]}
+    hashes = [{"alg": "SHA-256", "content": "a" * 64}]
+    for revision in (4, 5, 10):
+        version = f"12.3.0-1ubuntu1~22.04.{revision}"
+        purl = f"pkg:deb/ubuntu/libstdc++6@{version}?arch=amd64"
+        runtime = {target: dict(component="libstdc++6", version=version, purl=purl, sha256="a" * 64)}
+        prop = dict(name="treemcp:provider-version", value=version)
+        components = {alias: dict(hashes=hashes), target: dict(hashes=hashes, purl=purl, properties=[prop])}
+        for verify, args in [(check_libstdcxx, (version,)), (check, (runtime, components, graph))]:
+            try:
+                verify(*args)
+            except ValueError as error:
+                assert revision == 4 and "USN-9793-1" in str(error), error
+            else:
+                assert revision >= 5, "Accepted an unpatched Ubuntu libstdc++"
+    prop["value"] = "12.3.0-1ubuntu1~22.04.4"
+    try:
+        check(runtime, components, graph)
+    except ValueError as error:
+        assert "Inconsistent libstdc++" in str(error)
+    else:
+        raise AssertionError("Accepted an inconsistent CycloneDX provider version")
 
 
 def kit(directory):
@@ -84,6 +117,8 @@ curl() {
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Release checks require assertions")
+    if sys.platform == "linux" and shutil.which("dpkg"):
+        ubuntu_runtime()
     with tempfile.TemporaryDirectory() as tmp:
         kit(Path(tmp))
         installer(Path(tmp))

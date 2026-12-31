@@ -10,9 +10,23 @@
 #include <limits>
 #include <thread>
 
+#ifdef _WIN32
+#include <process.h>
+#endif
+
 namespace {
 
 using namespace treemcp;
+
+void expectedAbort(int)
+{
+#ifdef _WIN32
+    // MinGW's debug _Exit wrapper references UCRT symbols missing from MSVCRT.
+    ::_exit(0);
+#else
+    std::_Exit(0);
+#endif
+}
 
 void require(bool condition)
 {
@@ -110,7 +124,7 @@ static bool failState = false;
 void* __wrap_calloc(size_t count, size_t size)
 {
     if (failState) {
-        std::signal(SIGABRT, [](int) { std::_Exit(0); });
+        std::signal(SIGABRT, expectedAbort);
         return nullptr;
     }
     return __real_calloc(count, size);
@@ -130,7 +144,7 @@ int main(int argc, [[maybe_unused]] char** argv)
         }
 #endif
         // A non-representable scanner request must fail before multiplication wraps.
-        std::signal(SIGABRT, [](int) { std::_Exit(0); });
+        std::signal(SIGABRT, expectedAbort);
         ts_current_calloc(std::numeric_limits<size_t>::max() / 2 + 1, 2);
         return 1;
     }

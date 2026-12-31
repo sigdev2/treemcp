@@ -9,6 +9,8 @@ import subprocess
 import sys
 from urllib.parse import quote
 
+from ubuntu_runtime import check_libstdcxx
+
 
 def output(*args):
     return subprocess.check_output(args, text=True, encoding="utf-8", errors="replace")
@@ -82,6 +84,8 @@ def ubuntu_library(path):
     files = map(Path, output("dpkg-query", "-L", package).splitlines())
     original = next(p for p in files if p.name == path.name and p.is_file())
     version = output("dpkg-query", "-W", "-f=${Version}", package).strip()
+    if package == "libstdc++6":
+        check_libstdcxx(version)
     notices = [Path("/usr/share/doc") / package / "copyright"]
     licenses = Path("/usr/share/common-licenses")
     if package.startswith("libglib"):

@@ -208,9 +208,15 @@ QString IgnoreRules::readFile(
     return {};
 }
 
+QByteArrayView pathBasename(QByteArrayView path)
+{
+    // Qt 6.12.1 can read one byte from a non-null empty view in lastIndexOf(char).
+    return path.isEmpty() ? path : path.sliced(path.lastIndexOf('/') + 1);
+}
+
 bool IgnoreRules::excludes(QByteArrayView path, bool directory, const std::function<bool()>& stop) const
 {
-    const auto basename = path.sliced(path.lastIndexOf('/') + 1);
+    const auto basename = pathBasename(path);
     for (auto it = rules.crbegin(); it != rules.crend(); ++it) {
         if (stop && stop()) {
             return false;

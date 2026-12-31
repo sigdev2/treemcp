@@ -12,6 +12,14 @@ int main()
     if (!qputenv("QT_ENABLE_REGEXP_JIT", QByteArrayLiteral("0"))) {
         return 1;
     }
+    const std::array<char, 1> buffer { '/' };
+    const QByteArrayView empty(buffer.data() + buffer.size(), 0);
+    if (!treemcp::pathBasename({}).isEmpty() || !treemcp::pathBasename(empty).isEmpty() ||
+        !treemcp::pathBasename("dir/").isEmpty() || treemcp::pathBasename("file") != "file" ||
+        treemcp::pathBasename("src/sub/file") != "file")
+    {
+        return 1;
+    }
     QList<QStringList> names;
     for (int i = 0; i < 1024; ++i) {
         const auto suffix = i % 2 ? ".py" : ".txt";

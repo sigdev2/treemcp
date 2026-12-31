@@ -24,6 +24,12 @@ single-line class. The lock records this local change. The self-check
 loads each grammar, parses an example, checks the capture boundaries
 and rejects an invalid node type.
 
+The JSON decoder uses [yyjson 0.13.0](https://github.com/ibireme/yyjson/releases/tag/0.13.0).
+Keep the CLI and MCP input limits in place independently of parser updates.
+The [MCP SDK wheel hashes](../../packaging/mcp-ci-requirements.txt) apply
+only to compatibility tests. When updating the SDK, verify the full dependency
+set against PyPI for both x86-64 CPython 3.12 platforms before changing the hashes.
+
 Every generated grammar uses `TREE_SITTER_REUSE_ALLOCATOR`. Python and Swift
 also have small local changes to route direct scanner state allocations
 through the Tree-sitter allocator. See [parser limits](architecture.md#admission-and-resource-accounting).
@@ -98,6 +104,16 @@ the archive and records upstream revisions and local changes in the SBOM.
 | Linux Qt kit | The three ICU 73.2 libraries share the [upstream ICU notice](https://github.com/unicode-org/icu/blob/release-73-2/icu4c/LICENSE). |
 | Ubuntu runtime | GLib and GThread, PCRE, zlib, zstd, libgcc and libstdc++ map to the installed Debian package revision and its copyright file. |
 | Host | Linux uses the x86-64 ELF interpreter and glibc. Windows supplies the imported system DLLs and API sets. The per-file list is in the SBOM and in the archive's `runtime/libraries.json`. |
+
+The Ubuntu 22.04 release job updates its bundled distro libraries before
+building. Both packaging and the independent archive check require
+`libstdc++6` at least `12.3.0-1ubuntu1~22.04.5` for
+[USN-9793-1](https://ubuntu.com/security/notices/USN-9793-1).
+They use Debian version ordering via `dpkg`. The archive check follows
+the executable's library dependency in CycloneDX and compares its hashes,
+package identifier and version with the bundled runtime inventory.
+Review [the minimum version](../../scripts/ubuntu_runtime.py) when changing
+the reference distribution or preparing a new release.
 
 The two Qt license texts come from the Qt Base `LICENSES` directory.
 The Core notice collects the applicable `qt_attribution.json` entries and

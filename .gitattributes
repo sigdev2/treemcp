@@ -11,4 +11,6 @@
 /scripts/install-qt.py text eol=lf
 /packaging/toolchain.sha256 text eol=lf
 /third_party/** -text
+/third_party/SHA256SUMS text eol=lf
+/third_party/dependencies.lock.json text eol=lf
 /tests/fuzz/regressions/** -text
