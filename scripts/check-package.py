@@ -79,19 +79,46 @@ def check_cpp_runtime(runtime, components, graph):
         raise ValueError("Inconsistent libstdc++ provider or inventory")
 
 
+def dependency_graph(entries, application, components, runtime):
+    known = set(components) | {application}
+    if application in components:
+        raise ValueError("Duplicate application component")
+    graph = {}
+    for entry in entries:
+        ref = entry["ref"]
+        targets = entry["dependsOn"]
+        if ref in graph or ref not in known or not isinstance(targets, list):
+            raise ValueError(f"Invalid dependency entry for {ref}")
+        if len(set(targets)) != len(targets) or not known.issuperset(targets):
+            raise ValueError(f"Invalid dependency targets for {ref}")
+        graph[ref] = targets
+    if application not in graph or not graph.keys() >= runtime.keys():
+        raise ValueError("Missing application or runtime dependency entry")
+    return graph
+
+
+def file_digest(path):
+    digest = sha256()
+    with path.open("rb") as stream:
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def check_inventory(root, archive):
     bom = json.loads(archive.with_name(archive.name + ".cdx.json").read_bytes())
     if (bom["bomFormat"], bom["specVersion"]) != ("CycloneDX", "1.5"):
         raise ValueError("Unexpected inventory format")
     application = bom["metadata"]["component"]
     if application["name"] != archive.name or application["hashes"] != [
-            {"alg": "SHA-256", "content": sha256(archive.read_bytes()).hexdigest()}]:
+            {"alg": "SHA-256", "content": file_digest(archive)}]:
         raise ValueError("Archive digest does not match inventory")
     components = {c["bom-ref"]: c for c in bom["components"]}
     if len(components) != len(bom["components"]):
         raise ValueError("Duplicate component")
-    graph = {d["ref"]: d["dependsOn"] for d in bom["dependencies"]}
-    actual = {p.relative_to(root).as_posix(): sha256(p.read_bytes()).hexdigest()
+    runtime = json.loads((root / "share/doc/treemcp/runtime/libraries.json").read_bytes())
+    graph = dependency_graph(bom["dependencies"], application["bom-ref"], components, runtime)
+    actual = {p.relative_to(root).as_posix(): file_digest(p)
               for p in root.rglob("*") if p.is_file()}
     files = {key for key, c in components.items() if c["type"] == "file"}
     if files != actual.keys() or files != set(graph[application["bom-ref"]]):
@@ -106,7 +133,6 @@ def check_inventory(root, archive):
         for name, digest in lock[part]["runtime"].items():
             if actual[("bin/" if windows else "lib/") + name] != digest:
                 raise ValueError(f"Incorrect reference runtime {name}")
-    runtime = json.loads((root / "share/doc/treemcp/runtime/libraries.json").read_bytes())
     if not windows:
         check_cpp_runtime(runtime, components, graph)
     expected = {f"{qt}#{entry['name']}": entry for entry in runtime[qt]["embedded"]}

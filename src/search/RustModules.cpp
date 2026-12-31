@@ -120,7 +120,7 @@ private:
         auto& parent = parents[child];
         if (parent == -1) {
             parent = owner;
-        } else if (parent >= 0 && index.files.at(parent).domain != index.files.at(owner).domain) {
+        } else if (parent != owner) {
             parent = -2;
         }
     }
@@ -136,7 +136,7 @@ private:
     {
         QSet<qsizetype> children;
         for (const auto& [owner, child] : siblings) {
-            if (parents.at(owner) == -1 && child >= 0) {
+            if (parents.at(owner) == -1 && child >= 0 && parents.at(child) == -1) {
                 children.insert(child);
             }
         }
@@ -144,8 +144,8 @@ private:
         for (const auto& [owner, child] : siblings) {
             if (parents.at(owner) == -1 && !children.contains(owner)) {
                 standalone.insert(owner);
-                if (child >= 0 && parents.at(child) == -1) {
-                    parents[child] = owner;
+                if (children.contains(child)) {
+                    link(owner, child);
                 }
             }
         }
@@ -161,8 +161,8 @@ private:
             }
             id = parents.at(id);
         }
-        roots[source] = roots.at(id);
-        return roots.at(id);
+        roots[source] = parents.at(id) == -2 ? -2 : roots.at(id);
+        return roots.at(source);
     }
 };
 

@@ -19,7 +19,7 @@ constexpr qsizetype MAX_SITES = 65536;
 
 // An unnamed namespace introduces an implicit using directive in its parent.
 // Keep the original qualified name for selectors and evidence.
-static bool addNamespaceAliases(Index& index, const Declaration& declaration)
+static bool addNamespaceAliases(Index& index, const Declaration& declaration, Bindings* variables = nullptr)
 {
     const auto scopes = declaration.unnamedNamespaces;
     if (scopes.empty()) {
@@ -35,7 +35,11 @@ static bool addNamespaceAliases(Index& index, const Declaration& declaration)
         if (!index.charge(alias.size())) {
             return false;
         }
-        index.namespaceAliases.append({ index.functions.size() - 1, alias });
+        if (variables) {
+            variables->shadowed.insert(alias, declaration.identifier.start_byte);
+        } else {
+            index.namespaceAliases.append({ index.functions.size() - 1, alias });
+        }
     }
     return true;
 }
@@ -45,6 +49,13 @@ QString Collector::run(TSNode root)
     const auto issue =
         visitDeclarations(root, source, index.arguments, index.stop, [&](const Declaration& declaration) {
             const auto& name = declaration.qualified;
+            if (declaration.kind == "variable" && index.language == "cpp") {
+                // Namespace blocks can reopen. Use the outline's full name
+                // instead of leaking an unqualified binding into the file.
+                auto& variables = index.scopes[file.scope];
+                bind(variables, name, {}, declaration.identifier.start_byte);
+                return !index.full && addNamespaceAliases(index, declaration, &variables);
+            }
             if (declaration.kind == "field" && index.language == "cpp") {
                 if (!index.charge(name.size())) {
                     return false;
@@ -338,6 +349,9 @@ QString Collector::callee(TSNode node, int depth)
 
 void Collector::invocation(TSNode node, qsizetype owner, qsizetype scope)
 {
+    if (phpCallableReference(node)) {
+        return;
+    }
     const auto type = typeOf(node);
     auto target = field(node, "function");
     QString spelling;
@@ -472,14 +486,30 @@ void Collector::inspect(TSNode node, qsizetype owner, qsizetype scope, int depth
             inspect(it->body, owner, scope, depth + 1);
             return;
         }
+        if (index.language == "ruby") {
+            // An empty method has no body node. Its defaults are not call sites.
+            return;
+        }
     } else if (
         type == "let_in" || type == "namespace_declaration" || type == "file_scoped_namespace_declaration" ||
-        (owner >= 0 && type == "block" && index.language != "ruby"))
+        (index.language == "zig" && GrammarRules::zigContainer(type)) ||
+        (owner >= 0 &&
+         ((type == "block" && index.language != "ruby") || type == "alternative" || type == "for_statement" ||
+          type == "foreach_statement" || (index.language == "swift" && type == "statements"))))
     {
         if (!index.charge(0)) {
             return;
         }
         scope = childScope(scope);
+        if (type == "alternative") {
+            namesInPattern(field(node, "pattern"), scope, 0);
+            namesInPattern(field(node, "patterns"), scope, 0);
+        } else if (type == "foreach_statement") {
+            const auto body = field(node, "body");
+            if (!ts_node_is_null(body)) {
+                names(field(node, "left"), index.scopes[scope], ts_node_start_byte(body));
+            }
+        }
     } else if (type == "companion_object") {
         kotlinCompanion(node);
     } else if (type == "namespace_use_declaration") {
@@ -489,7 +519,8 @@ void Collector::inspect(TSNode node, qsizetype owner, qsizetype scope, int depth
         owner >= 0 &&
         (type == "call" || type == "call_expression" || type == "invocation_expression" ||
          type == "function_call_expression" || type == "scoped_call_expression" || type == "member_call_expression" ||
-         type == "nullsafe_member_call_expression" || (type == "apply" && !applied) ||
+         type == "nullsafe_member_call_expression" ||
+         (type == "apply" && !applied && !ts_node_is_null(field(node, "function"))) ||
          (type == "infix" && !ts_node_is_null(field(node, "operator")))))
     {
         invocation(node, owner, scope);
@@ -516,9 +547,23 @@ void Collector::inspect(TSNode node, qsizetype owner, qsizetype scope, int depth
         }
     }
     auto activeScope = scope;
+    bool iterable = false;
+    bool swiftBranch =
+        index.language == "swift" && (type == "if_statement" || type == "while_statement" || type == "for_statement");
     children(node, [&](TSNode child, std::string_view key) {
+        if (owner >= 0 && type == "for_statement" && index.language == "kotlin") {
+            if (typeOf(child) == "in") {
+                iterable = true;
+            } else if (typeOf(child) == ")") {
+                iterable = false;
+            }
+        }
+        if (swiftBranch && typeOf(child) == "else") {
+            swiftBranch = false;
+        }
         if (ts_node_is_named(child) && !ts_node_is_extra(child) && !isComment(typeOf(child)) &&
-            !(type == "function" && (key == "patterns" || typeOf(child) == "infix")))
+            !(type == "function" && (key == "patterns" || typeOf(child) == "infix")) &&
+            !(type == "alternative" && (key == "pattern" || key == "patterns")))
         {
             // An unbraced PHP namespace applies to the following siblings
             // through the next namespace declaration.
@@ -530,7 +575,17 @@ void Collector::inspect(TSNode node, qsizetype owner, qsizetype scope, int depth
                 activeScope = childScope(scope);
                 index.phpNamespaces[activeScope].prefix = name.isEmpty() ? QString() : name + ".";
             }
-            inspect(child, owner, activeScope, depth + 1, type == "apply" && key == "function");
+            auto nextScope = iterable ? index.scopes.at(scope).parent : activeScope;
+            if (swiftBranch && typeOf(child) == "statements") {
+                swiftBranch = false;
+                const auto pattern = type == "for_statement" ? field(node, "item") : node;
+                const auto name = field(pattern, "bound_identifier");
+                if (!ts_node_is_null(name) && index.charge(0)) {
+                    nextScope = childScope(scope);
+                    bind(index.scopes[nextScope], text(name));
+                }
+            }
+            inspect(child, owner, nextScope, depth + 1, type == "apply" && key == "function");
         }
         return !index.full && !index.stop.requested();
     });
@@ -701,6 +756,7 @@ void Collector::walkChildren(TSNode node, WalkContext context, bool firstIterabl
         (type == "if_statement" || type == "try_statement" || type == "for_statement" || type == "while_statement" ||
          type == "match_statement");
     ++context.depth;
+    qsizetype successScope = -1;
     children(node, [&](TSNode child, std::string_view key) {
         if (index.full || index.stop.requested()) {
             return false;
@@ -711,8 +767,37 @@ void Collector::walkChildren(TSNode node, WalkContext context, bool firstIterabl
         auto next = context;
         next.declarationScope = -1;
         next.pattern = {};
-        if (index.language == "rust") {
+        // Resource declarations and successful pattern matches are visible
+        // to the body, but not to catch, finally or else branches.
+        if (successScope >= 0 && (key == "body" || key == "consequence")) {
+            next.scope = successScope;
+        } else if (type == "try_with_resources_statement" && key == "resources") {
+            if (!index.charge(0)) {
+                return false;
+            }
+            next.scope = successScope = childScope(context.scope);
+        } else if (index.language == "java" && type == "if_statement" && key == "condition") {
+            auto condition = child;
+            for (int depth = 0; depth < MAX_DEPTH && typeOf(condition) == "parenthesized_expression"; ++depth) {
+                condition = firstNamed(condition);
+            }
+            if (typeOf(condition) == "instanceof_expression" && !ts_node_is_null(field(condition, "name"))) {
+                if (!index.charge(0)) {
+                    return false;
+                }
+                successScope = childScope(context.scope);
+                names(field(condition, "name"), index.scopes[successScope]);
+            }
+        } else if (index.language == "rust" && key == "condition" && typeOf(child) == "let_chain") {
+            if (!index.charge(0)) {
+                return false;
+            }
+            next.scope = successScope = childScope(context.scope);
+        } else if (index.language == "rust") {
             next.pattern = rustBodyPattern(node, key);
+            if (type == "let_chain" && typeOf(child) == "let_condition") {
+                names(field(child, "pattern"), index.scopes[context.scope], ts_node_end_byte(child));
+            }
         } else if (firstIterable && typeOf(child) == "for_in_clause") {
             // Python evaluates the first iterable in the enclosing
             // scope, but binds the loop target in the comprehension.

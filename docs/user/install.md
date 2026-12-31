@@ -44,7 +44,7 @@ Stop on any error or mismatch.
 ```powershell
 $ErrorActionPreference = 'Stop'
 $asset = 'treemcp-1.1.0-install.ps1'
-$expected = 'dc5c9f0c519cc3a4f275406c04d0bc12c8d479c20d51473c3d36c75aa2ca0af1'
+$expected = 'c2214a00154199d46524fa29898a52b6924ee110dd5246b91205b7eebb56988c'
 Invoke-WebRequest -UseBasicParsing "https://github.com/sigdev2/treemcp/releases/download/v1.1.0/$asset" -OutFile $asset
 if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $expected) { throw 'Installer mismatch' }
 Rename-Item -LiteralPath $asset -NewName install.ps1
@@ -61,7 +61,7 @@ approval to install it using the system package manager.
 
 ```bash
 asset=treemcp-1.1.0-install.sh
-expected=56b5451ef7609f7d1533ffb957025c72cc725c9309c6df42c67fb15afd2a5389
+expected=e728c4f647e4071b6a7c8d9139f8691e684babadd0e0766f11f7a92bfa09dd08
 curl -q -fsSL --proto '=https' --proto-redir '=https' "https://github.com/sigdev2/treemcp/releases/download/v1.1.0/$asset" -o "$asset" &&
   printf '%s  %s\n' "$expected" "$asset" | sha256sum --check --strict - &&
   mv -- "$asset" install.sh

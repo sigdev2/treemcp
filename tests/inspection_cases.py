@@ -75,6 +75,32 @@ def check_roles(root, call):
           "token", ["definition", "call", "value"])
     roles("go", "package p\nfunc run(ch <-chan func()){select {case token:= <-ch: token()}}",
           "token", ["definition", "call"])
+    roles("go", "package p\nfunc run(x any){switch token:=x.(type){case func(): token()}}",
+          "token", ["definition", "call"])
+    for ext in ("js", "ts", "tsx"):
+        for pattern in ("{token}", "{key: token}", "{token = fallback()}", "[token]", "{...token}", "[...token]"):
+            roles(ext, "function run(){ const " + pattern + " = data; token(); }",
+                  "token", ["definition", "call"])
+        roles(ext, "function run(){ const {token: x, y = token()} = data; }", "token", ["value", "call"])
+    roles("py", "def run():\n    for token in seq: use(token)\n    with f() as token: use(token)\n",
+          "token", ["definition", "value"] * 2)
+    roles("py", "def run(): return [token for token in seq if (saved := token)]",
+          "token", ["value", "definition", "value"])
+    roles("py", "def run(): return [token for x in seq if (token := x)]", "token", ["value", "definition"])
+    roles("php", "<?php function run(){ $x = token(...); $y = C::token(...); token(...$args); }",
+          "token", ["value", "member", "call"])
+    roles("java", "class C { void run(){ try (C token = x) { consume(token); } "
+          "if (o instanceof C token) consume(token); }}", "token", ["definition", "value"] * 2, "C.run")
+    roles("cs", "class C { void run(){ foreach(var token in items) token(); }}",
+          "token", ["definition", "call"], "C.run")
+    roles("hs", "run (Just token) = token 1\n", "token", ["definition", "call"])
+    roles("hs", "run x = case x of\n  Just token -> token 1\n", "token", ["definition", "call"])
+    roles("hs", "run x = case x of\n  token -> token 1\n", "token", ["definition", "call"])
+    roles("hs", "run x = (x :: Maybe Int)\n", "Maybe", ["value"])
+    setter = "class Box; def foo=(x); @x=x; end; end"
+    write(root, "setter.rb", setter)
+    hit, = call(dict(operation="references", file="setter.rb", name="foo="))["evidence"]["references"]
+    assert hit["role"] == "definition" and hit["range"] == span(setter, "foo="), hit
     roles("php", r"<?php namespace NS; function run(){ namespace\token(); \NS\token(); token(); }",
           "token", ["call"] * 3, "NS.run")
     for ext, src in [("swift", "func run() { (token)() }\n"), ("hs", "run a = (token) a\n")]:
@@ -88,6 +114,17 @@ def check_roles(root, call):
 
 
 def check_doc_markers(root, call):
+    # The leading group crosses several cursor windows. Earlier comments,
+    # unrelated items, blank lines and attributes delimit different groups.
+    prefix = "/// Old\nfn old() {}\n/// Dropped\n\n"
+    docs = "/// Details\n" * 1500
+    source = prefix + docs + "#[inline]\nfn run() {}\n"
+    write(root, "long.rs", source)
+    result = call(dict(operation="outline", file="long.rs", documentation=True), "clipped")
+    old, run = result["evidence"]["entries"]
+    assert old["documentation"]["summary"] == "/// Old\n"
+    assert run["documentation"]["range"] == span(source, docs) and run["documentation"]["summaryTruncated"]
+
     for ext in ("c", "cpp"):
         file = "shared." + ext
         text = "/// Shared\n/// Details"

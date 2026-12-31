@@ -72,18 +72,13 @@ QString classify(
     const auto& name = declaration.name;
     const auto node = declaration.function;
     if (language == "rust") {
-        for (auto attr = ts_node_prev_named_sibling(node); !ts_node_is_null(attr) && !stop.requested();
-             attr = ts_node_prev_named_sibling(attr))
-        {
-            if (isComment(typeOf(attr))) {
-                continue;
+        const auto test = leadingTrivia<bool>(node, stop, [&](bool& found, TSNode attr) {
+            if (!found && typeOf(attr) == "attribute_item") {
+                found = marked(attr, language, source, stop, 0);
             }
-            if (typeOf(attr) != "attribute_item") {
-                break;
-            }
-            if (marked(attr, language, source, stop, 0)) {
-                return "attribute";
-            }
+        });
+        if (test) {
+            return "attribute";
         }
     } else if (
         language == "java" || language == "kotlin" || language == "swift" || language == "php" || language == "csharp")
@@ -92,7 +87,9 @@ QString classify(
             return language == "java" || language == "kotlin" ? "annotation" : "attribute";
         }
     }
-    if ((language == "cpp" || language == "c") && (name == "TEST" || name == "TEST_F" || name == "TEST_P")) {
+    if ((language == "cpp" || language == "c") && (name == "TEST" || name == "TEST_F" || name == "TEST_P") &&
+        ts_node_is_null(field(node, "type")))
+    {
         return "macro";
     }
     if (((language == "python" || language == "ruby" || language == "c" || language == "cpp" ||

@@ -129,25 +129,31 @@ void DeclarationSelector::resolve(
 
 QJsonObject DeclarationSelector::result(bool full, bool incomplete, qsizetype& rootId) const
 {
-    const auto problem = [&](const QString& status, const QString& message) {
-        return QJsonObject {
-            { "status", status },          { "message", message },
-            { "absenceSupported", false }, { "next", status == "ambiguous" ? "chooseTarget" : "refreshTarget" },
-            { "candidates", candidates },  { "clipped", clipped }
-        };
-    };
-    if (full || incomplete || collision) {
-        auto reply = problem("partial", "Cannot establish a unique definition in an incomplete root index");
-        if (full) {
-            reply.insert("limitsReached", QJsonArray { "index" });
-            reply.insert("clipped", true);
+    const auto problem = [&](const QString& status, const QString& message, QJsonArray limits = {}) {
+        const auto next = status == "partial" ? "reportPartial"
+            : status == "ambiguous"           ? "chooseTarget"
+                                              : "refreshTarget";
+        QJsonObject reply { { "status", status }, { "message", message },       { "absenceSupported", false },
+                            { "next", next },     { "candidates", candidates }, { "clipped", clipped || full } };
+        if (matches > 8) {
+            limits.append("candidates");
+        }
+        if (!limits.isEmpty()) {
+            reply.insert("limitsReached", limits);
         }
         return reply;
+    };
+    if (full || incomplete || collision) {
+        return problem(
+            "partial",
+            "Cannot establish a unique definition in an incomplete root index",
+            full ? QJsonArray { "index" } : QJsonArray {});
     }
     if (failed || signatureClipped) {
-        auto reply = problem("partial", "Cannot verify all candidate signatures");
-        reply.insert("limitsReached", QJsonArray { signatureClipped ? "maxSignatureBytes" : "analysis" });
-        return reply;
+        return problem(
+            "partial",
+            "Cannot verify all candidate signatures",
+            { signatureClipped ? "maxSignatureBytes" : "analysis" });
     }
     if (matches == 0) {
         return problem("stale", needsHeaders ? "No matching signature" : "Missing definition or stale location");

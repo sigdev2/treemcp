@@ -12,13 +12,15 @@ bool Framer::feed(QByteArrayView chunk, const Receiver& receive)
             pending.clear();
             discarding = true;
         }
-        if (!discarding) {
+        // The receiver consumes the view synchronously. Only split records need storage.
+        const bool whole = newline >= 0 && !discarding && pending.isEmpty();
+        if (!discarding && !whole) {
             pending.append(chunk.data(), count);
         }
         if (newline < 0) {
             break;
         }
-        QByteArrayView record(pending);
+        auto record = whole ? chunk.first(count) : QByteArrayView(pending);
         if (record.endsWith('\r')) {
             record.chop(1);
         }

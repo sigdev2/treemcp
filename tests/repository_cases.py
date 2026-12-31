@@ -246,6 +246,20 @@ def check_php_imports(root, call):
 
 
 def check_rust_parents(root, call):
+    for names in (("lib.rs", "main.rs"), ("first.rs", "second.rs")):
+        base = "shared-" + names[0][:-3]
+        owners = [base + "/" + name for name in names]
+        for path in owners:
+            write(root, path, "mod shared; pub fn go() {}")
+        child = base + "/shared.rs"
+        write(root, child, "use super::go; use crate::go as other;")
+        args = dict(operation="dependencies", file=child, scope=base)
+        sites = call(args)["evidence"]["imports"]
+        assert [s["resolution"] for s in sites] == ["ambiguous", "ambiguous"], sites
+        for path in owners:
+            assert not call(dict(args, file=path, direction="reverse"), "empty")["evidence"]["imports"]
+            sites = call(dict(args, scope=[path, child]))["evidence"]["imports"]
+            assert [s["destination"] for s in sites] == [path, path], sites
     entry, parent, child = "uses/lib.rs", "uses/a.rs", "uses/a/b.rs"
     write(root, entry, "pub mod a; pub fn root() {}")
     write(root, parent, "pub mod b; pub fn work() {}")
@@ -329,6 +343,15 @@ def check_resolution(root, call):
     check_ranked_prefix(root, call)
     check_php_imports(root, call)
     check_rust_parents(root, call)
+    write(root, "names/a.cs", "namespace Top { namespace Nested { class X {} } }")
+    write(root, "names/b.cs", "using Nested; using Top.Nested; class B {}")
+    for extra in (False, True):
+        if extra:
+            write(root, "names/c.cs", "namespace Nested { class Y {} }")
+        args = dict(operation="dependencies", file="names/b.cs", scope="names")
+        rows = call(args)["evidence"]["imports"]
+        assert [r.get("destination", r["resolution"]) for r in rows] == [
+            "names/c.cs" if extra else "external", "names/a.cs"], rows
     write(root, "provider.py", "def fetch(): pass\n")
     args = dict(operation="dependencies", file="nested/client.py", scope="provider.py", destination="provider.py")
     for origin in ("...provider import fetch", "... import provider", "....provider import fetch as get"):

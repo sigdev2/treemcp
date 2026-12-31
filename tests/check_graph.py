@@ -1077,6 +1077,10 @@ def budgets(root, call):
     write(root, "wide.py", "def run(x='" + "a" * 2100 + "'): pass\n")
     clipped = call(dict(wide, signature="def run():"), "partial")
     assert clipped["clipped"] and clipped["limitsReached"] == ["maxSignatureBytes"]
+    assert clipped["next"] == "reportPartial"
+    write(root, "wide.py", "".join(f"def run(x={i}): pass\n" for i in range(10)))
+    options = call(wide, "ambiguous")
+    assert options["clipped"] and options["limitsReached"] == ["candidates"] and len(options["candidates"]) == 8
     args = dict(language="python", file="many.py", target="start", maxEdges=1024)
     write(root, "many.py", "def start():\n" + ("    " + "x"*700 + "()\n")*500)
     large = call(args, "clipped")

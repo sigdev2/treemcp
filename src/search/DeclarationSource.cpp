@@ -48,8 +48,15 @@ TSRange extent(TSNode node, TSRange range, const QString& language, const Search
             type == "enum_specifier")
         {
             auto terminator = ts_node_next_sibling(node);
-            while (isComment(typeOf(terminator)) && !stop.requested()) {
-                terminator = ts_node_next_sibling(terminator);
+            if (isComment(typeOf(terminator))) {
+                auto cursor = ts_tree_cursor_new(ts_node_parent(node));
+                const auto guard = qScopeGuard([&cursor] { ts_tree_cursor_delete(&cursor); });
+                if (ts_tree_cursor_goto_first_child_for_byte(&cursor, ts_node_end_byte(node)) >= 0) {
+                    do {
+                        terminator = ts_tree_cursor_current_node(&cursor);
+                    } while (isComment(typeOf(terminator)) && !stop.requested() &&
+                             ts_tree_cursor_goto_next_sibling(&cursor));
+                }
             }
             if (typeOf(terminator) == ";") {
                 range.end_byte = ts_node_end_byte(terminator);
@@ -60,18 +67,14 @@ TSRange extent(TSNode node, TSRange range, const QString& language, const Search
     if (language == "rust" || language == "typescript" || language == "tsx" || language == "javascript" ||
         language == "kotlin")
     {
-        for (auto previous = ts_node_prev_named_sibling(node); !ts_node_is_null(previous) && !stop.requested();
-             previous = ts_node_prev_named_sibling(previous))
-        {
-            const auto type = typeOf(previous);
-            if (isComment(type)) {
-                continue;
+        const auto first = leadingTrivia<TSNode>(node, stop, [](TSNode& attribute, TSNode previous) {
+            if (ts_node_is_null(attribute) && isAttribute(typeOf(previous))) {
+                attribute = previous;
             }
-            if (type != "attribute_item" && type != "decorator" && type != "annotation") {
-                break;
-            }
-            range.start_byte = ts_node_start_byte(previous);
-            range.start_point = ts_node_start_point(previous);
+        });
+        if (!ts_node_is_null(first)) {
+            range.start_byte = ts_node_start_byte(first);
+            range.start_point = ts_node_start_point(first);
         }
     }
     return range;
@@ -120,6 +123,7 @@ struct Selection {
     int matches = 0;
     bool shortHeader = false;
     bool incomplete = false;
+    bool exactStart = false;
 
     bool accepts(const QString& name, const QString& full, const QString& category) const
     {
@@ -131,14 +135,23 @@ struct Selection {
         const QString& full,
         const QString& category,
         const TSRange& span,
-        uint32_t originalStart,
+        const TSRange& original,
         const QString& header,
         bool shortened)
     {
-        if (start >= 0 && static_cast<uint32_t>(start) != originalStart &&
-            static_cast<uint32_t>(start) != span.start_byte)
-        {
-            return;
+        if (start >= 0) {
+            // Several declarations can share a wrapper. Prefer the syntax
+            // node's own offset while still accepting a unique wrapper offset.
+            if (static_cast<uint32_t>(start) == original.start_byte) {
+                if (!exactStart) {
+                    matches = 0;
+                    candidates = {};
+                    shortHeader = false;
+                    exactStart = true;
+                }
+            } else if (exactStart || static_cast<uint32_t>(start) != span.start_byte) {
+                return;
+            }
         }
         shortHeader |= shortened;
         if (!DeclarationSelector::matchesSignature(header, signature)) {
@@ -150,7 +163,7 @@ struct Selection {
             range = span;
         }
         if (matches <= 8) {
-            candidates.append(DeclarationSelector::candidate(full, header, span));
+            candidates.append(DeclarationSelector::candidate(full, header, original));
         }
     }
 
@@ -351,8 +364,7 @@ QList<QJsonObject> declarationSources(
                 const auto header = QString::fromUtf8(decl.signature);
                 for (auto& selection : selections) {
                     if (selection.accepts(decl.name, decl.qualified, category)) {
-                        selection
-                            .consider(decl.qualified, category, range, decl.range.start_byte, header, decl.clipped);
+                        selection.consider(decl.qualified, category, range, decl.range, header, decl.clipped);
                     }
                 }
                 return !stop.requested();
@@ -373,7 +385,7 @@ QList<QJsonObject> declarationSources(
                         selection.incomplete = true;
                         continue;
                     }
-                    selection.consider(qualified, binding.kind, range, original.start_byte, binding.name, false);
+                    selection.consider(qualified, binding.kind, range, original, binding.name, false);
                 }
             }
         }

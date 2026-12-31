@@ -863,6 +863,26 @@ private:
                 return;
             }
         } else {
+            // At namespace scope the C++ grammar can parse T (*p)() = value
+            // as two nested calls. Restrict recovery to a single pointer name.
+            if (language == "cpp" && type == "expression_statement") {
+                const auto expression = firstNamed(node);
+                const auto left =
+                    typeOf(expression) == "assignment_expression" ? field(expression, "left") : expression;
+                const auto inner = field(left, "function");
+                const auto arguments = field(inner, "arguments");
+                const auto pointer = firstNamed(arguments);
+                const auto name = field(pointer, "argument");
+                if (typeOf(left) == "call_expression" && typeOf(inner) == "call_expression" &&
+                    typeOf(pointer) == "pointer_expression" && hasToken(pointer, "*") && typeOf(name) == "identifier" &&
+                    ts_node_is_null(namedChild(arguments, 1)))
+                {
+                    add(parent, "variable", name, outer, [&](Text& signature) {
+                        render(signature, outer, ts_node_end_byte(left), maxSignature);
+                    });
+                }
+                return;
+            }
             if (type == "declaration" || type == "field_declaration" || type == "type_definition") {
                 declaration(node, outer, parent, depth);
                 return;

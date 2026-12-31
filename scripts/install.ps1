@@ -113,7 +113,9 @@ function Get-TreeMcpSkillVersion([string]$Directory) {
     $value = $null
     $count = 0
     # Close the file before moving the directory, including on early returns.
-    foreach ($line in [IO.File]::ReadAllLines($file.FullName)) {
+    $body = [IO.File]::ReadAllText($file.FullName)
+    if ($body.IndexOf([char]0) -ge 0) { return }
+    foreach ($line in ($body -split '\r?\n', 34)) {
         if (++$count -gt 32 -or $line.Length -ge 4096) { return }
         if ($count -eq 1) {
             if ($line -cne '---') { return }

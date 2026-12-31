@@ -254,11 +254,9 @@ private:
         } else if (language == "haskell" && type == "import") {
             const auto part = field(node, "module");
             add(part, "import", "haskell:" + text(part), true);
-        } else if (
-            type == "package_header" || type == "namespace_definition" || type == "namespace_declaration" ||
-            type == "file_scoped_namespace_declaration")
-        {
-            if (language == "kotlin" || language == "csharp" || language == "php") {
+        } else if (type == "package_header" || type == "namespace_definition") {
+            // C# providers come from the declaration walk, which retains enclosing namespaces.
+            if (language == "kotlin" || language == "php") {
                 file.domain =
                     language == "php" ? phpKey(phpName(text(field(node, "name")))) : qualifiedName(firstNamed(node));
                 if (!file.domain.isEmpty()) {

@@ -91,48 +91,53 @@ TSNode anchor(TSNode node)
 
 TSRange leading(TSNode node, const QString& language, QByteArrayView source, const SearchStop& stop)
 {
-    TSRange range {};
-    while (!stop.requested()) {
-        auto prev = ts_node_prev_named_sibling(node);
-        if (language == "haskell" && ts_node_is_null(prev) && typeOf(ts_node_parent(node)) == "declarations") {
-            prev = ts_node_prev_named_sibling(ts_node_parent(node));
-        }
-        if (ts_node_is_null(prev) || !adjacent(prev, node, source)) {
-            break;
-        }
-        const auto kind = typeOf(prev);
-        const auto bytes = text(prev, source);
-        const bool attribute = kind == "attribute_item" || kind == "annotation" || kind == "decorator";
-        const auto rustAttribute = language == "rust" && kind == "attribute_item" ? firstNamed(prev) : TSNode {};
-        const bool rustDoc = text(firstNamed(rustAttribute), source) == "doc" && hasToken(rustAttribute, "=");
-        if (!range.end_byte && !rustDoc &&
-            (attribute ||
-             (language == "haskell" && kind == "signature" && typeOf(node) == "function" &&
-              !ts_node_is_null(field(prev, "name")) &&
-              text(GrammarRules::equationName(prev), source) == text(GrammarRules::equationName(node), source))))
+    if (language == "haskell") {
+        const auto signature = ts_node_prev_named_sibling(node);
+        if (typeOf(node) == "function" && typeOf(signature) == "signature" &&
+            !ts_node_is_null(field(signature, "name")) && adjacent(signature, node, source) &&
+            text(GrammarRules::equationName(signature), source) == text(GrammarRules::equationName(node), source))
         {
-            node = prev;
-            continue;
+            node = signature;
         }
-        if (!rustDoc && (!isComment(kind) || !marker(language, bytes))) {
-            break;
-        }
-        const auto start = ts_node_start_byte(prev);
-        const auto column = ts_node_start_point(prev).column;
-        if (!source.sliced(start - column, column).trimmed().isEmpty()) {
-            break;
-        }
-        if (!range.end_byte) {
-            range = sourceRange(prev);
-        }
-        range.start_point = ts_node_start_point(prev);
-        range.start_byte = start;
-        node = prev;
-        if (rustDoc || bytes.startsWith("/*") || language == "haskell") {
-            break;
+        const auto parent = ts_node_parent(node);
+        if (typeOf(parent) == "declarations" && ts_node_is_null(ts_node_prev_named_sibling(node))) {
+            node = parent;
         }
     }
-    return range;
+    struct Group {
+        TSNode last;
+        TSRange range;
+    };
+    const auto group = leadingTrivia<Group>(node, stop, [&](Group& current, TSNode part) {
+        auto& range = current.range;
+        const auto kind = typeOf(part);
+        const auto bytes = text(part, source);
+        const auto attribute = language == "rust" && kind == "attribute_item" ? firstNamed(part) : TSNode {};
+        const bool rustDoc = text(firstNamed(attribute), source) == "doc" && hasToken(attribute, "=");
+        if (range.end_byte && !adjacent(current.last, part, source)) {
+            range = {};
+        }
+        const bool consecutive = range.end_byte && range.end_byte == ts_node_end_byte(current.last);
+        current.last = part;
+        if (!rustDoc && isAttribute(kind)) {
+            return;
+        }
+        const auto start = ts_node_start_byte(part);
+        const auto column = ts_node_start_point(part).column;
+        if ((!rustDoc && !marker(language, bytes)) || !source.sliced(start - column, column).trimmed().isEmpty()) {
+            range = {};
+            return;
+        }
+        // Only consecutive line comments extend a group. Attributes can
+        // separate a completed group from its declaration.
+        if (!consecutive || rustDoc || bytes.startsWith("/*") || language == "haskell") {
+            range = sourceRange(part);
+        } else {
+            range.end_byte = ts_node_end_byte(part);
+            range.end_point = ts_node_end_point(part);
+        }
+    });
+    return group.range.end_byte && adjacent(group.last, node, source) ? group.range : TSRange {};
 }
 } // namespace
 

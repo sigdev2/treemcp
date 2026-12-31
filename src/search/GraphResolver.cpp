@@ -136,6 +136,11 @@ private:
 
     void lookup(const QString& domain, const QString& name)
     {
+        if (language == "cpp" && index.scopes.at(file.scope).shadowed.value(name, UINT32_MAX) <= site.range.start_byte)
+        {
+            site.reason = "shadowed";
+            return;
+        }
         if ((language == "ruby" || language == "php") && classCall) {
             site.candidates = symbols.classMethods.value({ domain, name });
             return;
@@ -254,7 +259,10 @@ private:
     bool resolveScope(qsizetype id)
     {
         const auto& bindings = index.scopes.at(id);
-        if ((language != "java" || dotted) && bindings.shadowed.value(head, UINT32_MAX) <= site.range.start_byte) {
+        // C++ file variables participate in qualified lookup after inner namespaces.
+        if ((language != "java" || dotted) && !(language == "cpp" && id == file.scope) &&
+            bindings.shadowed.value(head, UINT32_MAX) <= site.range.start_byte)
+        {
             site.reason = dotted ? "dynamic" : "shadowed";
             return true;
         }
@@ -315,7 +323,9 @@ private:
         if (name.startsWith('.')) {
             name.remove(0, 1);
         }
-        if (language == "kotlin") {
+        if (language == "haskell" && imported->onlyListed != imported->listed.contains(name)) {
+            site.reason = "notFound";
+        } else if (language == "kotlin") {
             site.candidates = symbols.kotlinPaths.value(name);
         } else if (index.script) {
             resolveScript(*imported, name, prefixLength);
@@ -406,7 +416,7 @@ private:
                 break;
             }
             lookup(file.domain, qualified);
-            if (!site.candidates.isEmpty()) {
+            if (!site.candidates.isEmpty() || !site.reason.isEmpty()) {
                 break;
             }
         }

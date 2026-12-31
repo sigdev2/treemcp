@@ -151,9 +151,7 @@ Header zig(TSNode node)
         Header decl { "variable", name };
         children(node, [&](TSNode child, std::string_view) {
             const auto kind = typeOf(child);
-            if (kind == "struct_declaration" || kind == "enum_declaration" || kind == "union_declaration" ||
-                kind == "opaque_declaration")
-            {
+            if (zigContainer(kind)) {
                 decl = { QString::fromLatin1(kind.data(), static_cast<qsizetype>(kind.find('_'))),
                          name,
                          child,

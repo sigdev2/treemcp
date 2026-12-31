@@ -37,6 +37,7 @@ bool rejectProc = false;
 int procChecks = 0;
 int directoryOpens = 0;
 bool globMatchFailure = false;
+thread_local int globChecks = 0;
 int openFailure = 0;
 QList<std::pair<QByteArray, unsigned char>> entries;
 
@@ -59,6 +60,7 @@ extern "C" bool __real__ZNK23QRegularExpressionMatch7isValidEv(const QRegularExp
 extern "C" bool __wrap__ZNK23QRegularExpressionMatch7isValidEv(const QRegularExpressionMatch* match);
 extern "C" bool __wrap__ZNK23QRegularExpressionMatch7isValidEv(const QRegularExpressionMatch* match)
 {
+    ++globChecks;
     return !globMatchFailure && __real__ZNK23QRegularExpressionMatch7isValidEv(match);
 }
 
@@ -252,6 +254,20 @@ int main(int argc, char** argv)
         }
     }
     globMatchFailure = false;
+    // Cancellation between two globs must skip the second match without a diagnostic.
+    globChecks = 0;
+    bool unexpected = false;
+    const auto cancelledScan = treemcp::scanWorkspace(
+        workspace, { { "marker.py" }, { "*.txt", "*.py" }, {}, { ".py" } },
+        [&](const QString&, treemcp::SelectedFile) {
+            unexpected = true;
+            return false;
+        },
+        [&](const QString&, const QString&, treemcp::ScanFailure) { unexpected = true; },
+        { 10, [] { return globChecks > 0; } });
+    if (!cancelledScan.isEmpty() || unexpected || globChecks != 1) {
+        return 1;
+    }
     if (!QDir(directory.path()).mkdir("dir") || !QFile::copy(marker.fileName(), directory.filePath("dir/marker.py")) ||
         !QFile::copy(marker.fileName(), directory.filePath("z.py")) ||
         !QFile::copy(marker.fileName(), directory.filePath("ignored.txt"))) {

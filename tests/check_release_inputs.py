@@ -53,6 +53,11 @@ def kit(directory):
     assert pins == [f"{hashlib.sha256((ROOT / path).read_bytes()).hexdigest()}  {path}"
                     for path in ("scripts/install-qt.py", "packaging/toolchain.json")]
     prepare = runpy.run_path(str(ROOT / "scripts/install-qt.py"))["prepare"]
+    sample = directory / "sample.archive"
+    payload = b"kit" * 800000
+    sample.write_bytes(payload)
+    with patch.object(Path, "read_bytes", side_effect=AssertionError("Expected a streaming digest")):
+        assert prepare.__globals__["archive_digest"](sample) == hashlib.sha256(payload).hexdigest()
     lock = json.loads((ROOT / "packaging/toolchain.json").read_bytes())
     destination = directory / "kit"
     for platform, parts in [("win32", ("windows", "mingw")), ("linux", ("linux", "icu", "source"))]:
@@ -74,6 +79,26 @@ def kit(directory):
                     raise AssertionError(f"Accepted modified {bad}")
                 extract.assert_not_called()
                 assert not destination.exists()
+
+
+def check_dependencies():
+    validate = runpy.run_path(str(ROOT / "scripts/check-package.py"))["dependency_graph"]
+    app = dict(ref="app", dependsOn=["program", "lib"])
+    program = dict(ref="program", dependsOn=["lib"])
+    lib = dict(ref="lib", dependsOn=[])
+    components = {"program": {}, "lib": {}}
+    entries = [app, program, lib]
+    assert validate(entries, "app", components, components)["program"] == ["lib"]
+    for invalid in (entries + [program], [app, lib], [program, lib],
+                    entries + [dict(ref="unknown", dependsOn=[])],
+                    [app, dict(program, dependsOn=["missing"]), lib],
+                    [app, dict(program, dependsOn=["lib", "lib"]), lib]):
+        try:
+            validate(invalid, "app", components, components)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Accepted inconsistent dependency graph {invalid}")
 
 
 def installer(directory):
@@ -119,6 +144,7 @@ if __name__ == "__main__":
         raise RuntimeError("Release checks require assertions")
     if sys.platform == "linux" and shutil.which("dpkg"):
         ubuntu_runtime()
+    check_dependencies()
     with tempfile.TemporaryDirectory() as tmp:
         kit(Path(tmp))
         installer(Path(tmp))

@@ -18,6 +18,8 @@ struct Target {
     QString domain; // An empty domain binds the name without a known destination.
     QString name;
     bool inferExtension = false;
+    bool onlyListed = false;
+    QSet<QString> listed {}; // Haskell import list, or exclusions with hiding.
 };
 
 enum class PythonKind {

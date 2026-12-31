@@ -6,6 +6,7 @@
 #include <QScopeGuard>
 #include <tree_sitter/api.h>
 
+#include <array>
 #include <string_view>
 
 namespace treemcp::Syntax {
@@ -18,6 +19,11 @@ inline bool isComment(std::string_view type)
 {
     return type == "comment" || type == "line_comment" || type == "block_comment" || type == "html_comment" ||
         type == "multiline_comment" || type == "documentation_comment" || type == "haddock";
+}
+
+inline bool isAttribute(std::string_view type)
+{
+    return type == "attribute_item" || type == "annotation" || type == "decorator";
 }
 
 inline bool scriptFunctionValue(std::string_view type)
@@ -115,6 +121,67 @@ void children(TSNode node, const Visitor& visit)
     }
 }
 
+// A previous-sibling lookup can rescan the whole prefix of a wide parent.
+// Keep short prefixes cheap and fold longer runs in source order with a
+// forward cursor. Memory stays bounded even for a file full of comments.
+template<class State, class Visitor>
+State leadingTrivia(TSNode node, const SearchStop& stop, const Visitor& visit)
+{
+    State state {};
+    std::array<TSNode, 8> recent;
+    auto current = node;
+    for (size_t count = 0; count < recent.size(); ++count) {
+        if (stop.requested()) {
+            return {};
+        }
+        current = ts_node_prev_named_sibling(current);
+        const auto kind = typeOf(current);
+        if (!isComment(kind) && !isAttribute(kind)) {
+            while (count) {
+                visit(state, recent[--count]);
+            }
+            return state;
+        }
+        recent[count] = current;
+    }
+    const auto parent = ts_node_parent(node);
+    auto cursor = ts_tree_cursor_new(parent);
+    const auto guard = qScopeGuard([&cursor] { ts_tree_cursor_delete(&cursor); });
+    const auto start = ts_node_start_byte(node);
+    // Start close to the declaration so many separately documented
+    // declarations in the same module don't rescan each other's comments.
+    uint32_t window = 4096;
+    for (;;) {
+        const auto from = start > window ? start - window : 0;
+        bool complete = from <= ts_node_start_byte(parent);
+        if (ts_tree_cursor_goto_first_child_for_byte(&cursor, from) < 0) {
+            return {};
+        }
+        do {
+            current = ts_tree_cursor_current_node(&cursor);
+            if (stop.requested() || ts_node_eq(current, node)) {
+                break;
+            }
+            if (!ts_node_is_named(current)) {
+                continue;
+            }
+            const auto kind = typeOf(current);
+            if (isComment(kind) || isAttribute(kind)) {
+                visit(state, current);
+            } else {
+                state = {};
+                complete = true;
+            }
+        } while (ts_tree_cursor_goto_next_sibling(&cursor));
+        if (complete || stop.requested()) {
+            return state;
+        }
+        ts_tree_cursor_reset(&cursor, parent);
+        state = {};
+        window = window > start / 2 ? start : window * 2;
+    }
+}
+
 inline TSNode token(TSNode node, std::string_view type)
 {
     TSNode result {};
@@ -152,6 +219,15 @@ inline TSNode namedChild(TSNode node, int position, std::string_view type = {})
 inline TSNode firstNamed(TSNode node, std::string_view type = {})
 {
     return namedChild(node, 0, type);
+}
+
+// PHP's f(...) creates a callable. Passing ...$args actually invokes f.
+inline bool phpCallableReference(TSNode node)
+{
+    const auto kind = typeOf(node);
+    return (kind == "function_call_expression" || kind == "scoped_call_expression" ||
+            kind == "member_call_expression" || kind == "nullsafe_member_call_expression") &&
+        typeOf(firstNamed(field(node, "arguments"))) == "variadic_placeholder";
 }
 
 inline bool scriptWrapper(std::string_view type)

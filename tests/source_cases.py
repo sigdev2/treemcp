@@ -25,6 +25,14 @@ def check_source(root, call, flags):
         write(root, path, original)
         verify(select(path, "Data"), original, declaration, "Data")
 
+    for path, shared in (("shared.js", "var run = () => 1, run = () => 2;"), ("shared.py", "run = run = 5")):
+        write(root, path, shared)
+        args = select(path, "run")
+        choices = call(args, "ambiguous")["candidates"]
+        assert [c["startByte"] for c in choices] == [shared.index("run"), shared.rindex("run")], choices
+        for choice in choices:
+            verify(dict(args, startByte=choice["startByte"]), shared, shared, "run")
+
     header = "@public\r\n@memo(1)\r\nasync def café(x):\r\n    return '"
     body = header + "👋é'"
     text = "# λ\r\n" + body + "\r\ndef other(): pass\r\n"
@@ -87,6 +95,14 @@ def check_source(root, call, flags):
     source = call(select("attrs.rs", "run", startByte=bare))["evidence"]["source"]
     assert source["declarationRange"]["startByte"] == 0 and source["text"] == "#[inline]\nfn run() {}"
     assert source == call(select("attrs.rs", "run", startByte=0))["evidence"]["source"]
+    comments = "// note\n" * 1400
+    for long_file, prefix, expected, name in [
+        ("attrs.rs", "#[inline]\nfn other() {}\n", "#[test]\n" + comments + "fn run() {}", "run"),
+        ("plain.ts", "class Other {}\n" + comments, "function run() {}", "run"),
+        ("data.cpp", "int before;\n", "struct Data {}\n" + comments + ";", "Data"),
+    ]:
+        write(root, long_file, prefix + expected + "\n")
+        verify(select(long_file, name, maxTextBytes=16384), prefix + expected, expected, name)
     template = "template<class T> class Box { T value; };"
     write(root, "template.hpp", template)
     verify(select("template.hpp", "Box", kind="class"), template, template, "Box")

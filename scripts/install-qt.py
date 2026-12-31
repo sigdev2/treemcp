@@ -30,6 +30,14 @@ def download(url, target):
             time.sleep(3)
 
 
+def archive_digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def prepare(destination, archives=None, source=False):
     lock = json.loads(LOCK.read_bytes())
     parts = {"windows": "qt", "mingw": "mingw"} if sys.platform == "win32" else {"linux": "qt", "icu": "qt/lib"}
@@ -45,7 +53,7 @@ def prepare(destination, archives=None, source=False):
                 shutil.copyfile(archives / filename, archive)
             else:
                 download(pin["url"], archive)
-            if hashlib.sha256(archive.read_bytes()).hexdigest() != pin["sha256"]:
+            if archive_digest(archive) != pin["sha256"]:
                 raise ValueError(f"SHA-256 mismatch for {filename}")
             verified[part] = archive
             print("Verified", filename, flush=True)

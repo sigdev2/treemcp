@@ -229,7 +229,9 @@ treemcp search source --file src/worker.py --target Worker.refresh --kind method
 Read `evidence.source.text`. The slice includes attached decorators and
 the function body. To select an overload pass the displayed `signature`
 or the declaration's `startByte`. If the result is `ambiguous`, pick a
-candidate. If it is `stale`, refresh the outline.
+candidate. When declarations share a statement, use the candidate's
+`startByte` to select one. The returned text can include the whole shared
+statement. If the result is `stale`, refresh the outline.
 
 `maxTextBytes` or `--max-text-bytes` sets a per-selection limit from
 1 to 32,768 bytes, default 4,096. A prefix ends before a split UTF-8

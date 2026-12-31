@@ -108,6 +108,11 @@ def frameworks(root, call):
 def check_detection_boundaries(root, call):
     # Ordinary callers must remain visible as edges without becoming tests.
     cases = [
+        ("long.rs", "fn leaf() {}\n#[test]\n" + "// comment\n" * 1400 +
+         "fn test_a() { leaf(); }\n" + "// comment\n" * 16 + "fn plain() { leaf(); }",
+         [("test_a", "attribute")], ["plain"]),
+        ("normal.c", "void leaf(void){} int TEST(void){ leaf(); return 0; }", [], ["TEST"]),
+        ("normal.cpp", "void leaf(){} int TEST_F(){ leaf(); return 0; }", [], ["TEST_F"]),
         ("suite_test.go", "package demo\nfunc leaf() {}\nfunc Test(t *testing.T) { leaf() }\n"
          "func Test_Main(t *testing.T) { leaf() }\nfunc Testing(t *testing.T) { leaf() }\n"
          "func (s Suite) TestMethod() { leaf() }\n",

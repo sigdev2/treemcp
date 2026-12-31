@@ -311,7 +311,25 @@ void Collector::importBinding(TSNode node, Bindings& bindings)
     } else if (type == "import" && index.language == "haskell") {
         const auto moduleName = text(field(node, "module"));
         const auto alias = text(field(node, "alias"));
-        bind(bindings, alias.isEmpty() ? moduleName : alias, { moduleName, {} });
+        Target target { moduleName, {} };
+        const auto list = field(node, "names");
+        if (!ts_node_is_null(list)) {
+            target.onlyListed = !hasToken(node, "hiding");
+            children(list, [&](TSNode item, std::string_view key) {
+                if (key == "name") {
+                    auto symbol = field(item, "variable");
+                    if (ts_node_is_null(symbol)) {
+                        symbol = firstNamed(field(item, "operator"));
+                    }
+                    const auto name = text(symbol);
+                    if (!name.isEmpty() && index.charge(name.size())) {
+                        target.listed.insert(name);
+                    }
+                }
+                return !index.full && !index.stop.requested();
+            });
+        }
+        bind(bindings, alias.isEmpty() ? moduleName : alias, target);
     } else if (type == "import" && index.language == "kotlin" && !hasToken(node, "*")) {
         const auto path = dottedName(firstNamed(node, "qualified_identifier"));
         const auto name = path.section('.', -1);
@@ -344,7 +362,10 @@ void Collector::namesInPattern(TSNode node, qsizetype scope, int depth)
     const auto type = typeOf(node);
     if (type == "variable" || type == "identifier" || type == "simple_identifier") {
         bind(index.scopes[scope], text(node));
-    } else if (type == "parameter" && index.language != "kotlin") {
+    } else if (
+        (type == "parameter" && index.language != "kotlin") ||
+        (index.language == "ruby" && (type == "optional_parameter" || type == "keyword_parameter")))
+    {
         bind(index.scopes[scope], text(field(node, "name")));
     } else {
         children(node, [&](TSNode child, std::string_view key) {
@@ -381,6 +402,9 @@ void Collector::recordBindings(TSNode node, const WalkContext& context)
             }
             return !index.full && !index.stop.requested();
         });
+    } else if (context.owner < 0 && index.language == "cpp") {
+        // File and namespace variables were collected with their qualified names.
+        return;
     } else if (
         type == "assignment" || type == "augmented_assignment" || type == "short_var_declaration" ||
         type == "assignment_expression" || type == "for_statement" || type == "for_in_statement" ||
@@ -391,6 +415,11 @@ void Collector::recordBindings(TSNode node, const WalkContext& context)
         names(field(node, "alias"), bindings);
     } else if (index.script && type == "catch_clause") {
         names(field(node, "parameter"), bindings);
+    } else if (type == "type_switch_statement") {
+        const auto value = field(node, "value");
+        if (!ts_node_is_null(value)) {
+            names(field(node, "alias"), bindings, ts_node_end_byte(value));
+        }
     } else if (type == "let_declaration") {
         names(field(node, "pattern"), bindings, visibleAfterInitializer(node, bindingScope));
     } else if (type == "var_spec") {
@@ -408,7 +437,10 @@ void Collector::recordBindings(TSNode node, const WalkContext& context)
         if (!scriptFunctionValue(typeOf(value))) {
             names(field(node, "name"), bindings, index.language == "java" ? ts_node_start_byte(node) : 0);
         }
-    } else if (index.language == "java" && (type == "enhanced_for_statement" || type == "catch_formal_parameter")) {
+    } else if (
+        index.language == "java" &&
+        (type == "enhanced_for_statement" || type == "catch_formal_parameter" || type == "resource"))
+    {
         const auto value = field(node, "value");
         names(field(node, "name"), bindings, ts_node_is_null(value) ? 0 : ts_node_end_byte(value));
     } else if (index.native && type == "catch_clause") {

@@ -17,6 +17,7 @@ using namespace Syntax;
 struct Ancestor {
     TSNode node;
     bool imported;
+    bool pattern;
 };
 
 struct Occurrence {
@@ -54,9 +55,13 @@ bool binding(TSNode parent, TSNode outer, TSNode node, std::string_view key)
     if (type == "list_splat_pattern" || type == "dictionary_splat_pattern" || type == "rest_pattern") {
         const auto owner = typeOf(outer);
         return owner == "parameters" || owner == "lambda_parameters" || owner == "typed_parameter" ||
-            owner == "formal_parameters" || owner == "required_parameter";
+            owner == "formal_parameters" || owner == "required_parameter" || owner == "array_pattern" ||
+            owner == "object_pattern";
     }
     if (type == "type" || type == "expression_list") {
+        if (typeOf(outer) == "type_switch_statement" && ts_node_eq(parent, field(outer, "alias"))) {
+            return true;
+        }
         if ((typeOf(outer) == "type_alias_statement" || typeOf(outer) == "short_var_declaration" ||
              ((typeOf(outer) == "range_clause" || typeOf(outer) == "receive_statement") && hasToken(outer, ":="))) &&
             ts_node_eq(parent, field(outer, "left")))
@@ -75,15 +80,22 @@ bool binding(TSNode parent, TSNode outer, TSNode node, std::string_view key)
     if (key == "name" &&
         (type.ends_with("_declaration") || type.ends_with("_definition") || type.ends_with("_declarator") ||
          type.ends_with("_parameter") || type.ends_with("_spec") || type.ends_with("_item") || type == "function" ||
-         type == "bind" || type == "signature"))
+         type == "bind" || type == "signature" || type == "resource" || type == "instanceof_expression" ||
+         type == "named_expression"))
     {
         return true;
     }
     return key == "declarator" || key == "bound_identifier" ||
-        (key == "left" && (type == "assignment" || type == "short_var_declaration" || type == "assignment_pattern")) ||
-        (key == "pattern" && type == "let_declaration") || type == "parameters" || type == "formal_parameters" ||
-        type == "method_parameters" || type == "patterns" || type == "lambda_parameters" || type == "typed_parameter" ||
-        type == "shorthand_property_identifier_pattern";
+        (key == "left" &&
+         (type == "assignment" || type == "short_var_declaration" || type == "assignment_pattern" ||
+          type == "object_assignment_pattern" || type == "for_statement" || type == "for_in_clause" ||
+          type == "foreach_statement")) ||
+        (type == "pair_pattern" && key == "value") || type == "array_pattern" ||
+        (type == "as_pattern_target" && typeOf(outer) == "as_pattern") ||
+        (key == "pattern" && (type == "let_declaration" || (type == "alternative" && typeOf(node) == "variable"))) ||
+        type == "parameters" || type == "formal_parameters" || type == "method_parameters" || type == "patterns" ||
+        type == "lambda_parameters" || type == "typed_parameter" ||
+        typeOf(node) == "shorthand_property_identifier_pattern";
 }
 
 bool invocation(std::string_view type)
@@ -99,6 +111,9 @@ QString role(TSNode node, std::span<const Ancestor> ancestors, std::string_view 
 {
     if (ancestors.back().imported) {
         return QStringLiteral("import");
+    }
+    if (ancestors.back().pattern) {
+        return typeOf(node) == "variable" ? QStringLiteral("definition") : QStringLiteral("value");
     }
     const auto outer = ancestors.size() < 2 ? TSNode {} : ancestors[ancestors.size() - 2].node;
     if (binding(ancestors.back().node, outer, node, key)) {
@@ -123,6 +138,9 @@ QString role(TSNode node, std::span<const Ancestor> ancestors, std::string_view 
         }
         if (invocation(type)) {
             auto target = field(parent, "function");
+            if (type == "apply" && ts_node_is_null(target)) {
+                break;
+            }
             if (ts_node_is_null(target)) {
                 target = field(parent, type == "call" ? "method" : "name");
             }
@@ -130,6 +148,9 @@ QString role(TSNode node, std::span<const Ancestor> ancestors, std::string_view 
                 target = firstNamed(parent);
             }
             if (ts_node_eq(node, target)) {
+                if (phpCallableReference(parent)) {
+                    return type == "function_call_expression" ? QStringLiteral("value") : QStringLiteral("member");
+                }
                 return QStringLiteral("call");
             }
             break;
@@ -172,7 +193,9 @@ References::References(const QJsonObject& options, const SearchStop& observer) :
 QString References::collect(TSNode root, const QByteArray& source, const QString& path)
 {
     std::vector<Occurrence> hits;
-    const bool haskell = plan.value("language") == "haskell";
+    const auto language = plan.value("language");
+    const bool haskell = language == "haskell";
+    const bool ruby = language == "ruby";
     Ancestor ancestors[MAX_WALK_DEPTH + 1];
     const bool complete = walkCursor(root, stop, [&](TSNode node, int depth, const TSTreeCursor& cursor) {
         const auto kind = typeOf(node);
@@ -181,10 +204,12 @@ QString References::collect(TSNode root, const QByteArray& source, const QString
         }
         const bool imported = depth && ancestors[depth - 1].imported;
         const bool hasChildren = ts_node_named_child_count(node) > 0;
-        if (!depth || (!identifier(kind) && !(haskell && kind == "operator")) ||
-            (kind != "variable_name" && hasChildren))
-        {
-            ancestors[depth] = { node, imported || importNode(kind) };
+        const bool composite = kind == "variable_name" || (ruby && kind == "setter");
+        if (!depth || (!composite && (hasChildren || (!identifier(kind) && !(haskell && kind == "operator"))))) {
+            const bool pattern = haskell && depth &&
+                (ancestors[depth - 1].pattern || kind == "patterns" ||
+                 (typeOf(ancestors[depth - 1].node) == "alternative" && currentField(cursor) == "pattern"));
+            ancestors[depth] = { node, imported || importNode(kind), pattern };
             return hasChildren ? WalkStep::Descend : WalkStep::Skip;
         }
         const auto start = ts_node_start_byte(node);

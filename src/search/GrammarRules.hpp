@@ -30,6 +30,11 @@ struct JavaName {
 
 bool handles(const QString& language);
 bool closure(std::string_view type);
+inline bool zigContainer(std::string_view type)
+{
+    return type == "struct_declaration" || type == "enum_declaration" || type == "union_declaration" ||
+        type == "opaque_declaration";
+}
 QString qualifiedName(TSNode name, QByteArrayView source, qsizetype limit, const SearchStop& stop);
 JavaName javaName(TSNode declaration, QByteArrayView source, qsizetype limit, const SearchStop& stop);
 TSNode equationName(TSNode node);

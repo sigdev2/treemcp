@@ -127,6 +127,8 @@ comprehension targets and `with` and `except` aliases. Local class methods
 keep their class qualification.
 A Rust `let` or local Go `:=` or `var` declaration takes effect after its
 initializer. In `let f = f();` the call can resolve to the outer function.
+In a Rust condition with chained `let` bindings, each pattern binds in
+later conditions and in the successful branch.
 In Python, `import pkg.a` and `import pkg.b` share the name `pkg`.
 A later `from other import pkg` or `def pkg` in the same scope replaces
 that binding and its imported paths. If two imports conflict because
@@ -138,11 +140,14 @@ calls through that name in a closure stay unresolved.
 In TypeScript and TSX, `import type` creates no callable bindings. In
 `import {type View, render} from './ui'`, only `render` can resolve through
 that import. An unresolved call may still appear while editing the file.
-In Go, receivers, named results and range variables introduce bindings.
-Each switch or select clause has its own scope. In C++, a range variable
-becomes visible after the range expression. Java uses separate lookup for
-method names and receiver variables, including fields and loop variables.
-It does not infer types, evaluate build configuration or imports, choose
+In Go, receivers, named results, range variables and type switch aliases
+introduce bindings. Each switch or select clause has its own scope.
+In C++, a range variable becomes visible after the range expression.
+Namespace variables keep their qualification across reopened blocks in the same file.
+Java uses separate lookup for method names and receiver variables, including
+fields, loop variables, try-with-resources declarations and simple positive
+`instanceof` patterns. The latter bind in the successful branch.
+TreeMCP does not infer types, evaluate build configuration or imports, choose
 overloads by argument types, or model control flow. Top-level execution,
 default arguments and anonymous callback bodies are outside the graph.
 
@@ -159,7 +164,7 @@ default arguments and anonymous callback bodies are outside the graph.
 | Kotlin | Direct calls in the same package, explicit import aliases and object or companion paths. For a companion named `Util`, both `Box.work()` and `Box.Util.work()` can identify the method. An unnamed companion accepts `Box.Companion.work()`. Nullable receiver dispatch and overload selection need type information. |
 | Swift | Direct names and dotted paths across selected files. Overloads stay ambiguous regardless of labels. No module loading, protocol dispatch or inferred receiver types. |
 | PHP | Direct functions and named static calls. Call resolution ignores ASCII case and preserves the spelling in the source. Root selectors remain case-sensitive. Function aliases are separate from class and namespace aliases, including in grouped imports. A leading backslash selects the global namespace. `namespace\` selects the current namespace. Both bypass aliases. Only an unqualified function without an import can fall back to the global namespace. Variable calls and instance dispatch stay unresolved. No autoloading or trait expansion. |
-| Haskell | Named applications, infix operators, lexical `let` and `where` bindings and qualified module imports. A chain of curried applications contributes one site. No type-class selection, evaluation or implicit Prelude lookup. |
+| Haskell | Named applications, infix operators, lexical `let`, `where` and `case` bindings and qualified module imports. Explicit import lists and `hiding` restrict visible functions. A chain of curried applications contributes one site. No type-class selection, evaluation or implicit Prelude lookup. |
 | Zig | Direct calls, container members and literal relative `.zig` imports. Built-ins and test bodies create no direct edges. Function values can shadow names. No evaluation of `comptime`. |
 | C# | Direct calls, using aliases, local functions and dotted type paths across partial declarations. No overload selection by type, inheritance search or virtual dispatch. |
 
@@ -167,6 +172,8 @@ For all supported grammars, use a signature or declaration start to select an
 overloaded root. This does not disambiguate a call site. Anonymous closures
 have no separate root and their calls and decisions are omitted. Ordinary
 Ruby blocks are counted within the owning method.
+In PHP, `leaf(...)` creates a callable and contributes no call site.
+`leaf(...$args)` invokes the function with unpacked arguments.
 
 ## Module resolution
 
@@ -180,6 +187,9 @@ Ruby blocks are counted within the owning method.
 | Java, Kotlin, C#, PHP | Package or namespace names and qualified declarations. Java, Kotlin and C# lookup ignores whitespace and comments between dotted name components while preserving the original import spelling and range. Aliases retain the imported target spelling. PHP resolves a leading backslash from the global namespace and applies a grouped prefix to each clause. PHP type, namespace and function lookup ignores ASCII case. Constant imports stay external. Multiple providers remain ambiguous. |
 | Rust | File-backed `mod` and simple local `use` paths. Both `sub.rs` and `sub/mod.rs` look under `sub/` for children. `self::` starts in the current module, each `super::` climbs one declared parent and `crate::` starts at the inferred crate root. Include the declaring `mod` chain through `lib.rs` or `main.rs` in scope. A standalone file declaring sibling modules can also serve as a root. For `use crate::a::b::f`, TreeMCP follows declared modules through `b` and treats a final non-module name as an item in that file. A missing intermediate module leaves the path unresolved. |
 | Swift | Import paths are external module names. A file name alone cannot identify a Swift build target. |
+
+When multiple Rust roots declare the same child file, paths through its
+parent or crate root remain ambiguous until the scope selects a single owner.
 
 TreeMCP reads syntax only. It never invokes Git, builds, package managers
 or network resolvers. Dynamic loading, compiler search paths, package

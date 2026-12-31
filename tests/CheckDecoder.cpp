@@ -30,6 +30,14 @@ bool checkFrames()
         }
     }
     records.clear();
+    const QByteArray joined("one\ntwo\r\n");
+    if (!framer.feed(joined, [&](QByteArrayView frame) {
+            const auto offset = records.isEmpty() ? 0 : 4;
+            return frame.data() == joined.constData() + offset && collect(frame);
+        }) || records != QList<QByteArray> { "one", "two" }) {
+        return false;
+    }
+    records.clear();
     treemcp::Framer interrupted;
     if (interrupted.feed(
             "first\nsecond\n",

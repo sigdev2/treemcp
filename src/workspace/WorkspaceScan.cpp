@@ -210,6 +210,10 @@ private:
             },
             &exhausted);
         list.finish();
+        if (stopped || (options.stop && options.stop())) {
+            stopped = true;
+            return;
+        }
         if (options.ordered) {
             // Do not choose a filesystem-dependent prefix of an oversized directory.
             if (limit) {
@@ -270,6 +274,10 @@ private:
         bool matches(const QList<WorkspaceGlob>& patterns, bool directory, bool onFailure)
         {
             for (const auto& glob : patterns) {
+                if (scan.options.stop && scan.options.stop()) {
+                    scan.stopped = true;
+                    return onFailure;
+                }
                 const auto result = glob.matches(parts, directory);
                 if (!result) {
                     if (!globFailed) {
@@ -323,7 +331,7 @@ private:
             } else {
                 skip = excluded(true) && excluded(false);
             }
-            scan.stopped = scan.options.stop && scan.options.stop();
+            scan.stopped = scan.stopped || (scan.options.stop && scan.options.stop());
             if (scan.stopped || skip) {
                 return false;
             }

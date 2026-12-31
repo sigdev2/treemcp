@@ -28,8 +28,13 @@ publish_opencode_skill() (
 # or mistake a version in a Markdown example for the release.
 skill_version() {
     local file=$1 line name=no description=no value='' count=0
+    local LC_ALL=C body=''
     local pattern="^version:[[:blank:]]+([\"']?)([0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9})\\1[[:blank:]]*$"
     [[ -f $file && ! -L $file ]] || return 1
+    # A successful read found a NUL or exceeded the 1 MiB file limit.
+    if IFS= read -r -d '' -n 1048577 body < "$file"; then
+        return 1
+    fi
     while IFS= read -r -n 4096 line; do
         line=${line%$'\r'}
         (( ++count <= 32 && ${#line} < 4096 )) || return 1
@@ -49,7 +54,7 @@ skill_version() {
         elif [[ $line =~ ^[[:blank:]]*[\"\']?(name|description|version)[\"\']?[[:blank:]]*: ]]; then
             return 1
         fi
-    done < "$file"
+    done <<< "$body"
     return 1
 }
 

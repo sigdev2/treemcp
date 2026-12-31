@@ -466,6 +466,8 @@ def check_skill_upgrade(install, home, project):
     other.mkdir()
     header = other / "SKILL.md"
     for invalid in (b'---\nname: structural-search\ndescription: TreeMCP\n---\nversion: "1.0.0"\n',
+                    skill_body("1.0.0").replace(b'structural-search', b'structural-\0search'),
+                    skill_body("1.0.0") + b'x' * (1024 * 1024),
                     skill_body("1.0.0").replace(b'name: structural-search', b'name: another-skill'),
                     skill_body("1.0.0").replace(b'version:', b'version: "1.1.0"\nversion:'),
                     *(skill_body("1.0.0").replace(b'\n---\n', b'\n' + field + b'\n---\n', 1)
