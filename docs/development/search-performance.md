@@ -133,7 +133,7 @@ From the repository, set `results` to a new output directory containing
 `environment.json`, and `reference` and `control` to absolute binary paths.
 Use a separate control build that inserts a 30 ms delay before parsing
 each source of at least 100,000 bytes. Keep generated reports and limits
-under an ignored directory such as `benchmarks/`.
+under an ignored directory such as `.local/docs/`.
 
 ```bash
 scripts="$PWD/scripts"
@@ -173,7 +173,7 @@ workload timings breached the limits. An invalid report fails qualification.
 
 Run this local check twice before creating a release tag, once on Windows
 with NTFS and once on Linux under WSL2 with ext4. Reserve the host for one
-run at a time. Use the [validated calibration](release-evidence.md#local-performance-calibration)
+run at a time. Use the [frozen limits](#calibrate-per-workload-limits)
 for that platform. Keep the reference executable, its frozen `limits.json`,
 calibration reports and reproduction commands outside disposable build trees
 in local storage. Never fit limits to the candidate.
@@ -199,7 +199,7 @@ and `TMP` to the calibrated directory and put the runtime libraries on
 processes and retains `warmup.json`. Warmups inside the measured processes
 alone cannot reset a lifetime memory peak.
 
-Require exit 0 and all 44 limits on **both** platforms for the same commit.
+Require exit 0 and all calibrated limits on **both** platforms for the same commit.
 Keep `candidate.json` with the binary hashes and samples alongside
 `verdict.json`, which records the revision, policy and report digests, and
 any violations. Exit 1 means a limit was exceeded. Preserve the failed
@@ -213,7 +213,7 @@ To review a completed report, run
 
 Keep the existing same-binary calibration and regression gates. Extend the
 workload matrix before changing scheduler weights or enabling a higher input
-limit. Profiling is test-build instrumentation only; use uninstrumented Release
+limit. Profiling is test-build instrumentation only. Use uninstrumented Release
 binaries to qualify production latency and memory.
 
 - At 1, 2, 4 and 8 workers, exercise query-only, single-file, scoped, batch and
@@ -244,20 +244,19 @@ model-visible schema, skill and response tokens in the OpenCode scenarios.
 Use the same model profile across runs and record the exact model/runtime
 revision. Do not substitute token savings for correctness or resource bounds.
 
-### Stage 8.6 workloads
+### Runtime workloads
 
-Use [qualify-runtime.py](https://github.com/sigdev2/treemcp/blob/fe080d034a38c3163b733e9e064bde807c7929b6/scripts/qualify-runtime.py) with the matching
-Release binaries. For the profile use a separate candidate built with
-`TREEMCP_SEARCH_PROFILE=ON`. Use fresh output paths. On Windows replace
-`python3` with `python` and supply the Qt and compiler runtime DLLs.
+Use [qualify-runtime.py](../../scripts/qualify-runtime.py) with the same
+compiler and library versions. Use a separate profiled build and fresh
+output paths under `.local/docs/`. Create that directory first. On Windows use `python` and make runtime DLLs available.
 
 ```sh
-python3 -B scripts/qualify-runtime.py "$candidate" trial.json --reference "$reference" --repeats 3
-python3 -B scripts/qualify-runtime.py "$candidate" sizes.json --sizes --repeats 1
-python3 -B scripts/qualify-runtime.py "$candidate" hold.json --reference "$reference" --holdout
-python3 -B scripts/qualify-runtime.py "$candidate" large.json --sizes --holdout --repeats 2
-python3 -B scripts/qualify-runtime.py "$profile" phases.json --profile --repeats 1
-python3 -B scripts/qualify-runtime.py "$profile" cleanup.json --profile --sizes --workers 1 8 --repeats 1
+python3 -B scripts/qualify-runtime.py "$candidate" .local/docs/trial.json --reference "$reference" --repeats 3
+python3 -B scripts/qualify-runtime.py "$candidate" .local/docs/sizes.json --sizes --repeats 1
+python3 -B scripts/qualify-runtime.py "$candidate" .local/docs/hold.json --reference "$reference" --holdout
+python3 -B scripts/qualify-runtime.py "$candidate" .local/docs/large.json --sizes --holdout --repeats 2
+python3 -B scripts/qualify-runtime.py "$profile" .local/docs/phases.json --profile --repeats 1
+python3 -B scripts/qualify-runtime.py "$profile" .local/docs/cleanup.json --profile --sizes --workers 1 8 --repeats 1
 ```
 
 Use 1, 2, 4 and 8 workers with a fresh process per configuration and
@@ -274,25 +273,27 @@ from the first cycle onward. The profiled size series waits 150 ms before cancel
 to include in-flight parsing. Use the independent boundary and retry
 tests in [runtime acceptance](testing.md#runtime-limits-and-isolation).
 
-Freeze the [costs](architecture.md#a-request-through-the-server), parser
-allowance and index charges before holdout. In the 32-file trial a 64-query
-batch took about 17 times the single-query batch time at one worker.
-Charge each additional query to bound fan-out, while leaving room for
-singles even at the 64-query maximum. A graph holds a separate index
-across files, so charge three scoped scans and allow one graph at a time.
-The 192-byte record allowance includes a margin over the earlier 128-byte
-estimate, and the 8 MiB index cap accommodates about four of the measured
-32-file graph charges. A 192 MiB parser allowance accommodates the ordinary
-fixtures with substantial headroom while stopping the dense control early.
-See [measured peaks and limitations](release-evidence.md#stage-86-runtime-limits).
+| Runtime acceptance check | Required bound |
+| --- | --- |
+| Equivalent scopes | Identical result digests where available |
+| Candidate median for a matched case and worker count | At most 1.4 × reference median + 4 ms |
+| Short and recovery p95 | Below 200 ms |
+| Each interval and process peak | Below 15 s and 2,560 MiB respectively |
+| Final versus first recovery | Increase of at most four handles or descriptors and 128 MiB RSS |
 
-The stage gates require identical retained data for equivalent scopes,
-median latency no greater than 1.4 times the reference plus 4 ms,
-short and recovery p95 below 200 ms, each measured interval below 15 s
-and peak process memory below 2560 MiB. Compare final recovery with the
-first measured recovery. Allow at most four more handles or descriptors
-and 128 MiB more resident memory. Review profiles separately for parse
-counts, queue time, index charges, retained batch text and cancellation
-through release. Recovery latency measures the next successful query,
-which may finish before the last cancelled worker. The pre-tag gates
-above still apply.
+Freeze [admission costs](architecture.md#admission-and-resource-accounting),
+parser limits and graph charges before the holdout. Check equivalent retained
+data, interactive latency, process peaks and recovery. A successful follow-up
+can precede cleanup of the cancelled request. Use profile events to distinguish
+the two. For feature-specific workloads omit `--reference` and `--sizes`.
+Select `--analysis`, `--symbols`,
+`--impact`, `--source`, `--inspection` or `--repository`.
+
+## Focused measurements
+
+| Command | Method |
+| --- | --- |
+| `python -B scripts/measure-graph.py <release-binary>` | Use the generated Python corpus and overlapping selectors. Check incoming edges, discard warm-up and time through JSON decoding. Compare reads and parses separately with `--profile` on a profiling build. Windows needs psutil. |
+| `python -B scripts/measure-grammars.py <baseline> <candidate>` | Use stripped installations. Alternate launch order. Measure initialization through ping, then root-only syntax trees in a separate single-worker process per grammar. Compare common grammars separately from additions. |
+| `ctest --test-dir <build> -V -R '^workspace.filters$'` | Separate matching time per name from pattern compilation, directory traversal and file reads. |
+| [Client measurements](clients.md#token-cost) | Compare model-visible costs separately from server latency. |

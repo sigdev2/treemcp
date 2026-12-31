@@ -1,76 +1,65 @@
-# TreeMCP user guide
+# Search your project with TreeMCP
 
-[Install or update](install.md) · [Tool reference](tools.md) · [OpenCode setup](opencode.md)
+[Install or update](install.md) · [OpenCode setup](opencode.md) · [Command reference](tools.md)
 
-This guide covers **TreeMCP 1.1.0**. Run `treemcp --version` to check the
-installed version before trying the examples.
+Run `treemcp --version`. These examples use **1.1.0**. If you downloaded 1.0.0,
+see the [1.0.0 guide](https://github.com/sigdev2/treemcp/blob/v1.0.0/README.md).
 
 ## First search from the terminal
 
-After installing TreeMCP, try this search in Bash or PowerShell. It searches
-the included string, so it also works in an empty directory.
+Open Bash or PowerShell in your project root. Start with an overview.
+
+```sh
+treemcp search repository_map --scope .
+```
+
+Look under `evidence.inventory` for languages, directories and possible
+entry points. To explore a file, replace `src/worker.py` with a path from
+your project. Use forward slashes on both platforms.
+
+```sh
+treemcp search outline --file src/worker.py
+```
+
+The outline lists names and signatures. Pick a name and try the next step.
+
+| I want to… | Example |
+| --- | --- |
+| [Find a definition](tools.md#find-definitions-by-name) | `treemcp search definitions --language python --scope src --name refresh` |
+| [Read a method](tools.md#read-a-declaration) | `treemcp search source --file src/worker.py --target Worker.refresh` |
+| [Find callers](tools.md#trace-callers-and-callees) | `treemcp search callers --file src/worker.py --target Worker.refresh --scope .` |
+| [Find related tests](tools.md#find-related-tests) | `treemcp search tests --file src/worker.py --target Worker.refresh --scope .` |
+
+## Read the answer
+
+- Check `status` first. `complete` means the search finished. For `partial` or `clipped`, [check what is missing](tools.md#plan-a-search) or narrow the scope.
+- Row 0 is line 1 in most editors. Columns count UTF-8 bytes. After editing a file, search again to refresh locations.
+- Missing a file? Check [ignored directories](tools.md#directory-exclusions), filename case and [language support](tools.md#grammar-selection). From a subdirectory put `--workspace-root <project-directory>` before `search`.
+
+## Connect an MCP client
+
+1. Add a local **stdio** server. Use the [absolute executable path](install.md#paths-and-updates).
+2. Pass `--workspace-root` and the absolute project directory as two arguments. Keep paths with spaces together. The client starts TreeMCP.
+3. Ask “Use TreeMCP to list Python functions in src with their file locations.”
+
+Use [OpenCode setup](opencode.md) for a ready-made example. Give the client
+access only to projects you want it to read. Check how it stores conversations
+and sends snippets to the model.
+
+## Use JSON in a script
+
+`treemcp call TOOL --args -` reads a UTF-8 JSON object from standard input.
+Try this example in any directory. Look for `answer` in the captures.
 
 ```sh
 echo '{"language":"python","source":"def answer(): pass","query":"(function_definition name: (identifier) @name)"}' | treemcp call structural_search --args -
 ```
 
-Look for `answer` in the capture named `name`. The query selects a function
-definition and captures just its name. Its byte range starts at 4 and ends
-before 10. To search your own project, replace `"source":"def answer(): pass"`
-with `"paths":["."]` and run the command from the project root.
-
-To include `docs` in a scoped search while keeping the other default exclusions,
-run this from the project root.
-
-```sh
-echo '{"language":"python","query":"(identifier) @name","paths":["docs"]}' | treemcp --remove-ignore-dir docs call structural_search --args -
-```
-
-[Directory exclusions and startup options](tools.md#directory-exclusions)
-
-### CLI input and output
-
-For a first look at a project, run `treemcp search repository_map --scope .`.
-To find [direct importers](tools.md#trace-module-dependencies) run
-`treemcp search dependencies --scope src --file src/api.py --direction reverse`.
-
-For [names, signatures and calls](tools.md#plan-a-search), use a direct command.
-For example, `treemcp search definitions --language python --scope src`
-finds classes and functions. Run `treemcp search outline --file src/api.py`
-for one file's API. Add `--missing-docs` to list undocumented declarations.
-Use `treemcp search references --file src/api.py --name answer` for every
-syntax occurrence of that name. For the implementation of a known function use
-`treemcp search source --file src/api.py --target answer`.
-Supply `--workspace-root DIR` before `search` to
-select a different project. The CLI runs independently of any MCP server.
-
-For JSON use `treemcp [--workspace-root DIR] call TOOL [--args JSON|-]`. The current
-directory is the default root. Use `--args -` to read one UTF-8 JSON object
-from stdin (up to 1 MiB). Omitting `--args` passes an empty object, as in
-`treemcp call languages`.
-
-For non-ASCII input in Windows PowerShell, set both pipe and console encodings
-before running the command.
+Exit code 0 means a response is available. Check the [result flags](tools.md#read-a-search-result).
+For code 1 read the error on stderr. For code 2 check the command, JSON and path.
+For non-ASCII input in Windows PowerShell, set both encodings first.
 
 ```powershell
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $OutputEncoding
 ```
-
-| Exit | What to check |
-| --- | --- |
-| 0 | Read the JSON line on stdout. Inspect `status` for planned searches, `valid` for query validation and the completion flags for searches. |
-| 1 | Read stderr for a tool or I/O failure. |
-| 2 | Check command syntax, argument JSON and the workspace path. |
-
-## Connect an MCP client
-
-1. In your client's MCP settings, add a **local stdio server**. Set the executable to the absolute path of the installed `treemcp` or `treemcp.exe`. [Executable paths](install.md#paths-and-updates)
-2. Supply two arguments, `--workspace-root` and the absolute path to your project. Pass a path containing spaces as one argument.
-3. Connect the client. Ask “Use TreeMCP to find the Python function definitions in `src` and show their file locations.”
-
-Clients using MCP revision `2025-11-25` can discover the tools with
-`tools/list`. Call `symbol_search` with the editor's absolute `projectRoot`
-and search arguments. For custom queries on files use `check_workspace`
-and the [returned workspace ID](tools.md#search-a-project). OpenCode users can copy the
-supplied project configuration and skill. [OpenCode instructions](opencode.md)

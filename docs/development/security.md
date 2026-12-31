@@ -57,10 +57,10 @@ cross mount points, and an open directory handle continues to refer to that
 directory if it moves. For untrusted workspace contents, restrict the server
 account's read permissions and expose only the intended data through OS isolation.
 
-The production executable must not invoke shells, git, compilers or other tools;
-open outbound sockets; or write caches, indexes, logs, temporary files or state.
-Diagnostics go to stderr. Build helpers may invoke build tools and write artifacts;
-these are development operations, separate from server runtime behavior.
+The production executable must not invoke shells, git, compilers or other tools,
+open outbound sockets or write caches, indexes, logs, temporary files or state.
+Diagnostics go to stderr. Build helpers may invoke build tools and write artifacts.
+These are development operations, separate from server runtime behavior.
 
 
 ## Ignore decisions
@@ -95,7 +95,6 @@ the [process trace](testing.md) on both platforms. Expect one process,
 read-only source access and no network operations. The file
 identity, replacement, cancellation, overload and repeated-request checks
 cover the workspace and request boundaries exercised by the packaged server.
-See the [acceptance evidence](release-evidence.md).
 
 Protocol JSON enters through yyjson. Qt reads tool descriptors from embedded
 resources. Tree-sitter processes workspace source and structural queries.
@@ -103,10 +102,10 @@ Filename filters use Qt's wildcard-to-regular-expression conversion and
 therefore exercise Qt's 16-bit PCRE2 matcher. The server forces
 `QT_ENABLE_REGEXP_JIT=0` before Qt initialization. Globs accept at most
 512 UTF-16 code units and reject backslashes. Structural predicates compare
-captures and literals. See the [current exposure review](hardening.md#advisory-review)
+captures and literals. See the [advisory review](dependencies.md#advisory-review)
 before changing the wildcard grammar, accepting raw regexes or enabling JIT.
 
-The traces cover local sources. A UNC path, mapped drive, network mount or
+Limit trace-based claims to local sources. A UNC path, mapped drive, network mount or
 cloud-backed directory can cause the OS or a sync agent to send credentials,
 retrieve data or persist a cache outside the traced process. Descendant
 mounts can have the same effect. Use a local snapshot and restrict mounts
@@ -131,7 +130,7 @@ and [verification procedure](../user/install.md#verify-downloaded-packages).
 ## Runtime isolation policy
 
 Keep OS-level sandboxing outside the executable. The internal workspace
-boundary and resource limits remain mandatory in every deployment; they are
+boundary and resource limits remain mandatory in every deployment. They are
 not a substitute for an operating-system security boundary.
 
 | Deployment profile | Policy |
@@ -142,7 +141,7 @@ not a substitute for an operating-system security boundary.
 ### Linux reference container
 
 The Linux package includes [a single-use OCI bundle generator](../../config/linux-isolated.py).
-The tested host is Ubuntu 22.04 x86-64 with cgroup v2, seccomp, procfs
+The reference host requires Ubuntu 22.04 x86-64 with cgroup v2, seccomp, procfs
 `subset=pid`, Python 3.10 and runc. The operator prepares a fresh bundle
 in a private, trusted directory on a native Linux filesystem. Use a verified
 package and a dedicated source tree readable by UID/GID 65534. Keep the
@@ -200,11 +199,10 @@ then verify a successful search. Avoid applying blanket denies to a live
 checkout. Keep secrets outside the account's readable scope.
 
 The Windows test exercises actual ACL denials for source and working
-directory writes. A [separate Job Object test](hardening.md#scanner-and-process-limits)
+directory writes. A separate Job Object test
 sets a 1 GiB job commit limit and allows one active process before sending
 work. Normal launches do not inherit this test job. Neither check confines
 network access. Windows has no qualified isolated profile.
-[Local verification](release-evidence.md#stage-86-runtime-limits)
 
 ## Source-file size policy
 

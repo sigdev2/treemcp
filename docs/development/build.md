@@ -18,11 +18,6 @@ With no preset argument the helpers build Debug. For manual builds run
 `cmake --preset <preset>`, `cmake --build --preset <preset>` and
 `ctest --preset <preset>`. Output is under `build/<preset>`.
 
-Keep machine-specific paths in the environment or copy a template into the
-ignored `.local` directory. Edit it and source it in the shell running the build.
-Use `. ./.local/windows.ps1` in PowerShell or `source .local/linux.sh` in Bash.
-If Windows blocks local scripts, run `Set-ExecutionPolicy -Scope Process Bypass` in that shell before loading the template. WSL uses its own shell settings. [Windows template](../../config/windows.ps1.example) · [Linux template](../../config/linux.sh.example)
-
 Set `CMAKE_BUILD_PARALLEL_LEVEL` for build parallelism. Set `CC` and `CXX`
 before configuring a fresh tree. Use a new build directory when switching Qt
 kits or compilers. Private `CMakeUserPresets.json` entries can inherit public
@@ -68,7 +63,9 @@ append `--archives <directory>` to the Python command and supply the exact
 Linux for the instrumented Qt build. Keep the same Qt installation path,
 tool versions, distro package revisions and source timestamp on repeat runs.
 Set the timestamp before the first build so Qt embeds it in the resource data.
-See [reproduction results](hardening.md#repeat-builds).
+Compare hashes of the stripped executable, libraries and extracted file
+inventory across clean builds. Archive timestamps and compression can
+differ independently of file contents.
 
 ## Stage and package
 

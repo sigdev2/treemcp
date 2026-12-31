@@ -4,8 +4,8 @@
 
 1. Start each task on a branch from current `dev`. Target `dev` for review.
 2. Squash the completed task into one commit on `dev`. After pushing it, remove the task branch locally and on GitHub.
-3. Once a stage is complete, fast-forward `main` to the stage commits and push. Continue integration on `dev`.
-4. Set the version in `CMakeLists.txt`, both installer scripts, the [skill header](../../integrations/opencode-v2/.opencode/skills/structural-search/SKILL.md) and the user guides together. Verify the version and reviewed commit on `origin/main` before creating the release tag.
+3. Once the release is ready, fast-forward `main` to the reviewed commit and push. Continue integration on `dev`.
+4. Set the version in `CMakeLists.txt`, both installer scripts, the [skill header](../../integrations/opencode-v2/.opencode/skills/structural-search/SKILL.md). Update README and user guides together. Verify the version and reviewed commit on `origin/main` before creating the release tag.
 
 After changing either script, calculate its SHA-256 over the exact LF
 bytes and update the versioned asset names, URLs and pins in the
@@ -29,9 +29,9 @@ include ignored files.
 | Before tagging | Build the same commit locally in Release and run the [performance check](search-performance.md#check-a-release-candidate) separately on Windows and Linux under WSL2. Stop if either check is missing, invalid or fails. | Two passing local reports for the reviewed revision. Keep the reports and thresholds on the calibration machine. |
 | Prepare the draft | Create the annotated `v1.1.0` tag on the reviewed commit and push the tag. Keep published tags at their original commits. | CI checks membership in `main` and the CMake version, rebuilds and creates a draft with both archives, both CycloneDX SBOMs, both versioned installers, `SHA256SUMS` and its Sigstore bundle. |
 | Sign locally | Download all eight assets from the draft and follow the [signing procedure](#sign-the-draft). | The matching draft also contains `SHA256SUMS.sig`. |
-| Publish | Download all nine assets into a clean directory. Check both signatures, the workflow, **tag ref and commit**, filenames and six digests. Publish manually only after all checks pass. Repeat the checks on the published downloads. | [Verification commands](../user/install.md#verify-downloaded-packages) · [Release record](release-evidence.md). Record published hashes separately from candidate hashes. |
+| Publish | Download all nine assets into a clean directory. Check both signatures, the workflow, **tag ref and commit**, filenames and six digests. Publish manually only after all checks pass. Repeat the checks on the published downloads. | [Verification commands](#check-all-release-assets). Record published hashes separately from candidate hashes. |
 
-Only the attestation job needs OIDC and attestation write access. Only draft
+In the release workflow only the attestation job needs OIDC and attestation write access. Only draft
 creation needs repository contents write access. Keep the project signing key
 on the maintainer's Windows account. Never upload the key to GitHub or CI.
 
@@ -62,51 +62,71 @@ This writes a detached RSA-3072 PKCS#1 v1.5 signature with SHA-256 and checks
 it against the embedded public key. Upload only the new `SHA256SUMS.sig` to
 the matching draft. The script cannot publish or overwrite a signature.
 
-## Back up and recover the signing key
+## Check all release assets
 
-Before relying on the key, export a password-protected PFX to removable
-storage outside the checkout. Enter the password locally and keep it in a
-separate password manager. Disconnect the backup after verifying it.
+Put both archives, both `.cdx.json` software inventories, both versioned
+installer assets, `SHA256SUMS` and `SHA256SUMS.sig` in a clean directory. Place a trusted copy of
+`install.sh` beside them. In Bash with OpenSSL and GNU sha256sum, extract
+the pinned public key, check the 384-byte RSA signature and verify all six
+hashes.
 
-```powershell
-$source = Get-Content -LiteralPath .\scripts\install.ps1 -Raw
-$pem = [regex]::Match($source, '(?s)-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----').Value
-$pin = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Text.Encoding]::ASCII.GetBytes($pem))
-$cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$($pin.Thumbprint)"
-$backup = Read-Host 'Full path to a new offline .pfx file'
-Export-PfxCertificate -Cert $cert -FilePath $backup -CryptoAlgorithmOption AES256_SHA256 -NoClobber -Password (Read-Host 'Backup password' -AsSecureString)
+```bash
+sed -n '/^-----BEGIN CERTIFICATE-----$/,/^-----END CERTIFICATE-----$/p' install.sh |
+  openssl x509 -pubkey -noout > release.pub &&
+  test "$(wc -c < SHA256SUMS.sig)" -eq 384 &&
+  openssl dgst -sha256 -verify release.pub -signature SHA256SUMS.sig SHA256SUMS &&
+  sha256sum --check --strict SHA256SUMS
 ```
 
-Test recovery in a separate, trusted Windows profile. Read the public pin
-again using the first three commands above, then restore the backup.
+Expect a verified signature and six lines ending in `OK`. Check that the
+filenames match version 1.1.0 before extracting the archive.
 
-```powershell
-$backup = Read-Host 'Full path to the offline .pfx file'
-$restored = Import-PfxCertificate -FilePath $backup -CertStoreLocation Cert:\CurrentUser\My -Password (Read-Host 'Backup password' -AsSecureString)
-if (!$restored.HasPrivateKey -or $restored.Thumbprint -ne $pin.Thumbprint) { throw 'Wrong signing key' }
+For an independent check of the build workflow, also download
+`SHA256SUMS.sigstore.json`. Maintainers must verify the attestation before publication.
+Use GitHub CLI with attestation support. Set `COMMIT` to the independently reviewed
+40-character Git commit for the release.
+
+```bash
+repo=sigdev2/treemcp
+gh attestation verify SHA256SUMS -R "$repo" --bundle SHA256SUMS.sigstore.json \
+  --signer-workflow "$repo/.github/workflows/ci.yml" --source-ref refs/tags/v1.1.0 \
+  --source-digest "${COMMIT:?set expected commit}" --deny-self-hosted-runners &&
+  sha256sum --check --strict SHA256SUMS
 ```
 
-If the only local key is lost, restore from that backup. If recovery is
-impossible, generate a new RSA-3072 signing key and certificate locally,
-back it up and replace the public certificate in both installers. Publish
-the new fingerprint through an independent trusted channel and distribute
-reviewed installers for the new release. Existing installers cannot learn
-a new key from a release download. Keep published assets and tags intact.
+The matching SBOM identifies every packaged file, the target of each
+library symlink and the provider of each native library.
 
-If compromise is possible, stop signing immediately, announce the revoked
-fingerprint and affected releases, and ask users to stop using the affected
-installers. Audit the releases and signing machine before rotating the key
-on a trusted system. The embedded pins have no online revocation check.
+## Key recovery and rotation
 
-## Rehearse recovery and key rotation
+Keep an encrypted offline backup separate from its password. Rehearse
+restoration under an isolated account with disposable certificates. Check
+that the restored key matches the installers' public certificate and can
+sign a test manifest. Run `ctest --test-dir <build> -R installer` to cover
+tampering, local verification, updates and rejection of a retired signing key.
 
-Run `ctest -R installer --output-on-failure` from a configured build.
-The Windows fixture exports each disposable certificate to password-protected
-PFX bytes, disposes the original signing objects, rejects a wrong password,
-then restores an ephemeral key and signs using the normal signing script.
-No production certificate store or release assets are used. GitHub verification
-is simulated. The Linux fixture uses OpenSSL. Each platform upgrades a local
-1.2.3 fixture to 1.2.4 with a new key. A correctly formed new manifest signed
-by the retired key must fail before archive download, leaving the working
-installation intact. This models revocation by distributing a new trusted
-pin. It cannot invalidate installer copies already held by users.
+On suspected compromise, stop signing and identify the revoked fingerprint
+and affected releases through an independent channel. Replace both public
+pins in a new release, update the independently authenticated digests and
+repeat the full audit. Previously distributed installers cannot detect
+revocation. Keep published tags and assets immutable.
+
+## GitHub Pages
+
+Select **Settings → Pages → Build and deployment → GitHub Actions** once.
+The [workflow](../../.github/workflows/pages.yml) builds the root README on
+pull requests and pushes to `dev` and `main`. Only `main` can deploy via
+the `github-pages` environment. Check the deployment URL after publication.
+Update the stable release link and version notes when publishing a new release.
+
+To preview with Python 3.12 in a virtual environment, run
+
+```sh
+python -m pip install --require-hashes --only-binary=:all: -r packaging/pages-requirements.txt
+python scripts/build-pages.py
+python -m http.server 8000 --bind 127.0.0.1 --directory build/pages
+```
+
+The output directory contains only the rendered page and its assets.
+Guide links open the corresponding files on GitHub. Keep page content in
+[README.md](../../README.md) and presentation in [site](../../site).

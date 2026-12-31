@@ -1,0 +1,29 @@
+name: Bug report
+description: Report a reproducible problem with search, installation or a client.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic examples. Remove private paths, credentials and source code.
+        [Report vulnerabilities privately](https://github.com/sigdev2/treemcp/security/advisories/new).
+  - type: input
+    id: environment
+    attributes:
+      label: Version and environment
+      description: Include treemcp --version or a commit, OS, installation method and client version if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Give the smallest example files and the CLI command or MCP request.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+      description: Include the status and relevant diagnostics if available.
+    validations:
+      required: true

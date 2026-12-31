@@ -13,8 +13,9 @@ from urllib.parse import unquote, urlsplit
 
 def check_links(root):
     root = root.resolve()
-    developer_pages = "https://github.com/sigdev2/treemcp/blob/main/docs/development/"
-    pages = [root / "README.md", *(root / "docs").rglob("*.md"), *(root / "integrations").rglob("*.md")]
+    repository = "https://github.com/sigdev2/treemcp/blob/"
+    pages = [*root.glob("*.md"), *(root / ".github").rglob("*.md"),
+             *(root / "docs").rglob("*.md"), *(root / "integrations").rglob("*.md")]
     links = []
     anchors = {}
     for page in pages:
@@ -23,11 +24,11 @@ def check_links(root):
             re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
             for title in re.findall(r"^#+ (.+)$", body, re.M)
         }
-        for link in re.findall(r"\]\(([^)\s]+)\)", body):
+        for link in re.findall(r"\]\(([^)\s]+)\)", body) + re.findall(r'<img\s+[^>]*src="([^"]+)"', body):
             url = urlsplit(link)
-            if link.startswith(developer_pages) and (root / "docs/development").is_dir():
-                # Check the GitHub destinations against the release checkout before publication.
-                target = root / unquote(url.path.removeprefix("/sigdev2/treemcp/blob/main/"))
+            if link.startswith((repository + "main/", repository + "dev/")) and (root / "docs/development").is_dir():
+                # Validate online links against this checkout, even before publication.
+                target = root / unquote(url.path.split("/", 5)[-1])
                 links.append((page, link, target.resolve(), unquote(url.fragment)))
             elif not url.scheme and not url.netloc:
                 target = page.parent / unquote(url.path) if url.path else page
@@ -101,7 +102,10 @@ def check_examples(root, binary, project):
         evidence = data["evidence"]
         if operation == "repository_map":
             summary = evidence["inventory"]
-            if summary["files"] != 3 or summary["frequentlyReferenced"][0]["path"] != "navigation/cache.h":
+            if "." in args:
+                if not {"navigation/start.cpp", "src/worker.py"}.issubset(data["scanned"]["files"]):
+                    raise ValueError(data)
+            elif summary["files"] != 3 or summary["frequentlyReferenced"][0]["path"] != "navigation/cache.h":
                 raise ValueError(data)
         elif operation == "dependencies":
             site, = evidence["imports"]
@@ -200,7 +204,8 @@ def check_examples(root, binary, project):
 
     user = root / "docs/user"
     cli = root / "integrations/opencode-v2/.opencode/skills/structural-search/references/cli-call.md"
-    for page, expected in [(user / "README.md", (2, 0)), (user / "tools.md", (33, 12)), (cli, (18, 0))]:
+    for page, expected in [(root / "README.md", (2, 0)), (user / "README.md", (3, 0)),
+                           (user / "tools.md", (33, 12)), (cli, (18, 0))]:
         text = page.read_text(encoding="utf-8")
         commands = [line for block in re.findall(r"^```sh\n(.*?)^```$", text, re.M | re.S)
                     for line in block.splitlines() if line.startswith(("treemcp ", "echo "))]

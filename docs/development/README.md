@@ -1,19 +1,16 @@
-# TreeMCP developer guide
+# Developer guide
 
-| Task | Guide |
+| Task | Reference |
 | --- | --- |
-| Configure a checkout, build, test or create an archive | [Source builds](build.md) |
-| Understand requirements, scheduling, result ordering and cancellation | [Architecture](architecture.md) |
-| Change the workspace boundary, ignore rules or transport | [Filesystem and dependency security](security.md) · [MCP wire contract](protocol.md) |
-| Change C++ or upgrade a parser or runtime library | [Coding conventions](style.md) · [Dependency updates and audit](dependencies.md) |
-| Review the sixteen grammars and their runtime cost | [Stage 11 verification](grammar-trials.md) |
-| Review test paths, change impact and model results | [Stage 12 verification](impact-trials.md) |
-| Compare declaration reads, grouped requests and model costs | [Stage 13 verification](source-trials.md) |
-| Check declaration filters, references, documentation and decision counts | [Stage 14 verification](inspection-trials.md) |
-| Check repository maps, module paths and onboarding results | [Stage 15 verification](repository-trials.md) |
-| Choose checks, reproduce failures or qualify a release | [Testing and acceptance](testing.md) · [Release evidence](release-evidence.md) |
-| Measure performance or calibrate regression thresholds | [Benchmarks](search-performance.md) |
-| Promote a branch, sign and publish a version | [Publication](publication.md) |
-| Review development stages and acceptance criteria | [Roadmap](roadmap.md) |
+| Set up a build, run CTest or stage an archive | [Requirements and presets](build.md) |
+| Change scheduling, memory limits, selection or graph traversal | [Architecture and trade-offs](architecture.md) |
+| Change a tool or client | [MCP contract](protocol.md) · [User-facing behavior](../user/tools.md) · [Schemas](../../schemas) |
+| Change a grammar, parser or library | [Dependency updates](dependencies.md) · [Language rules](languages.md) |
+| Review a file access or isolation change | [Workspace and security boundaries](security.md) |
+| Submit a change | [C++ conventions](style.md) · [Contributing](../../CONTRIBUTING.md) |
+| Verify a change or qualify a release | [Tests, coverage and soak](testing.md) · [Client evaluation](clients.md) |
+| Measure latency, throughput or memory | [Benchmark methods and thresholds](search-performance.md) |
+| Prepare packages, sign a release or deploy the site | [Publication](publication.md) |
 
-The [user guide](../user/README.md) owns the public tool arguments, result semantics and client setup.
+Keep logs, raw measurements, review notes and plans in ignored `.local/docs/`.
+Use synthetic code, project-relative paths and placeholders in public examples.

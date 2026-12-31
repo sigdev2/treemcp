@@ -63,7 +63,7 @@ byte-level unified diff for each changed file and update its SHA-256 in
 the lock description. CI rejects missing, extra or altered patches.
 
 The vendored components carry MIT licenses. Qt retains its own upstream licensing
-terms; the project's MIT license does not replace them. Release bundles must carry
+terms. The project's MIT license does not replace them. Release bundles must carry
 the applicable Qt/compiler notices and a generated SBOM. The lock file is provenance
 metadata, not a complete release SBOM.
 
@@ -121,4 +121,14 @@ license texts. Regenerate and review these notices when changing the kit.
 The CycloneDX graph includes the provider's embedded Core components and
 PCRE2's SLJIT attribution. Check the extracted package and its sidecar with
 `python -B scripts/check-package.py <root> --archive <archive>`.
-Repeat the [advisory and runtime review](hardening.md) for each candidate.
+## Advisory review
+
+1. Match the archive inventory and SBOM to upstream revisions, distro
+   package versions and embedded components. Review provider advisories,
+   backports and supported release branches.
+2. Trace affected inputs from CLI, MCP, queries, source or globs. Check
+   compile flags, runtime options and the [deployment boundary](security.md#release-package-review).
+   For Qt Core include the bundled PCRE2 version, 16-bit matching and JIT state.
+3. Prefer supported fixes for security or correctness. Recheck patches,
+   allocator hooks, notices, runtime imports and both archive smoke tests.
+   Keep the dated assessment and raw findings private.
